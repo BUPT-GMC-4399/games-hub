@@ -31,6 +31,8 @@ pub struct UserPublic {
     pub display_name: String,
     pub bio: String,
     pub avatar_hue: i16,
+    pub is_admin: bool,
+    pub github_login: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -103,7 +105,11 @@ fn hash_token(token: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-async fn create_session(state: &AppState, jar: &CookieJar, user_id: Uuid) -> AppResult<()> {
+pub(crate) async fn create_session(
+    state: &AppState,
+    jar: &CookieJar,
+    user_id: Uuid,
+) -> AppResult<()> {
     let mut raw = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut raw);
     let token = hex::encode(raw);
@@ -131,13 +137,44 @@ async fn create_session(state: &AppState, jar: &CookieJar, user_id: Uuid) -> App
     Ok(())
 }
 
+/// First real registered user becomes admin automatically when no admin exists yet.
+pub(crate) async fn should_bootstrap_admin(state: &AppState) -> AppResult<bool> {
+    let has_admin: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE is_admin = TRUE)")
+            .fetch_one(&state.db)
+            .await?;
+    Ok(!has_admin)
+}
+
+pub async fn promote_env_admins(db: &sqlx::PgPool, raw_list: &str) -> anyhow::Result<()> {
+    let names: Vec<String> = raw_list
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let res = sqlx::query("UPDATE users SET is_admin = TRUE WHERE username = ANY($1)")
+        .bind(&names)
+        .execute(db)
+        .await?;
+    if res.rows_affected() > 0 {
+        tracing::info!(
+            "promoted {} admin user(s) from ADMIN_USERNAMES",
+            res.rows_affected()
+        );
+    }
+    Ok(())
+}
+
 pub async fn current_user_opt(state: &AppState, jar: &CookieJar) -> AppResult<Option<UserPublic>> {
     let Some(cookie) = jar.get(SESSION_COOKIE) else {
         return Ok(None);
     };
     let token_hash = hash_token(cookie.value_str());
     let user = sqlx::query_as::<_, UserPublic>(
-        "SELECT u.id, u.username, u.display_name, u.bio, u.avatar_hue, u.created_at
+        "SELECT u.id, u.username, u.display_name, u.bio, u.avatar_hue, u.is_admin, u.github_login, u.created_at
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = $1 AND s.expires_at > NOW()",
@@ -152,6 +189,14 @@ pub async fn require_user(state: &AppState, jar: &CookieJar) -> AppResult<UserPu
     current_user_opt(state, jar)
         .await?
         .ok_or_else(|| AppError::unauthorized("please sign in first"))
+}
+
+pub async fn require_admin(state: &AppState, jar: &CookieJar) -> AppResult<UserPublic> {
+    let user = require_user(state, jar).await?;
+    if !user.is_admin {
+        return Err(AppError::forbidden("admin permission required"));
+    }
+    Ok(user)
 }
 
 #[handler]
@@ -177,17 +222,19 @@ pub async fn register(
     let password_hash = hash_password(req.password).await?;
     let user_id = Uuid::new_v4();
     let avatar_hue = (rand::random::<u16>() % 360) as i16;
+    let is_admin = should_bootstrap_admin(state).await?;
 
     let user = sqlx::query_as::<_, UserPublic>(
-        "INSERT INTO users (id, username, display_name, password_hash, avatar_hue)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING id, username, display_name, bio, avatar_hue, created_at",
+        "INSERT INTO users (id, username, display_name, password_hash, avatar_hue, is_admin)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, username, display_name, bio, avatar_hue, is_admin, github_login, created_at",
     )
     .bind(user_id)
     .bind(&username)
     .bind(display_name)
     .bind(&password_hash)
     .bind(avatar_hue)
+    .bind(is_admin)
     .fetch_one(&state.db)
     .await
     .map_err(|e| match e {
@@ -219,12 +266,14 @@ pub async fn login(
         display_name: String,
         bio: String,
         avatar_hue: i16,
+        is_admin: bool,
+        github_login: Option<String>,
         created_at: DateTime<Utc>,
         password_hash: String,
     }
 
     let row = sqlx::query_as::<_, LoginRow>(
-        "SELECT id, username, display_name, bio, avatar_hue, created_at, password_hash
+        "SELECT id, username, display_name, bio, avatar_hue, is_admin, github_login, created_at, password_hash
          FROM users WHERE username = $1",
     )
     .bind(&username)
@@ -247,6 +296,8 @@ pub async fn login(
             display_name: row.display_name,
             bio: row.bio,
             avatar_hue: row.avatar_hue,
+            is_admin: row.is_admin,
+            github_login: row.github_login,
             created_at: row.created_at,
         }),
     }))
@@ -311,7 +362,7 @@ pub async fn update_me(
     let updated = sqlx::query_as::<_, UserPublic>(
         "UPDATE users SET display_name = $1, bio = $2, avatar_hue = $3
          WHERE id = $4
-         RETURNING id, username, display_name, bio, avatar_hue, created_at",
+         RETURNING id, username, display_name, bio, avatar_hue, is_admin, github_login, created_at",
     )
     .bind(&display_name)
     .bind(&bio)

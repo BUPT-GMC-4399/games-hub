@@ -1,6 +1,7 @@
 mod auth;
 mod error;
 mod games;
+mod oauth;
 mod seed;
 mod social;
 mod state;
@@ -13,7 +14,7 @@ use poem::{
     http::{StatusCode, header},
     listener::TcpListener,
     middleware::{CookieJarManager, Tracing},
-    post,
+    patch, post,
     web::{Data, Json},
 };
 use serde_json::json;
@@ -42,7 +43,6 @@ async fn serve_spa(Data(state): Data<&AppState>, req: &Request) -> Response {
     let raw_path = req.uri().path().trim_start_matches('/');
     let dist = &state.cfg.frontend_dir;
 
-    // Try exact static asset first (ignoring traversal segments).
     if !raw_path.is_empty() && !raw_path.contains("..") && !raw_path.contains('\\') {
         let candidate = dist.join(raw_path);
         if candidate.is_file()
@@ -65,7 +65,6 @@ async fn serve_spa(Data(state): Data<&AppState>, req: &Request) -> Response {
         }
     }
 
-    // SPA fallback to index.html
     match tokio::fs::read(dist.join("index.html")).await {
         Ok(bytes) => Response::builder()
             .status(StatusCode::OK)
@@ -152,8 +151,18 @@ async fn main() -> Result<()> {
     let db = connect_db_with_retry(&database_url).await?;
     sqlx::migrate!("./migrations").run(&db).await?;
 
+    if let Ok(admin_list) = env::var("ADMIN_USERNAMES") {
+        auth::promote_env_admins(&db, &admin_list).await?;
+    }
+
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+        .context("build outbound HTTP client")?;
+
     let state = AppState {
         db,
+        http,
         cfg: Arc::new(AppConfig {
             data_dir,
             frontend_dir,
@@ -165,10 +174,20 @@ async fn main() -> Result<()> {
 
     let app = Route::new()
         .at("/api/health", get(health))
+        .at("/api/auth/config", get(oauth::public_auth_config))
         .at("/api/auth/register", post(auth::register))
         .at("/api/auth/login", post(auth::login))
         .at("/api/auth/logout", post(auth::logout))
         .at("/api/auth/me", get(auth::me).patch(auth::update_me))
+        .at("/api/auth/github/start", get(oauth::github_start))
+        .at("/api/auth/github/callback", get(oauth::github_callback))
+        .at("/api/auth/github/unlink", post(oauth::unlink_github))
+        .at(
+            "/api/admin/settings",
+            get(oauth::get_admin_settings).patch(oauth::update_admin_settings),
+        )
+        .at("/api/admin/users", get(oauth::list_admin_users))
+        .at("/api/admin/users/:id/role", patch(oauth::update_user_role))
         .at(
             "/api/games",
             get(games::list_games).post(games::upload_game),

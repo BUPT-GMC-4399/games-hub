@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Heart, Pencil, Play, Plus, UserCheck, UserPlus, Users } from 'lucide-react';
-import { api, type ProfileData, type UserPublic } from '../api';
+import { ArrowLeft, Heart, Pencil, Play, Plus, Unlink, UserCheck, UserPlus, Users } from 'lucide-react';
+import { api, type ProfileData, type PublicAuthConfig, type UserPublic } from '../api';
+import { GitHubIcon } from '../components/AuthModal';
 import { GameCard } from '../components/GameCard';
 import { Avatar } from '../components/Navbar';
 
 interface ProfilePageProps {
   username: string;
   viewer: UserPublic | null;
+  authConfig: PublicAuthConfig;
   refreshKey: number;
   onNavigate: (path: string) => void;
   onOpenUpload: () => void;
@@ -17,6 +19,7 @@ interface ProfilePageProps {
 export function ProfilePage({
   username,
   viewer,
+  authConfig,
   refreshKey,
   onNavigate,
   onOpenUpload,
@@ -89,6 +92,16 @@ export function ProfilePage({
     }
   }
 
+  async function handleUnlinkGithub() {
+    if (!profile) return;
+    if (!window.confirm('确定解除当前账号的 GitHub 绑定吗？若从未设置站内密码，解绑后可能无法重新登录。')) {
+      return;
+    }
+    const user = await api.unlinkGithub();
+    setProfile({ ...profile, user });
+    onViewerUpdated(user);
+  }
+
   if (loading) {
     return (
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
@@ -132,10 +145,24 @@ export function ProfilePage({
           <div className="flex items-start gap-4">
             <Avatar name={profile.user.display_name} hue={profile.user.avatar_hue} size="lg" />
             <div>
-              <h1 className="font-heading text-2xl font-bold text-white">
-                {profile.user.display_name}
-              </h1>
-              <p className="text-xs text-violet-300/80">@{profile.user.username}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-heading text-2xl font-bold text-white">
+                  {profile.user.display_name}
+                </h1>
+                {profile.user.is_admin && (
+                  <span className="rounded-full border border-amber-400/35 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                    管理员
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-violet-300/80">
+                <span>@{profile.user.username}</span>
+                {profile.user.github_login && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-400/25 bg-slate-800/60 px-2 py-0.5 text-[11px] text-slate-200">
+                    <GitHubIcon className="h-3 w-3" />@{profile.user.github_login}
+                  </span>
+                )}
+              </div>
               <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300">
                 {profile.user.bio || '这位创作者很神秘，还没有留下个人简介。'}
               </p>
@@ -145,6 +172,26 @@ export function ProfilePage({
           <div className="flex flex-wrap items-center gap-2">
             {isMe ? (
               <>
+                {profile.user.github_login ? (
+                  <button
+                    type="button"
+                    onClick={handleUnlinkGithub}
+                    className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-400/20 bg-[#1B1933] px-3 text-xs font-medium text-slate-300 hover:border-rose-400/50 hover:text-rose-200"
+                  >
+                    <Unlink className="h-3.5 w-3.5" aria-hidden="true" />
+                    解绑 GitHub
+                  </button>
+                ) : (
+                  authConfig.github_enabled && (
+                    <a
+                      href="/api/auth/github/start"
+                      className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-400/25 bg-[#1B1933] px-3.5 text-xs font-medium text-slate-100 hover:border-violet-400/55"
+                    >
+                      <GitHubIcon className="h-3.5 w-3.5" />
+                      绑定 GitHub
+                    </a>
+                  )
+                )}
                 <button
                   type="button"
                   onClick={() => setEditingBio((v) => !v)}
