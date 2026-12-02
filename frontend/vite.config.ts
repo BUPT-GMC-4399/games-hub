@@ -7,6 +7,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': 'http://127.0.0.1:8080',
+      '/multiplayer/ws': { target: 'http://127.0.0.1:8080', ws: true },
       '/play-files': 'http://127.0.0.1:8080',
       '/covers': 'http://127.0.0.1:8080',
     },
