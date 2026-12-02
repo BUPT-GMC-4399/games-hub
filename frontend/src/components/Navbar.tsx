@@ -1,4 +1,4 @@
-import { Gamepad2, LogIn, LogOut, Plus, Search } from 'lucide-react';
+import { Gamepad2, LogIn, LogOut, Plus, Search, Shield } from 'lucide-react';
 import type { UserPublic } from '../api';
 
 interface NavbarProps {
@@ -105,6 +105,17 @@ export function Navbar({
 
           {user ? (
             <>
+              {user.is_admin && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/admin')}
+                  title="管理员配置"
+                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                >
+                  <Shield className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden md:inline">管理配置</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onNavigate(`/u/${user.username}`)}

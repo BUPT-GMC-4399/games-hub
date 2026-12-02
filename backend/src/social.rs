@@ -263,7 +263,7 @@ pub async fn get_profile(
     let uname = username.trim().to_ascii_lowercase();
 
     let user = sqlx::query_as::<_, UserPublic>(
-        "SELECT id, username, display_name, bio, avatar_hue, created_at FROM users WHERE username = $1",
+        "SELECT id, username, display_name, bio, avatar_hue, is_admin, github_login, created_at FROM users WHERE username = $1",
     )
     .bind(&uname)
     .fetch_optional(&state.db)
