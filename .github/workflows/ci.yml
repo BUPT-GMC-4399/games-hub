@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: '22'
+  RUST_VERSION: '1.97.1'
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      deploy: ${{ steps.filter.outputs.deploy }}
+      ci: ${{ steps.filter.outputs.ci }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+            frontend:
+              - 'frontend/**'
+            deploy:
+              - 'deploy/**'
+              - 'docker-compose.yml'
+              - '.github/workflows/release-deploy.yml'
+            ci:
+              - '.github/workflows/ci.yml'
+              - '.github/dependabot.yml'
+
+  backend:
+    name: Backend (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: changes
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' }}
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend -> target
+          key: ci
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked
+
+  frontend:
+    name: Frontend (TypeScript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: changes
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.ci == 'true' }}
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Type-check and build
+        run: npm run build
+
+  deploy_config:
+    name: Deploy config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: changes
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || needs.changes.outputs.deploy == 'true' || needs.changes.outputs.ci == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate deploy shell script
+        run: bash -n deploy/server-deploy.sh
+
+      - name: Validate server compose file
+        env:
+          POSTGRES_PASSWORD: ci-placeholder
+          GAMES_HUB_IMAGE: games-hub:ci
+          APP_DOMAIN: example.com
+        run: docker compose -f deploy/compose.server.yaml config --quiet
+
+      - name: Validate local compose file
+        run: docker compose -f docker-compose.yml config --quiet
+
+  gate:
+    name: CI Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, backend, frontend, deploy_config]
+    if: always()
+    steps:
+      - name: Require all CI jobs to succeed
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          BACKEND_RESULT: ${{ needs.backend.result }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          DEPLOY_RESULT: ${{ needs.deploy_config.result }}
+        run: |
+          set -euo pipefail
+          echo "changes=${CHANGES_RESULT}"
+          echo "backend=${BACKEND_RESULT}"
+          echo "frontend=${FRONTEND_RESULT}"
+          echo "deploy-config=${DEPLOY_RESULT}"
+          for result in "${CHANGES_RESULT}" "${BACKEND_RESULT}" "${FRONTEND_RESULT}" "${DEPLOY_RESULT}"; do
+            if [ "${result}" = "failure" ] || [ "${result}" = "cancelled" ]; then
+              echo "::error::A required CI job did not succeed."
+              exit 1
+            fi
+          done
