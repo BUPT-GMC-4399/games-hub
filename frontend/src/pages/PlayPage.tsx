@@ -6,11 +6,9 @@ import {
   FolderArchive,
   Heart,
   Maximize2,
-  MessageCircle,
   Pencil,
   Play,
   RotateCcw,
-  Send,
   Share2,
   Trash2,
   UserCheck,
@@ -21,10 +19,10 @@ import {
   categoryLabel,
   formatBytes,
   formatRelativeTime,
-  type CommentItem,
   type GameDetail,
   type UserPublic,
 } from '../api';
+import { GameComments } from '../components/GameComments';
 import { Avatar } from '../components/Navbar';
 
 interface PlayPageProps {
@@ -47,27 +45,20 @@ export function PlayPage({
   refreshKey,
 }: PlayPageProps) {
   const [game, setGame] = useState<GameDetail | null>(null);
-  const [comments, setComments] = useState<CommentItem[]>([]);
-  const [commentBody, setCommentBody] = useState('');
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [iframeKey, setIframeKey] = useState(0);
   const [theater, setTheater] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [posting, setPosting] = useState(false);
-  const [commentError, setCommentError] = useState<string | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const countedSlugRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
     setError(null);
-    Promise.all([api.getGame(slug), api.listComments(slug)])
-      .then(([detail, list]) => {
+    api.getGame(slug)
+      .then((detail) => {
         if (cancelled) return;
         setGame(detail);
-        setComments(list);
         if (countedSlugRef.current !== slug) {
           countedSlugRef.current = slug;
           api
@@ -82,9 +73,6 @@ export function PlayPage({
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : '加载游戏失败');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
@@ -123,34 +111,6 @@ export function PlayPage({
     }
   }
 
-  async function handleComment(e: React.FormEvent) {
-    e.preventDefault();
-    if (!game || !commentBody.trim()) return;
-    if (!user) {
-      onOpenAuth('login');
-      return;
-    }
-    setPosting(true);
-    setCommentError(null);
-    try {
-      const created = await api.createComment(game.slug, commentBody.trim());
-      setComments((prev) => [created, ...prev]);
-      setGame({ ...game, comment_count: game.comment_count + 1 });
-      setCommentBody('');
-    } catch (err) {
-      setCommentError(err instanceof Error ? err.message : '评论发送失败');
-    } finally {
-      setPosting(false);
-    }
-  }
-
-  async function handleDeleteComment(id: string) {
-    if (!game) return;
-    await api.deleteComment(id);
-    setComments((prev) => prev.filter((c) => c.id !== id));
-    setGame({ ...game, comment_count: Math.max(0, game.comment_count - 1) });
-  }
-
   async function handleDeleteGame() {
     if (!game) return;
     if (!window.confirm(`确定永久删除作品「${game.title}」吗？此操作不可撤销。`)) return;
@@ -177,7 +137,7 @@ export function PlayPage({
       .catch(() => {});
   }
 
-  if (loading) {
+  if (!game && !error) {
     return (
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         <div className="aspect-video w-full animate-pulse rounded-2xl bg-[#151428]" />
@@ -377,101 +337,14 @@ export function PlayPage({
             )}
           </div>
 
-          {/* Comments */}
-          <section className="rounded-2xl border border-violet-300/14 bg-[#151428] p-5">
-            <h2 className="flex items-center gap-2 font-heading text-base font-semibold text-slate-100">
-              <MessageCircle className="h-4 w-4 text-violet-300" aria-hidden="true" />
-              社区评论
-              <span className="text-xs font-normal text-slate-400 font-mono-num">
-                ({comments.length})
-              </span>
-            </h2>
-
-            <form onSubmit={handleComment} className="mt-4 flex gap-2.5">
-              <input
-                type="text"
-                maxLength={1000}
-                value={commentBody}
-                onChange={(e) => setCommentBody(e.target.value)}
-                onFocus={() => {
-                  if (!user) onOpenAuth('login');
-                }}
-                placeholder={user ? '写下你的试玩反馈、最高分或改进建议...' : '登录后即可发表评论...'}
-                className="h-11 flex-1 rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
-              />
-              <button
-                type="submit"
-                disabled={posting || !commentBody.trim()}
-                className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Send className="h-4 w-4" aria-hidden="true" />
-                发送
-              </button>
-            </form>
-
-            {commentError && (
-              <p role="alert" className="mt-2 text-xs text-rose-300">
-                {commentError}
-              </p>
-            )}
-
-            <div className="mt-5 space-y-3">
-              {comments.length === 0 ? (
-                <p className="py-6 text-center text-xs text-slate-500">
-                  还没有评论，来发表第一条试玩感想吧！
-                </p>
-              ) : (
-                comments.map((c) => (
-                  <div
-                    key={c.id}
-                    className="flex gap-3 rounded-xl border border-violet-300/10 bg-[#101022] p-3.5"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onNavigate(`/u/${c.username}`)}
-                      className="cursor-pointer self-start"
-                    >
-                      <Avatar name={c.display_name} hue={c.avatar_hue} size="sm" />
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onNavigate(`/u/${c.username}`)}
-                            className="cursor-pointer text-xs font-semibold text-slate-100 hover:text-violet-300"
-                          >
-                            {c.display_name}
-                          </button>
-                          {c.user_id === game.author_id && (
-                            <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-violet-200">
-                              作者
-                            </span>
-                          )}
-                          <span className="text-[11px] text-slate-500">
-                            {formatRelativeTime(c.created_at)}
-                          </span>
-                        </div>
-                        {(user?.id === c.user_id || isOwner) && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteComment(c.id)}
-                            aria-label="删除评论"
-                            className="cursor-pointer text-slate-500 transition hover:text-rose-400"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-                      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-300">
-                        {c.body}
-                      </p>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </section>
+          <GameComments
+            key={game.id}
+            slug={game.slug}
+            authorId={game.author_id}
+            userId={user?.id}
+            onOpenLogin={() => onOpenAuth('login')}
+            onNavigate={onNavigate}
+          />
         </div>
 
         {/* Creator Sidebar */}
