@@ -301,7 +301,7 @@ export function PlayPage({
                       className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-400/35 bg-violet-500/15 px-3 text-xs font-medium text-violet-100 hover:bg-violet-500/25"
                     >
                       <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                      编辑
+                      管理作品
                     </button>
                     <button
                       type="button"

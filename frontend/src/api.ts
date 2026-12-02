@@ -47,9 +47,12 @@ export interface UpdateAdminSettingsReq {
   github_allowed_org: string;
 }
 
+export type GameStatus = 'draft' | 'published';
+
 export interface GameCardItem {
   id: string;
   slug: string;
+  status: GameStatus;
   title: string;
   summary: string;
   kind: 'single_html' | 'zip_bundle';
@@ -79,6 +82,17 @@ export interface GameDetail extends GameCardItem {
   author_follower_count: number;
   author_followed_by_me: boolean;
 }
+
+export interface ManagedGame extends Omit<GameDetail, 'kind' | 'entry_file' | 'play_url'> {
+  kind: GameCardItem['kind'] | null;
+  entry_file: string | null;
+  play_url: string | null;
+}
+
+export type ManagedGameCard = Pick<
+  ManagedGame,
+  'id' | 'title' | 'slug' | 'status' | 'kind' | 'cover_url' | 'updated_at'
+>;
 
 export interface CommentItem {
   id: string;
@@ -221,13 +235,17 @@ export const api = {
     return request<{ items: GameCardItem[]; total: number }>(`/api/games${q ? `?${q}` : ''}`);
   },
   getGame: (slug: string) => request<GameDetail>(`/api/games/${encodeURIComponent(slug)}`),
+  listMyGames: () => request<ManagedGameCard[]>('/api/my-games'),
+  getMyGame: (id: string) => request<ManagedGame>(`/api/my-games/${encodeURIComponent(id)}`),
   uploadGame: (formData: FormData) =>
-    request<GameDetail>('/api/games', { method: 'POST', body: formData }),
-  updateGame: (slug: string, formData: FormData) =>
-    request<GameDetail>(`/api/games/${encodeURIComponent(slug)}`, {
+    request<ManagedGame>('/api/games', { method: 'POST', body: formData }),
+  updateMyGame: (id: string, formData: FormData) =>
+    request<ManagedGame>(`/api/my-games/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: formData,
     }),
+  deleteMyGame: (id: string) =>
+    request<void>(`/api/my-games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   deleteGame: (slug: string) =>
     request<void>(`/api/games/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
   recordPlay: (slug: string) =>

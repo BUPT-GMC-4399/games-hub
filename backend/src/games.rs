@@ -12,7 +12,7 @@ use poem::{
     web::{Data, Field, Json, Multipart, Path as PathParam, Query, cookie::CookieJar},
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Postgres, QueryBuilder};
+use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 use zip::ZipArchive;
@@ -28,10 +28,19 @@ const MAX_ZIP_BYTES: usize = 60 * 1024 * 1024; // 60 MiB compressed ZIP upload l
 const MAX_UNCOMPRESSED_BYTES: u64 = 120 * 1024 * 1024; // 120 MiB zip bomb guard
 const MAX_ZIP_FILES: usize = 1000;
 const MAX_COVER_BYTES: usize = 5 * 1024 * 1024; // 5 MiB cover image limit
+const MAX_SLUG_LEN: usize = 60;
 
 const ALLOWED_CATEGORIES: &[&str] = &[
     "arcade", "action", "puzzle", "strategy", "rpg", "3d", "rhythm", "casual", "other",
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum GameStatus {
+    Draft,
+    Published,
+}
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct GameItem {
@@ -39,11 +48,14 @@ pub struct GameItem {
     pub slug: String,
     pub title: String,
     pub summary: String,
-    pub kind: String,
+    pub kind: Option<String>,
     pub category: String,
     pub tags: Vec<String>,
     pub cover_file: Option<String>,
-    pub entry_file: String,
+    pub entry_file: Option<String>,
+    pub status: GameStatus,
+    #[serde(skip)]
+    pub bundle_id: Option<Uuid>,
     pub file_size_bytes: i64,
     pub play_count: i64,
     pub like_count: i64,
@@ -58,12 +70,38 @@ pub struct GameItem {
     pub author_avatar_version: Option<Uuid>,
 }
 
+impl GameItem {
+    fn play_url(&self) -> Option<String> {
+        if self.status == GameStatus::Draft {
+            return None;
+        }
+        let id = self.bundle_id?;
+        let entry = self.entry_file.as_deref()?;
+        let entry = url::form_urlencoded::byte_serialize(entry.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
+        Some(format!("/play-files/{id}/{entry}"))
+    }
+
+    fn cover_url(&self) -> Option<String> {
+        cover_url(self.id, self.status, self.cover_file.as_deref())
+    }
+}
+
+fn cover_url(id: Uuid, status: GameStatus, file: Option<&str>) -> Option<String> {
+    let file = file?;
+    Some(match status {
+        GameStatus::Draft => format!("/api/my-games/{id}/cover/{file}"),
+        GameStatus::Published => format!("/covers/{file}"),
+    })
+}
+
 #[derive(Debug, Serialize)]
 pub struct GameDetail {
     #[serde(flatten)]
     pub item: GameItem,
     pub description: String,
-    pub play_url: String,
+    pub play_url: Option<String>,
     pub cover_url: Option<String>,
     pub author_bio: String,
     pub author_follower_count: i64,
@@ -80,20 +118,39 @@ pub struct GamesListResp {
 pub struct GameCardResp {
     #[serde(flatten)]
     pub item: GameItem,
-    pub play_url: String,
+    pub play_url: Option<String>,
     pub cover_url: Option<String>,
 }
 
 impl From<GameItem> for GameCardResp {
     fn from(item: GameItem) -> Self {
-        let play_url = format!("/play-files/{}/{}", item.id, item.entry_file);
-        let cover_url = item.cover_file.as_ref().map(|f| format!("/covers/{f}"));
+        let play_url = item.play_url();
+        let cover_url = item.cover_url();
         Self {
             item,
             play_url,
             cover_url,
         }
     }
+}
+
+#[derive(Debug, Serialize, FromRow)]
+struct MyGame {
+    id: Uuid,
+    slug: String,
+    title: String,
+    status: GameStatus,
+    kind: Option<String>,
+    updated_at: DateTime<Utc>,
+    #[serde(skip)]
+    cover_file: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MyGameCard {
+    #[serde(flatten)]
+    game: MyGame,
+    cover_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -136,6 +193,24 @@ pub fn make_slug(title: &str) -> String {
     } else {
         format!("{slug}-{suffix}")
     }
+}
+
+fn validate_slug(raw: &str) -> AppResult<&str> {
+    let slug = raw.trim();
+    if slug.is_empty()
+        || slug.len() > MAX_SLUG_LEN
+        || slug.split('-').any(|part| {
+            part.is_empty()
+                || !part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+    {
+        return Err(AppError::bad_request(
+            "URL must be 1-60 lowercase letters, digits, or words separated by hyphens",
+        ));
+    }
+    Ok(slug)
 }
 
 fn normalize_category(raw: &str) -> String {
@@ -190,14 +265,15 @@ fn should_skip_archive_path(path: &Path) -> bool {
     })
 }
 
-pub struct StoredBundle {
-    pub kind: String,
-    pub entry_file: String,
-    pub file_size_bytes: i64,
+#[derive(Debug)]
+struct StoredBundle {
+    kind: String,
+    entry_file: String,
+    file_size_bytes: i64,
 }
 
 /// Validates and stores an uploaded `.html`/`.htm` or `.zip` game bundle into `dest_dir`.
-pub fn store_game_bundle(filename: &str, bytes: &[u8], dest_dir: &Path) -> AppResult<StoredBundle> {
+fn store_game_bundle(filename: &str, bytes: &[u8], dest_dir: &Path) -> AppResult<StoredBundle> {
     let ext = Path::new(filename)
         .extension()
         .and_then(|e| e.to_str())
@@ -216,12 +292,13 @@ pub fn store_game_bundle(filename: &str, bytes: &[u8], dest_dir: &Path) -> AppRe
             if bytes.is_empty() || bytes.len() > MAX_HTML_BYTES {
                 Err(AppError::bad_request("HTML file must be 1B - 20MB"))
             } else {
-                fs::write(tmp_dir.join("index.html"), bytes)?;
-                Ok(StoredBundle {
-                    kind: "single_html".to_owned(),
-                    entry_file: "index.html".to_owned(),
-                    file_size_bytes: bytes.len() as i64,
-                })
+                fs::write(tmp_dir.join("index.html"), bytes)
+                    .map(|()| StoredBundle {
+                        kind: "single_html".to_owned(),
+                        entry_file: "index.html".to_owned(),
+                        file_size_bytes: bytes.len() as i64,
+                    })
+                    .map_err(AppError::from)
             }
         }
         "zip" => extract_zip_bundle(bytes, &tmp_dir),
@@ -230,19 +307,14 @@ pub fn store_game_bundle(filename: &str, bytes: &[u8], dest_dir: &Path) -> AppRe
         )),
     };
 
-    match res {
-        Ok(bundle) => {
-            if dest_dir.exists() {
-                fs::remove_dir_all(dest_dir)?;
-            }
-            fs::rename(&tmp_dir, dest_dir)?;
-            Ok(bundle)
-        }
-        Err(err) => {
-            let _ = fs::remove_dir_all(&tmp_dir);
-            Err(err)
-        }
+    let result = res.and_then(|bundle| {
+        fs::rename(&tmp_dir, dest_dir)?;
+        Ok(bundle)
+    });
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
+    result
 }
 
 fn extract_zip_bundle(bytes: &[u8], tmp_dir: &Path) -> AppResult<StoredBundle> {
@@ -304,7 +376,7 @@ fn extract_zip_bundle(bytes: &[u8], tmp_dir: &Path) -> AppResult<StoredBundle> {
 
     let mut total_bytes: u64 = 0;
     let mut root_html_files: Vec<String> = Vec::new();
-    let mut has_index_html = false;
+    let mut index_html = None;
 
     for (idx, rel) in entries {
         let final_rel = match &common_root {
@@ -320,7 +392,7 @@ fn extract_zip_bundle(bytes: &[u8], tmp_dir: &Path) -> AppResult<StoredBundle> {
         {
             let lower = name.to_ascii_lowercase();
             if lower == "index.html" {
-                has_index_html = true;
+                index_html = Some(name.to_owned());
             } else if lower.ends_with(".html") || lower.ends_with(".htm") {
                 root_html_files.push(name.to_owned());
             }
@@ -347,8 +419,8 @@ fn extract_zip_bundle(bytes: &[u8], tmp_dir: &Path) -> AppResult<StoredBundle> {
         }
     }
 
-    let entry_file = if has_index_html {
-        "index.html".to_owned()
+    let entry_file = if let Some(index_html) = index_html {
+        index_html
     } else if root_html_files.len() == 1 {
         root_html_files.remove(0)
     } else {
@@ -388,12 +460,15 @@ fn store_cover_image(
     };
     fs::create_dir_all(covers_dir)?;
     let cover_name = format!(
-        "{}-{}.{}",
+        "{}-{}.{safe_ext}",
         game_id.simple(),
-        &Uuid::new_v4().simple().to_string()[..6],
-        safe_ext
+        Uuid::new_v4().simple()
     );
-    fs::write(covers_dir.join(&cover_name), bytes)?;
+    let path = covers_dir.join(&cover_name);
+    if let Err(err) = fs::write(&path, bytes) {
+        let _ = fs::remove_file(path);
+        return Err(err.into());
+    }
     Ok(cover_name)
 }
 
@@ -416,7 +491,7 @@ pub async fn list_games(
     }
 
     let push_filters = |qb: &mut QueryBuilder<'_, Postgres>| {
-        qb.push(" WHERE 1=1");
+        qb.push(" WHERE g.status = 'published'");
         if let Some(ref q) = query.q {
             let trimmed = q.trim();
             if !trimmed.is_empty() {
@@ -474,7 +549,7 @@ pub async fn list_games(
     let mut qb = QueryBuilder::<Postgres>::new(
         "SELECT
             g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags,
-            g.cover_file, g.entry_file, g.file_size_bytes, g.play_count,
+            g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
             CASE WHEN ",
@@ -515,94 +590,74 @@ pub async fn list_games(
     }))
 }
 
-pub async fn fetch_game_detail(
-    state: &AppState,
-    slug: &str,
+#[derive(Clone, Copy)]
+enum GameKey<'a> {
+    Id(Uuid),
+    Slug(&'a str),
+}
+
+enum GameAccess {
+    Public,
+    Owner,
+    Edit,
+}
+
+async fn fetch_game_detail(
+    conn: &mut PgConnection,
+    key: GameKey<'_>,
     viewer_id: Option<Uuid>,
+    access: GameAccess,
 ) -> AppResult<GameDetail> {
     #[derive(FromRow)]
     struct DetailRow {
-        id: Uuid,
-        slug: String,
-        title: String,
-        summary: String,
+        #[sqlx(flatten)]
+        item: GameItem,
         description: String,
-        kind: String,
-        category: String,
-        tags: Vec<String>,
-        cover_file: Option<String>,
-        entry_file: String,
-        file_size_bytes: i64,
-        play_count: i64,
-        like_count: i64,
-        comment_count: i64,
-        liked_by_me: bool,
-        created_at: DateTime<Utc>,
-        updated_at: DateTime<Utc>,
-        author_id: Uuid,
-        author_username: String,
-        author_display_name: String,
-        author_avatar_hue: i16,
-        author_avatar_version: Option<Uuid>,
         author_bio: String,
         author_follower_count: i64,
         author_followed_by_me: bool,
     }
 
-    let row = sqlx::query_as::<_, DetailRow>(
+    let (id, slug) = match key {
+        GameKey::Id(id) => (Some(id), None),
+        GameKey::Slug(slug) => (None, Some(slug)),
+    };
+    let visibility = match access {
+        GameAccess::Public => "AND g.status = 'published'",
+        GameAccess::Owner => "AND g.author_id = $3",
+        GameAccess::Edit => "AND (g.status = 'published' OR g.author_id = $3) FOR UPDATE OF g",
+    };
+    let sql = format!(
         "SELECT
             g.id, g.slug, g.title, g.summary, g.description, g.kind, g.category, g.tags,
-            g.cover_file, g.entry_file, g.file_size_bytes, g.play_count,
+            g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
-            CASE WHEN $2::uuid IS NULL THEN FALSE ELSE EXISTS (
-                SELECT 1 FROM game_likes gl WHERE gl.game_id = g.id AND gl.user_id = $2
-            ) END AS liked_by_me,
+            EXISTS (SELECT 1 FROM game_likes gl WHERE gl.game_id = g.id AND gl.user_id = $3)
+                AS liked_by_me,
             g.created_at, g.updated_at,
             u.id AS author_id, u.username AS author_username,
             u.display_name AS author_display_name, u.avatar_hue AS author_avatar_hue, u.avatar_version AS author_avatar_version,
             u.bio AS author_bio,
             (SELECT COUNT(*) FROM follows f WHERE f.followee_id = u.id) AS author_follower_count,
-            CASE WHEN $2::uuid IS NULL THEN FALSE ELSE EXISTS (
-                SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followee_id = u.id
-            ) END AS author_followed_by_me
+            EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $3 AND f.followee_id = u.id)
+                AS author_followed_by_me
          FROM games g
          JOIN users u ON u.id = g.author_id
-         WHERE g.slug = $1",
-    )
-    .bind(slug)
-    .bind(viewer_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::not_found("game not found"))?;
+         WHERE (g.id = $1 OR g.slug = $2) {visibility}",
+    );
+    let row = sqlx::query_as::<_, DetailRow>(&sql)
+        .bind(id)
+        .bind(slug)
+        .bind(viewer_id)
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| AppError::not_found("game not found"))?;
 
-    let play_url = format!("/play-files/{}/{}", row.id, row.entry_file);
-    let cover_url = row.cover_file.as_ref().map(|f| format!("/covers/{f}"));
-
+    let play_url = row.item.play_url();
+    let cover_url = row.item.cover_url();
     Ok(GameDetail {
-        item: GameItem {
-            id: row.id,
-            slug: row.slug,
-            title: row.title,
-            summary: row.summary,
-            kind: row.kind,
-            category: row.category,
-            tags: row.tags,
-            cover_file: row.cover_file,
-            entry_file: row.entry_file,
-            file_size_bytes: row.file_size_bytes,
-            play_count: row.play_count,
-            like_count: row.like_count,
-            comment_count: row.comment_count,
-            liked_by_me: row.liked_by_me,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-            author_id: row.author_id,
-            author_username: row.author_username,
-            author_display_name: row.author_display_name,
-            author_avatar_hue: row.author_avatar_hue,
-            author_avatar_version: row.author_avatar_version,
-        },
+        item: row.item,
         description: row.description,
         play_url,
         cover_url,
@@ -619,11 +674,60 @@ pub async fn get_game(
     PathParam(slug): PathParam<String>,
 ) -> AppResult<Json<GameDetail>> {
     let viewer_id = current_user_opt(state, jar).await?.map(|u| u.id);
-    Ok(Json(fetch_game_detail(state, &slug, viewer_id).await?))
+    let mut conn = state.db.acquire().await?;
+    let game = fetch_game_detail(
+        &mut conn,
+        GameKey::Slug(&slug),
+        viewer_id,
+        GameAccess::Public,
+    )
+    .await?;
+    Ok(Json(game))
 }
 
+#[handler]
+pub async fn list_my_games(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+) -> AppResult<Json<Vec<MyGameCard>>> {
+    let user = require_user(state, jar).await?;
+    let games = sqlx::query_as::<_, MyGame>(
+        "SELECT id, slug, title, status, kind, updated_at, cover_file
+         FROM games WHERE author_id = $1 ORDER BY updated_at DESC, id",
+    )
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(
+        games
+            .into_iter()
+            .map(|game| MyGameCard {
+                cover_url: cover_url(game.id, game.status, game.cover_file.as_deref()),
+                game,
+            })
+            .collect(),
+    ))
+}
+
+#[handler]
+pub async fn get_my_game(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    PathParam(id): PathParam<Uuid>,
+) -> AppResult<Json<GameDetail>> {
+    let user = require_user(state, jar).await?;
+    let mut conn = state.db.acquire().await?;
+    let game =
+        fetch_game_detail(&mut conn, GameKey::Id(id), Some(user.id), GameAccess::Owner).await?;
+    Ok(Json(game))
+}
+
+#[derive(Default)]
 struct ParsedGameForm {
     title: Option<String>,
+    slug: Option<String>,
+    status: Option<GameStatus>,
+    remove_cover: bool,
     summary: Option<String>,
     description: Option<String>,
     category: Option<String>,
@@ -649,15 +753,7 @@ async fn read_bounded_field(field: Field, max_bytes: usize) -> AppResult<Vec<u8>
 }
 
 async fn parse_game_multipart(mut multipart: Multipart) -> AppResult<ParsedGameForm> {
-    let mut form = ParsedGameForm {
-        title: None,
-        summary: None,
-        description: None,
-        category: None,
-        tags: None,
-        game_file: None,
-        cover_file: None,
-    };
+    let mut form = ParsedGameForm::default();
 
     while let Some(field) = multipart
         .next_field()
@@ -667,6 +763,17 @@ async fn parse_game_multipart(mut multipart: Multipart) -> AppResult<ParsedGameF
         let name = field.name().unwrap_or("").to_owned();
         match name.as_str() {
             "title" => form.title = Some(field.text().await.unwrap_or_default()),
+            "slug" => form.slug = Some(field.text().await.unwrap_or_default()),
+            "status" => {
+                form.status = Some(match field.text().await.as_deref() {
+                    Ok("draft") => GameStatus::Draft,
+                    Ok("published") => GameStatus::Published,
+                    _ => return Err(AppError::bad_request("invalid game status")),
+                });
+            }
+            "remove_cover" => {
+                form.remove_cover = matches!(field.text().await.as_deref(), Ok("true"));
+            }
             "summary" => form.summary = Some(field.text().await.unwrap_or_default()),
             "description" => form.description = Some(field.text().await.unwrap_or_default()),
             "category" => form.category = Some(field.text().await.unwrap_or_default()),
@@ -674,14 +781,14 @@ async fn parse_game_multipart(mut multipart: Multipart) -> AppResult<ParsedGameF
             "game_file" => {
                 let filename = field.file_name().unwrap_or("index.html").to_owned();
                 let bytes = read_bounded_field(field, MAX_ZIP_BYTES).await?;
-                if !bytes.is_empty() {
+                if !filename.is_empty() {
                     form.game_file = Some((filename, bytes));
                 }
             }
             "cover_file" => {
                 let filename = field.file_name().unwrap_or("cover.png").to_owned();
                 let bytes = read_bounded_field(field, MAX_COVER_BYTES).await?;
-                if !bytes.is_empty() {
+                if !filename.is_empty() {
                     form.cover_file = Some((filename, bytes));
                 }
             }
@@ -699,75 +806,7 @@ pub async fn upload_game(
 ) -> AppResult<Json<GameDetail>> {
     let user = require_user(state, jar).await?;
     let form = parse_game_multipart(multipart).await?;
-
-    let title = form.title.as_deref().unwrap_or("").trim().to_owned();
-    if title.is_empty() || title.chars().count() > 80 {
-        return Err(AppError::bad_request("title must be 1-80 characters"));
-    }
-    let summary = form.summary.as_deref().unwrap_or("").trim().to_owned();
-    if summary.chars().count() > 200 {
-        return Err(AppError::bad_request("summary max 200 characters"));
-    }
-    let description = form.description.as_deref().unwrap_or("").trim().to_owned();
-    if description.chars().count() > 4000 {
-        return Err(AppError::bad_request("description max 4000 characters"));
-    }
-    let category = normalize_category(form.category.as_deref().unwrap_or("arcade"));
-    let tags = parse_tags(form.tags.as_deref().unwrap_or(""));
-
-    let (game_filename, game_bytes) = form
-        .game_file
-        .ok_or_else(|| AppError::bad_request("please upload an .html or .zip game file"))?;
-
-    let game_id = Uuid::new_v4();
-    let slug = make_slug(&title);
-    let dest_dir = state.games_dir().join(game_id.to_string());
-    let bundle = tokio::task::spawn_blocking(move || {
-        store_game_bundle(&game_filename, &game_bytes, &dest_dir)
-    })
-    .await
-    .map_err(AppError::internal)??;
-
-    let cover_file = if let Some((cover_name, cover_bytes)) = form.cover_file {
-        let covers_dir = state.covers_dir();
-        let stored = tokio::task::spawn_blocking(move || {
-            store_cover_image(&cover_name, &cover_bytes, &covers_dir, game_id)
-        })
-        .await
-        .map_err(AppError::internal)??;
-        Some(stored)
-    } else {
-        None
-    };
-
-    let insert_res = sqlx::query(
-        "INSERT INTO games (id, slug, author_id, title, summary, description, kind, category, tags, cover_file, entry_file, file_size_bytes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
-    )
-    .bind(game_id)
-    .bind(&slug)
-    .bind(user.id)
-    .bind(&title)
-    .bind(&summary)
-    .bind(&description)
-    .bind(&bundle.kind)
-    .bind(&category)
-    .bind(&tags)
-    .bind(&cover_file)
-    .bind(&bundle.entry_file)
-    .bind(bundle.file_size_bytes)
-    .execute(&state.db)
-    .await;
-
-    if let Err(err) = insert_res {
-        let _ = fs::remove_dir_all(state.games_dir().join(game_id.to_string()));
-        if let Some(ref cf) = cover_file {
-            let _ = fs::remove_file(state.covers_dir().join(cf));
-        }
-        return Err(err.into());
-    }
-
-    Ok(Json(fetch_game_detail(state, &slug, Some(user.id)).await?))
+    Ok(Json(save_game(state, user.id, None, form).await?))
 }
 
 #[handler]
@@ -778,103 +817,225 @@ pub async fn update_game(
     multipart: Multipart,
 ) -> AppResult<Json<GameDetail>> {
     let user = require_user(state, jar).await?;
-    let existing = fetch_game_detail(state, &slug, Some(user.id)).await?;
-    if existing.item.author_id != user.id {
-        return Err(AppError::forbidden("only the creator can edit this game"));
-    }
-
     let form = parse_game_multipart(multipart).await?;
-    let title = match form.title {
-        Some(v) => {
-            let t = v.trim();
-            if t.is_empty() || t.chars().count() > 80 {
-                return Err(AppError::bad_request("title must be 1-80 characters"));
-            }
-            t.to_owned()
+    Ok(Json(
+        save_game(state, user.id, Some(GameKey::Slug(&slug)), form).await?,
+    ))
+}
+
+#[handler]
+pub async fn update_my_game(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    PathParam(id): PathParam<Uuid>,
+    multipart: Multipart,
+) -> AppResult<Json<GameDetail>> {
+    let user = require_user(state, jar).await?;
+    let form = parse_game_multipart(multipart).await?;
+    Ok(Json(
+        save_game(state, user.id, Some(GameKey::Id(id)), form).await?,
+    ))
+}
+
+async fn save_game(
+    state: &AppState,
+    author_id: Uuid,
+    key: Option<GameKey<'_>>,
+    form: ParsedGameForm,
+) -> AppResult<GameDetail> {
+    let mut tx = state.db.begin().await?;
+    let existing = if let Some(key) = key {
+        let game = fetch_game_detail(&mut tx, key, Some(author_id), GameAccess::Edit).await?;
+        if game.item.author_id != author_id {
+            return Err(AppError::forbidden("only the creator can edit this game"));
         }
-        None => existing.item.title,
+        Some(game)
+    } else {
+        None
     };
-    let summary = match form.summary {
-        Some(v) => {
-            let s = v.trim();
-            if s.chars().count() > 200 {
-                return Err(AppError::bad_request("summary max 200 characters"));
-            }
-            s.to_owned()
-        }
-        None => existing.item.summary,
-    };
-    let description = match form.description {
-        Some(v) => {
-            let d = v.trim();
-            if d.chars().count() > 4000 {
-                return Err(AppError::bad_request("description max 4000 characters"));
-            }
-            d.to_owned()
-        }
-        None => existing.description,
-    };
+    let previous = existing.as_ref().map(|game| &game.item);
+
+    let title = form
+        .title
+        .as_deref()
+        .map(str::trim)
+        .or_else(|| previous.map(|game| game.title.as_str()))
+        .unwrap_or_default();
+    if title.is_empty() || title.chars().count() > 80 {
+        return Err(AppError::bad_request("title must be 1-80 characters"));
+    }
+    let summary = form
+        .summary
+        .as_deref()
+        .map(str::trim)
+        .or_else(|| previous.map(|game| game.summary.as_str()))
+        .unwrap_or_default();
+    if summary.chars().count() > 200 {
+        return Err(AppError::bad_request("summary max 200 characters"));
+    }
+    let description = form
+        .description
+        .as_deref()
+        .map(str::trim)
+        .or_else(|| existing.as_ref().map(|game| game.description.as_str()))
+        .unwrap_or_default();
+    if description.chars().count() > 4000 {
+        return Err(AppError::bad_request("description max 4000 characters"));
+    }
     let category = form
         .category
         .as_deref()
         .map(normalize_category)
-        .unwrap_or(existing.item.category);
+        .or_else(|| previous.map(|game| game.category.clone()))
+        .unwrap_or_else(|| "arcade".to_owned());
     let tags = form
         .tags
         .as_deref()
         .map(parse_tags)
-        .unwrap_or(existing.item.tags);
-
-    let game_id = existing.item.id;
-    let (kind, entry_file, file_size_bytes) = if let Some((fname, bytes)) = form.game_file {
-        let dest = state.games_dir().join(game_id.to_string());
-        let bundle = tokio::task::spawn_blocking(move || store_game_bundle(&fname, &bytes, &dest))
-            .await
-            .map_err(AppError::internal)??;
-        (bundle.kind, bundle.entry_file, bundle.file_size_bytes)
-    } else {
-        (
-            existing.item.kind,
-            existing.item.entry_file,
-            existing.item.file_size_bytes,
-        )
+        .or_else(|| previous.map(|game| game.tags.clone()))
+        .unwrap_or_default();
+    let slug = match form.slug.as_deref().map(str::trim) {
+        Some("") if existing.is_none() => make_slug(title),
+        Some(slug) => validate_slug(slug)?.to_owned(),
+        None => previous.map_or_else(|| make_slug(title), |game| game.slug.clone()),
     };
+    let status = form
+        .status
+        .or_else(|| previous.map(|game| game.status))
+        .unwrap_or(GameStatus::Published);
+    let previous_bundle = previous.and_then(|game| game.bundle_id);
+    let previous_cover = previous.and_then(|game| game.cover_file.as_deref());
+    if status == GameStatus::Published && previous_bundle.is_none() && form.game_file.is_none() {
+        return Err(AppError::bad_request(
+            "please upload an .html or .zip game file before publishing",
+        ));
+    }
 
-    let cover_file = if let Some((cname, cbytes)) = form.cover_file {
-        let covers_dir = state.covers_dir();
-        let stored = tokio::task::spawn_blocking(move || {
-            store_cover_image(&cname, &cbytes, &covers_dir, game_id)
-        })
-        .await
-        .map_err(AppError::internal)??;
-        if let Some(ref old_cover) = existing.item.cover_file {
-            let _ = fs::remove_file(state.covers_dir().join(old_cover));
+    let id = previous.map_or_else(Uuid::new_v4, |game| game.id);
+    let remove_cover = form.remove_cover;
+    let file_state = state.clone();
+    let (new_bundle, new_cover) = tokio::task::spawn_blocking(move || {
+        let cover = form
+            .cover_file
+            .map(|(name, bytes)| store_cover_image(&name, &bytes, &file_state.covers_dir(), id))
+            .transpose()?;
+        let bundle = form
+            .game_file
+            .map(|(name, bytes)| {
+                let bundle_id = Uuid::new_v4();
+                let dest = file_state.games_dir().join(bundle_id.to_string());
+                store_game_bundle(&name, &bytes, &dest).map(|bundle| (bundle_id, bundle))
+            })
+            .transpose();
+        match bundle {
+            Ok(bundle) => Ok((bundle, cover)),
+            Err(err) => {
+                if let Some(file) = &cover {
+                    log_cleanup(fs::remove_file(file_state.covers_dir().join(file)), file);
+                }
+                Err(err)
+            }
         }
-        Some(stored)
-    } else {
-        existing.item.cover_file
+    })
+    .await
+    .map_err(AppError::internal)??;
+
+    let bundle_id = new_bundle.as_ref().map(|(id, _)| *id).or(previous_bundle);
+    let (kind, entry_file, size) = match new_bundle.as_ref() {
+        Some((_, bundle)) => (
+            Some(bundle.kind.as_str()),
+            Some(bundle.entry_file.as_str()),
+            bundle.file_size_bytes,
+        ),
+        None => previous.map_or((None, None, 0), |game| {
+            (
+                game.kind.as_deref(),
+                game.entry_file.as_deref(),
+                game.file_size_bytes,
+            )
+        }),
     };
-
-    sqlx::query(
-        "UPDATE games
-         SET title = $1, summary = $2, description = $3, kind = $4, category = $5,
-             tags = $6, cover_file = $7, entry_file = $8, file_size_bytes = $9, updated_at = NOW()
-         WHERE id = $10",
+    let cover_file = new_cover
+        .as_deref()
+        .or(if remove_cover { None } else { previous_cover });
+    let write = sqlx::query(
+        "INSERT INTO games (id, slug, author_id, title, summary, description, kind, category,
+                            tags, cover_file, entry_file, file_size_bytes, status, bundle_id, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, clock_timestamp())
+         ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title,
+             summary = EXCLUDED.summary, description = EXCLUDED.description, kind = EXCLUDED.kind,
+             category = EXCLUDED.category, tags = EXCLUDED.tags, cover_file = EXCLUDED.cover_file,
+             entry_file = EXCLUDED.entry_file, file_size_bytes = EXCLUDED.file_size_bytes,
+             status = EXCLUDED.status, bundle_id = EXCLUDED.bundle_id, updated_at = EXCLUDED.updated_at",
     )
-    .bind(&title)
-    .bind(&summary)
-    .bind(&description)
-    .bind(&kind)
-    .bind(&category)
-    .bind(&tags)
-    .bind(&cover_file)
-    .bind(&entry_file)
-    .bind(file_size_bytes)
-    .bind(game_id)
-    .execute(&state.db)
-    .await?;
+    .bind(id)
+    .bind(&slug)
+    .bind(author_id)
+    .bind(title)
+    .bind(summary)
+    .bind(description)
+    .bind(kind)
+    .bind(category)
+    .bind(tags)
+    .bind(cover_file)
+    .bind(entry_file)
+    .bind(size)
+    .bind(status)
+    .bind(bundle_id)
+    .execute(&mut *tx)
+    .await;
 
-    Ok(Json(fetch_game_detail(state, &slug, Some(user.id)).await?))
+    let saved = match write {
+        Ok(_) => {
+            fetch_game_detail(&mut tx, GameKey::Id(id), Some(author_id), GameAccess::Owner).await
+        }
+        Err(err) => {
+            if err.as_database_error().and_then(|err| err.constraint()) == Some("games_slug_key") {
+                Err(AppError::conflict("这个作品 URL 已被使用"))
+            } else {
+                Err(err.into())
+            }
+        }
+    };
+    let saved = match saved {
+        Ok(game) => game,
+        Err(err) => {
+            drop(tx);
+            cleanup_game_files(state, new_bundle.map(|(id, _)| id), new_cover.as_deref()).await;
+            return Err(err);
+        }
+    };
+    tx.commit().await?;
+
+    let retired_bundle = previous_bundle.filter(|id| Some(*id) != bundle_id);
+    let retired_cover = previous_cover.filter(|file| Some(*file) != cover_file);
+    cleanup_game_files(state, retired_bundle, retired_cover).await;
+    tracing::info!(game_id = %id, ?status, bundle_replaced = new_bundle.is_some(), "game saved");
+    Ok(saved)
+}
+
+fn log_cleanup(result: io::Result<()>, asset: &str) {
+    if let Err(err) = result
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!(asset, error = %err, "could not remove retired game asset");
+    }
+}
+
+async fn cleanup_game_files(state: &AppState, bundle: Option<Uuid>, cover: Option<&str>) {
+    if let Some(id) = bundle {
+        let name = id.to_string();
+        log_cleanup(
+            tokio::fs::remove_dir_all(state.games_dir().join(&name)).await,
+            &name,
+        );
+    }
+    if let Some(file) = cover {
+        log_cleanup(
+            tokio::fs::remove_file(state.covers_dir().join(file)).await,
+            file,
+        );
+    }
 }
 
 #[handler]
@@ -884,20 +1045,36 @@ pub async fn delete_game(
     PathParam(slug): PathParam<String>,
 ) -> AppResult<StatusCode> {
     let user = require_user(state, jar).await?;
-    let existing = fetch_game_detail(state, &slug, Some(user.id)).await?;
-    if existing.item.author_id != user.id {
+    delete_owned_game(state, user.id, GameKey::Slug(&slug)).await
+}
+
+#[handler]
+pub async fn delete_my_game(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    PathParam(id): PathParam<Uuid>,
+) -> AppResult<StatusCode> {
+    let user = require_user(state, jar).await?;
+    delete_owned_game(state, user.id, GameKey::Id(id)).await
+}
+
+async fn delete_owned_game(
+    state: &AppState,
+    author_id: Uuid,
+    key: GameKey<'_>,
+) -> AppResult<StatusCode> {
+    let mut tx = state.db.begin().await?;
+    let game = fetch_game_detail(&mut tx, key, Some(author_id), GameAccess::Edit).await?;
+    if game.item.author_id != author_id {
         return Err(AppError::forbidden("only the creator can delete this game"));
     }
 
     sqlx::query("DELETE FROM games WHERE id = $1")
-        .bind(existing.item.id)
-        .execute(&state.db)
+        .bind(game.item.id)
+        .execute(&mut *tx)
         .await?;
-
-    let _ = fs::remove_dir_all(state.games_dir().join(existing.item.id.to_string()));
-    if let Some(ref cf) = existing.item.cover_file {
-        let _ = fs::remove_file(state.covers_dir().join(cf));
-    }
+    tx.commit().await?;
+    cleanup_game_files(state, game.item.bundle_id, game.item.cover_file.as_deref()).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -907,7 +1084,8 @@ pub async fn record_play(
     PathParam(slug): PathParam<String>,
 ) -> AppResult<Json<PlayResp>> {
     let play_count: i64 = sqlx::query_scalar(
-        "UPDATE games SET play_count = play_count + 1 WHERE slug = $1 RETURNING play_count",
+        "UPDATE games SET play_count = play_count + 1
+         WHERE slug = $1 AND status = 'published' RETURNING play_count",
     )
     .bind(&slug)
     .fetch_optional(&state.db)
@@ -923,12 +1101,19 @@ pub async fn serve_play_file(
 ) -> AppResult<Response> {
     let safe_rel =
         sanitize_rel_path(&rel_path).ok_or_else(|| AppError::bad_request("invalid asset path"))?;
-    let full = state.games_dir().join(id.to_string()).join(&safe_rel);
-    if !full.is_file() {
-        return Err(AppError::not_found("game file not found"));
-    }
+    let bundle_id: Uuid = sqlx::query_scalar(
+        "SELECT bundle_id FROM games WHERE (bundle_id = $1 OR id = $1) AND status = 'published'",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("game file not found"))?;
+    let full = state
+        .games_dir()
+        .join(bundle_id.to_string())
+        .join(&safe_rel);
 
-    let bytes = tokio::fs::read(&full).await?;
+    let bytes = read_asset(&full).await?;
     let mime = mime_guess::from_path(&full)
         .first_or_octet_stream()
         .essence_str()
@@ -957,10 +1142,7 @@ pub async fn serve_play_file(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
         )
-        .header(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=60"),
-        )
+        .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
         .body(bytes))
 }
 
@@ -972,11 +1154,49 @@ pub async fn serve_cover(
     if file.contains('/') || file.contains('\\') || file.contains("..") || file.is_empty() {
         return Err(AppError::bad_request("invalid cover path"));
     }
-    let full = state.covers_dir().join(&file);
-    if !full.is_file() {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM games WHERE cover_file = $1 AND status = 'published')",
+    )
+    .bind(&file)
+    .fetch_one(&state.db)
+    .await?;
+    if !exists {
         return Err(AppError::not_found("cover not found"));
     }
-    let bytes = tokio::fs::read(&full).await?;
+    cover_response(state, &file).await
+}
+
+#[handler]
+pub async fn serve_my_cover(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    PathParam((id, file)): PathParam<(Uuid, String)>,
+) -> AppResult<Response> {
+    let user = require_user(state, jar).await?;
+    let cover: String = sqlx::query_scalar(
+        "SELECT cover_file FROM games WHERE id = $1 AND author_id = $2 AND cover_file = $3",
+    )
+    .bind(id)
+    .bind(user.id)
+    .bind(&file)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("cover not found"))?;
+    cover_response(state, &cover).await
+}
+
+async fn read_asset(path: &Path) -> AppResult<Vec<u8>> {
+    tokio::fs::read(path).await.map_err(|err| match err.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::IsADirectory => {
+            AppError::not_found("asset not found")
+        }
+        _ => err.into(),
+    })
+}
+
+async fn cover_response(state: &AppState, file: &str) -> AppResult<Response> {
+    let full = state.covers_dir().join(file);
+    let bytes = read_asset(&full).await?;
     let mime = mime_guess::from_path(&full)
         .first_or_octet_stream()
         .essence_str()
@@ -984,10 +1204,8 @@ pub async fn serve_cover(
     Ok(Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
-        .header(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=86400"),
-        )
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
         .body(bytes))
 }
 
@@ -1057,5 +1275,22 @@ mod tests {
         assert!(s.starts_with("neon-drift-"));
         let zh = make_slug("纯中文小游戏");
         assert!(zh.starts_with("game-"));
+    }
+
+    #[test]
+    fn custom_slug_is_a_single_readable_url_segment() {
+        assert_eq!(validate_slug(" lantern-2 ").unwrap(), "lantern-2");
+        for invalid in [
+            "",
+            "Game",
+            "game--two",
+            "-game",
+            "game-",
+            "game/two",
+            "game?two",
+        ] {
+            assert!(validate_slug(invalid).is_err(), "accepted {invalid:?}");
+        }
+        assert!(validate_slug(&"a".repeat(MAX_SLUG_LEN + 1)).is_err());
     }
 }

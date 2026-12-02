@@ -65,11 +65,12 @@ pub async fn toggle_like(
     PathParam(slug): PathParam<String>,
 ) -> AppResult<Json<LikeToggleResp>> {
     let user = require_user(state, jar).await?;
-    let game_id: Uuid = sqlx::query_scalar("SELECT id FROM games WHERE slug = $1")
-        .bind(&slug)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("game not found"))?;
+    let game_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM games WHERE slug = $1 AND status = 'published'")
+            .bind(&slug)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("game not found"))?;
 
     let deleted = sqlx::query("DELETE FROM game_likes WHERE user_id = $1 AND game_id = $2")
         .bind(user.id)
@@ -104,11 +105,12 @@ pub async fn list_comments(
     Data(state): Data<&AppState>,
     PathParam(slug): PathParam<String>,
 ) -> AppResult<Json<Vec<CommentItem>>> {
-    let game_id: Uuid = sqlx::query_scalar("SELECT id FROM games WHERE slug = $1")
-        .bind(&slug)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("game not found"))?;
+    let game_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM games WHERE slug = $1 AND status = 'published'")
+            .bind(&slug)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("game not found"))?;
 
     let rows = sqlx::query_as::<_, CommentItem>(
         "SELECT c.id, c.game_id, c.body, c.created_at,
@@ -139,11 +141,12 @@ pub async fn create_comment(
         return Err(AppError::bad_request("comment must be 1-1000 characters"));
     }
 
-    let game_id: Uuid = sqlx::query_scalar("SELECT id FROM games WHERE slug = $1")
-        .bind(&slug)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("game not found"))?;
+    let game_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM games WHERE slug = $1 AND status = 'published'")
+            .bind(&slug)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("game not found"))?;
 
     let id = Uuid::new_v4();
     let created_at: DateTime<Utc> = sqlx::query_scalar(
@@ -187,7 +190,7 @@ pub async fn delete_comment(
         "SELECT c.user_id AS comment_author, g.author_id AS game_author
          FROM comments c
          JOIN games g ON g.id = c.game_id
-         WHERE c.id = $1",
+         WHERE c.id = $1 AND g.status = 'published'",
     )
     .bind(comment_id)
     .fetch_optional(&state.db)
@@ -286,9 +289,10 @@ pub async fn get_profile(
         "SELECT
             (SELECT COUNT(*) FROM follows WHERE followee_id = $1) AS follower_count,
             (SELECT COUNT(*) FROM follows WHERE follower_id = $1) AS following_count,
-            (SELECT COUNT(*) FROM games WHERE author_id = $1) AS game_count,
-            COALESCE((SELECT SUM(play_count)::bigint FROM games WHERE author_id = $1), 0) AS total_plays,
-            (SELECT COUNT(*) FROM game_likes gl JOIN games g ON g.id = gl.game_id WHERE g.author_id = $1) AS total_likes,
+            (SELECT COUNT(*) FROM games WHERE author_id = $1 AND status = 'published') AS game_count,
+            COALESCE((SELECT SUM(play_count)::bigint FROM games WHERE author_id = $1 AND status = 'published'), 0) AS total_plays,
+            (SELECT COUNT(*) FROM game_likes gl JOIN games g ON g.id = gl.game_id
+             WHERE g.author_id = $1 AND g.status = 'published') AS total_likes,
             CASE WHEN $2::uuid IS NULL THEN FALSE ELSE EXISTS (
                 SELECT 1 FROM follows WHERE follower_id = $2 AND followee_id = $1
             ) END AS is_following",
@@ -298,12 +302,12 @@ pub async fn get_profile(
     .fetch_one(&state.db)
     .await?;
 
-    let games = owned_games(state, user.id, viewer_id).await?;
+    let games = published_games_by(state, user.id, viewer_id).await?;
 
     let liked_games = sqlx::query_as::<_, GameItem>(
         "SELECT
             g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags,
-            g.cover_file, g.entry_file, g.file_size_bytes, g.play_count,
+            g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
             CASE WHEN $2::uuid IS NULL THEN FALSE ELSE EXISTS (
@@ -315,7 +319,7 @@ pub async fn get_profile(
          FROM game_likes myl
          JOIN games g ON g.id = myl.game_id
          JOIN users u ON u.id = g.author_id
-         WHERE myl.user_id = $1
+         WHERE myl.user_id = $1 AND g.status = 'published'
          ORDER BY myl.created_at DESC
          LIMIT 24",
     )
@@ -337,7 +341,7 @@ pub async fn get_profile(
     }))
 }
 
-async fn owned_games(
+async fn published_games_by(
     state: &AppState,
     author_id: Uuid,
     viewer_id: Option<Uuid>,
@@ -345,7 +349,7 @@ async fn owned_games(
     let games = sqlx::query_as::<_, GameItem>(
         "SELECT
             g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags,
-            g.cover_file, g.entry_file, g.file_size_bytes, g.play_count,
+            g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
             CASE WHEN $2::uuid IS NULL THEN FALSE ELSE EXISTS (
@@ -356,7 +360,7 @@ async fn owned_games(
             u.display_name AS author_display_name, u.avatar_hue AS author_avatar_hue, u.avatar_version AS author_avatar_version
          FROM games g
          JOIN users u ON u.id = g.author_id
-         WHERE g.author_id = $1
+         WHERE g.author_id = $1 AND g.status = 'published'
          ORDER BY g.created_at DESC",
     )
     .bind(author_id)
@@ -372,5 +376,7 @@ pub async fn dashboard(
     jar: &CookieJar,
 ) -> AppResult<Json<Vec<GameCardResp>>> {
     let user = require_user(state, jar).await?;
-    Ok(Json(owned_games(state, user.id, Some(user.id)).await?))
+    Ok(Json(
+        published_games_by(state, user.id, Some(user.id)).await?,
+    ))
 }

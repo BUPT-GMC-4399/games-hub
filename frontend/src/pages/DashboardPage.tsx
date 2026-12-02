@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Gamepad2, Heart, MessageCircle, Play, Plus, Settings } from 'lucide-react';
+import { FolderOpen, Gamepad2, Heart, MessageCircle, Play, Plus, Settings } from 'lucide-react';
 import { api, type GameCardItem, type UserPublic } from '../api';
 import { GameCard } from '../components/GameCard';
 
@@ -23,7 +23,7 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
   }, [retry]);
 
   const stats = games && [
-    { label: '作品数', icon: Gamepad2, value: games.length },
+    { label: '已发布作品数', icon: Gamepad2, value: games.length },
     { label: '累计访问（试玩页）', icon: Play, value: games.reduce((sum, game) => sum + game.play_count, 0) },
     { label: '收到的评论', icon: MessageCircle, value: games.reduce((sum, game) => sum + game.comment_count, 0) },
     { label: '收到的点赞', icon: Heart, value: games.reduce((sum, game) => sum + game.like_count, 0) },
@@ -39,6 +39,9 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => onNavigate('/settings')} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-violet-300/20 bg-[#17162C] px-3 text-sm text-slate-200 hover:bg-[#211E3D]">
             <Settings className="h-4 w-4" aria-hidden="true" /> 个人配置
+          </button>
+          <button type="button" onClick={() => onNavigate('/manage/games')} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-violet-300/20 bg-[#17162C] px-3 text-sm text-slate-200 hover:bg-[#211E3D]">
+            <FolderOpen className="h-4 w-4" aria-hidden="true" /> 管理作品
           </button>
           <button type="button" onClick={onOpenUpload} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl bg-violet-600 px-3 text-sm font-semibold text-white hover:bg-violet-500">
             <Plus className="h-4 w-4" aria-hidden="true" /> 上传作品
@@ -69,7 +72,7 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
           </dl>
 
           <section className="mt-8" aria-labelledby="my-games">
-            <h2 id="my-games" className="mb-4 font-heading text-xl font-semibold text-white">我的作品</h2>
+            <h2 id="my-games" className="mb-4 font-heading text-xl font-semibold text-white">已发布作品</h2>
             {games.length ? (
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {games.map((game) => (
@@ -77,7 +80,7 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
                 ))}
               </div>
             ) : (
-              <p className="rounded-2xl border border-violet-300/15 bg-[#151428] p-5 text-sm text-slate-300">还没有作品。上传游戏后，这里会显示每个作品的访问和评论。</p>
+              <p className="rounded-2xl border border-violet-300/15 bg-[#151428] p-5 text-sm text-slate-300">还没有已发布的作品。</p>
             )}
           </section>
         </>
