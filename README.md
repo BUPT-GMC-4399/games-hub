@@ -121,9 +121,31 @@ games-hub/
 | 健康检查 | `GET /api/health` | 检查服务与 PostgreSQL 连通性 |
 | 账号认证 | `POST /api/auth/{register,login,logout}` · `GET / PATCH /api/auth/me` | 注册、登录、登出、当前用户与资料更新 |
 | 作品管理 | `GET / POST /api/games` · `GET / PATCH / DELETE /api/games/:slug` · `POST /api/games/:slug/play` | 筛选列表、上传/更新/删除作品与游玩计数 |
+| 游戏联机 | `POST /api/games/:slug/multiplayer-ticket` · `GET /multiplayer/ws` | 试玩联机票据与 WebSocket 房间 |
 | 社交互动 | `POST /api/games/:slug/like` · `GET / POST /api/games/:slug/comments` · `DELETE /api/comments/:id` | 点赞、评论与评论管理 |
 | 创作者主页 | `GET /api/users/:username` · `POST /api/users/:username/follow` | 主页统计、作品集与关注切换 |
 | 静态分发 | `GET /play-files/:id/*path` · `GET /covers/:file` | 沙盒游戏静态资源与封面图分发 |
+
+## 游戏联机
+
+把 [双人井字棋](examples/multiplayer-tic-tac-toe.html) 作为单 HTML 作品上传并发布。双方登录 Games Hub 后打开同一个作品，一人建房并分享房间码，另一人输码加入。游戏代码负责回合、落子和胜负，Games Hub 负责管理房间和转发消息。
+
+### 接入方式
+
+1. 在沙盒游戏中创建 `MessageChannel`，使用 `window.parent.postMessage({ type: 'games-hub:multiplayer-ticket' }, '*', [channel.port2])`。先在 `channel.port1` 上监听回复。试玩页通过该端口返回 `{ ok: true, url, ticket }` 或 `{ ok: false, error }`。
+2. 打开返回的 WebSocket `url`，连接后先发 `{"type":"connect","ticket":"…"}`。票据限当前作品、30 秒内有效、只能使用一次。收到 `{"type":"ready","player_id":"…"}` 后即可操作房间。`player_id` 是本次连接的标识。
+3. 使用下表的 JSON 消息操作房间。
+
+| 游戏发送 | 服务端行为 |
+| :--- | :--- |
+| `{"type":"create","max_players":2}` | 创建房间，容量可选 2–4 人 |
+| `{"type":"join","code":"ABCD2345"}` | 加入当前作品下的房间 |
+| `{"type":"send","payload":{"move":4}}` | 向房内所有玩家（含发送者）广播 `{"type":"message","from":"…","payload":{"move":4}}` |
+| `{"type":"leave"}` | 离开房间，向当前连接返回 `{"type":"left"}` |
+
+建房、加入和成员变动时，房内玩家会收到 `{"type":"room","code":"ABCD2345","members":["…"],"max_players":2}`。失败时会收到 `{"type":"error","code":"…"}`。每条客户端 JSON 消息最多 8 KiB，每条连接每秒最多 60 条消息。
+
+房间状态存在当前服务进程中。断线视为离房，最后一名玩家离开后房间关闭，服务重启时现有对局结束。
 
 ## 发布与部署
 

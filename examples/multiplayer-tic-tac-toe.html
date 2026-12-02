@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>双人井字棋</title>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.45 system-ui, sans-serif; color: #f7f2ff; background: #100d1c; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
+    main { width: min(100%, 700px); display: grid; grid-template-columns: minmax(190px, 1fr) minmax(0, 270px); gap: 24px; align-items: center; }
+    h1 { font-size: clamp(1.65rem, 5vw, 2.4rem); margin: 0 0 8px; }
+    p { margin: 0 0 12px; color: #d3c9e7; }
+    #status { min-height: 3em; }
+    button, input { min-height: 44px; border: 1px solid #76648c; border-radius: 8px; padding: 8px 12px; color: inherit; font: inherit; }
+    input { width: 100%; background: #191426; letter-spacing: .12em; text-transform: uppercase; }
+    button { background: #312444; cursor: pointer; }
+    button:hover:enabled { background: #4b3767; }
+    button:focus-visible, input:focus-visible { outline: 2px solid #e1beff; outline-offset: 3px; }
+    button:disabled { cursor: default; }
+    #create { background: #6c3ca6; }
+    #create:hover:enabled { background: #804bc1; }
+    form { display: grid; gap: 8px; margin-top: 12px; }
+    #room-code { letter-spacing: .12em; color: #fff; font: 700 1.2rem monospace; overflow-wrap: anywhere; }
+    #board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    #board button { aspect-ratio: 1; padding: 0; font: 700 clamp(1.5rem, 7vw, 2.75rem)/1 system-ui, sans-serif; background: #1d162e; }
+    #board button:hover:enabled { background: #33224b; }
+    #board [data-mark="X"] { color: #dfb4ff; }
+    #board [data-mark="O"] { color: #7ae2cb; }
+    @media (max-width: 510px) {
+      body { padding: 16px; }
+      main { grid-template-columns: 1fr; max-width: 300px; gap: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <section aria-labelledby="title">
+      <h1 id="title">双人井字棋</h1>
+      <p id="status" role="status">创建房间，把房间码发给朋友。双方进入后开始。</p>
+      <div id="lobby">
+        <button id="create" type="button">创建房间</button>
+        <form id="join">
+          <label for="code">房间码</label>
+          <input id="code" required maxlength="8" minlength="8" pattern="[A-HJ-NP-Za-hj-np-z2-9]{8}" autocomplete="off" autocapitalize="characters" spellcheck="false">
+          <button id="join-button" type="submit">加入房间</button>
+        </form>
+      </div>
+      <div id="room" hidden>
+        <p>房间码 <strong id="room-code"></strong></p>
+        <button id="leave" type="button">离开房间</button>
+        <button id="rematch" type="button" hidden>再来一局</button>
+      </div>
+    </section>
+    <div id="board" role="group" aria-label="井字棋棋盘"></div>
+  </main>
+  <script>
+    const status = document.querySelector('#status');
+    const lobby = document.querySelector('#lobby');
+    const room = document.querySelector('#room');
+    const roomCode = document.querySelector('#room-code');
+    const create = document.querySelector('#create');
+    const join = document.querySelector('#join-button');
+    const codeInput = document.querySelector('#code');
+    const rematch = document.querySelector('#rematch');
+
+    const opening = '创建房间，把房间码发给朋友。双方进入后开始。';
+    const wins = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+    const marks = ['X', 'O'];
+    const errors = {
+      invalid_ticket: '连接票据已失效，请重试。',
+      room_not_found: '找不到这个房间，请核对房间码。',
+      room_full: '这个房间已满。',
+      rooms_full: '联机房间已满，请稍后重试。',
+      rate_limited: '操作过快，请重新连接。',
+    };
+    let socket;
+    let playerId;
+    let currentCode = '';
+    let members = [];
+    let busy = false;
+    let waiting = false;
+    let board = Array(9).fill('');
+    let turn = 0;
+    let result = '';
+
+    const cells = board.map((_, index) => {
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.addEventListener('click', () => {
+        if (!canMove() || board[index]) return;
+        waiting = true;
+        send({ type: 'send', payload: { move: index } });
+        draw();
+      });
+      document.querySelector('#board').append(cell);
+      return cell;
+    });
+
+    function canMove() {
+      return members.length === 2 && members[turn] === playerId && !result && !waiting;
+    }
+
+    function draw(message) {
+      lobby.hidden = !!currentCode;
+      room.hidden = !currentCode;
+      roomCode.textContent = currentCode;
+      create.disabled = join.disabled = busy;
+      rematch.hidden = !result || members.length !== 2;
+      for (const [index, cell] of cells.entries()) {
+        const mark = board[index];
+        cell.textContent = mark;
+        cell.dataset.mark = mark;
+        cell.disabled = !canMove() || !!mark;
+        cell.setAttribute('aria-label', `第 ${index + 1} 格，${mark || '空'}`);
+      }
+      let detail = opening;
+      if (currentCode) {
+        if (members.length < 2) detail = '等待朋友加入。';
+        else if (result === 'draw') detail = '平局。';
+        else if (result) detail = `${result} 获胜！`;
+        else detail = `你执 ${marks[members.indexOf(playerId)]}，${canMove() ? '轮到你了。' : waiting ? '正在同步落子。' : '等待对方落子。'}`;
+      }
+      status.textContent = message || detail;
+    }
+
+    function resetBoard() {
+      board.fill('');
+      turn = 0;
+      waiting = false;
+      result = '';
+    }
+
+    function send(command) {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(command));
+    }
+
+    function ticket() {
+      return new Promise((resolve, reject) => {
+        if (window.parent === window) {
+          reject(new Error('请上传到 Games Hub，再从试玩页打开。'));
+          return;
+        }
+        const channel = new MessageChannel();
+        const timer = setTimeout(() => {
+          channel.port1.close();
+          reject(new Error('试玩页未响应，请刷新后重试。'));
+        }, 8000);
+        channel.port1.onmessage = ({ data }) => {
+          clearTimeout(timer);
+          channel.port1.close();
+          if (data.ok) resolve(data);
+          else reject(new Error(data.error));
+        };
+        window.parent.postMessage({ type: 'games-hub:multiplayer-ticket' }, '*', [channel.port2]);
+      });
+    }
+
+    async function enter(command) {
+      if (busy || currentCode) return;
+      busy = true;
+      draw('正在连接联机服务…');
+      if (socket?.readyState === WebSocket.OPEN && playerId) {
+        send(command);
+        return;
+      }
+      try {
+        const { url, ticket: token } = await ticket();
+        const connection = new WebSocket(url);
+        socket = connection;
+        playerId = undefined;
+        let failure;
+        const timer = setTimeout(() => {
+          failure = '连接超时，请重试。';
+          connection.close();
+        }, 10000);
+        connection.addEventListener('open', () => send({ type: 'connect', ticket: token }));
+        connection.addEventListener('message', ({ data }) => {
+          const event = JSON.parse(data);
+          if (event.type === 'ready') {
+            clearTimeout(timer);
+            playerId = event.player_id;
+            send(command);
+          } else if (event.type === 'error' && !playerId) {
+            failure = errors[event.code] || '无法连接联机服务。';
+          } else {
+            receive(event);
+          }
+        });
+        connection.addEventListener('close', () => {
+          clearTimeout(timer);
+          if (socket !== connection) return;
+          socket = undefined;
+          playerId = undefined;
+          busy = false;
+          currentCode = '';
+          members = [];
+          resetBoard();
+          draw(failure || '连接已断开，可以创建或重新加入房间。');
+        });
+      } catch (error) {
+        busy = false;
+        draw(error.message);
+      }
+    }
+
+    function receive(event) {
+      switch (event.type) {
+        case 'room':
+          if (currentCode !== event.code || members.join() !== event.members.join()) resetBoard();
+          currentCode = event.code;
+          members = event.members;
+          busy = false;
+          draw();
+          break;
+        case 'left':
+          currentCode = '';
+          members = [];
+          resetBoard();
+          draw();
+          break;
+        case 'error':
+          busy = waiting = false;
+          draw(errors[event.code] || '操作失败，请重试。');
+          break;
+        case 'message': {
+          if (members.length !== 2 || !members.includes(event.from)) return;
+          const { move, reset } = event.payload || {};
+          if (reset === true && result) resetBoard();
+          if (!result && event.from === members[turn] && Number.isInteger(move) &&
+              move >= 0 && move < board.length && !board[move]) {
+            const mark = marks[turn];
+            board[move] = mark;
+            if (wins.some(line => line.every(index => board[index] === mark))) result = mark;
+            else if (board.every(Boolean)) result = 'draw';
+            turn = 1 - turn;
+          }
+          if (event.from === playerId) waiting = false;
+          draw();
+          break;
+        }
+      }
+    }
+
+    create.addEventListener('click', () => enter({ type: 'create', max_players: 2 }));
+    document.querySelector('#join').addEventListener('submit', event => {
+      event.preventDefault();
+      enter({ type: 'join', code: codeInput.value });
+    });
+    document.querySelector('#leave').addEventListener('click', () => send({ type: 'leave' }));
+    rematch.addEventListener('click', () => send({ type: 'send', payload: { reset: true } }));
+    window.addEventListener('pagehide', () => socket?.close());
+    draw();
+  </script>
+</body>
+</html>

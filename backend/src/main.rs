@@ -2,6 +2,7 @@ mod auth;
 mod avatar;
 mod error;
 mod games;
+mod multiplayer;
 mod oauth;
 mod seed;
 mod social;
@@ -213,6 +214,8 @@ async fn main() -> Result<()> {
                 .delete(games::delete_game),
         )
         .at("/api/games/:slug/play", post(games::record_play))
+        .at("/api/games/:slug/multiplayer-ticket", post(multiplayer::issue_ticket))
+        .at("/multiplayer/ws", get(multiplayer::connect))
         .at("/api/games/:slug/like", post(social::toggle_like))
         .at(
             "/api/games/:slug/comments",
@@ -245,7 +248,8 @@ async fn main() -> Result<()> {
             .instrument(span)
             .await
         })
-        .data(state);
+        .data(state)
+        .data(Arc::new(multiplayer::Multiplayer::new()));
 
     let addr = format!("0.0.0.0:{port}");
     tracing::info!("games-hub listening on http://{addr}");

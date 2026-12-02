@@ -252,6 +252,12 @@ export const api = {
     request<{ play_count: number }>(`/api/games/${encodeURIComponent(slug)}/play`, {
       method: 'POST',
     }),
+  multiplayerTicket: (slug: string, signal: AbortSignal) =>
+    request<{ ticket: string }>(`/api/games/${encodeURIComponent(slug)}/multiplayer-ticket`, {
+      method: 'POST',
+      headers: { 'X-Games-Hub-Multiplayer': '1' },
+      signal,
+    }),
   toggleLike: (slug: string) =>
     request<{ liked: boolean; like_count: number }>(`/api/games/${encodeURIComponent(slug)}/like`, {
       method: 'POST',

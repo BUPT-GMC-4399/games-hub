@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -51,7 +51,9 @@ export function PlayPage({
   const [theater, setTheater] = useState(false);
   const [copied, setCopied] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const countedSlugRef = useRef<string | null>(null);
+  const gameSlug = game?.slug;
 
   useEffect(() => {
     let cancelled = false;
@@ -79,6 +81,45 @@ export function PlayPage({
       cancelled = true;
     };
   }, [slug, refreshKey]);
+
+  useLayoutEffect(() => {
+    if (gameSlug !== slug) return;
+    const controller = new AbortController();
+    let requesting = false;
+
+    async function issueTicket(event: MessageEvent) {
+      if (event.origin !== 'null' || event.source !== iframeRef.current?.contentWindow ||
+          event.data?.type !== 'games-hub:multiplayer-ticket' || event.ports.length !== 1) return;
+
+      const [port] = event.ports;
+      if (requesting) {
+        port.postMessage({ ok: false, error: '票据请求正在处理' });
+        port.close();
+        return;
+      }
+
+      requesting = true;
+      try {
+        const { ticket } = await api.multiplayerTicket(slug, controller.signal);
+        const url = new URL('/multiplayer/ws', window.location.href);
+        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+        port.postMessage({ ok: true, ticket, url: url.href });
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          port.postMessage({ ok: false, error: error instanceof Error ? error.message : '无法连接联机服务' });
+        }
+      } finally {
+        requesting = false;
+        port.close();
+      }
+    }
+
+    window.addEventListener('message', issueTicket);
+    return () => {
+      window.removeEventListener('message', issueTicket);
+      controller.abort();
+    };
+  }, [slug, gameSlug, iframeKey]);
 
   async function handleLike() {
     if (!game) return;
@@ -210,6 +251,7 @@ export function PlayPage({
         className="relative overflow-hidden rounded-2xl border border-violet-400/25 bg-black shadow-2xl shadow-violet-950/50"
       >
         <iframe
+          ref={iframeRef}
           key={`${game.id}-${iframeKey}`}
           src={game.play_url}
           title={game.title}
