@@ -194,8 +194,8 @@ pub async fn seed_if_empty(state: &AppState) -> Result<()> {
         fs::write(game_dir.join("index.html"), html.as_bytes())?;
 
         sqlx::query(
-            "INSERT INTO games (id, slug, author_id, title, summary, description, kind, category, tags, entry_file, file_size_bytes)
-             VALUES ($1, $2, $3, $4, $5, $6, 'single_html', $7, $8, 'index.html', $9)
+            "INSERT INTO games (id, bundle_id, slug, author_id, title, summary, description, kind, category, tags, entry_file, file_size_bytes)
+             VALUES ($1, $1, $2, $3, $4, $5, $6, 'single_html', $7, $8, 'index.html', $9)
              ON CONFLICT (slug) DO NOTHING",
         )
         .bind(game_id)

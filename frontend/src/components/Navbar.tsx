@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { ChevronDown, Gamepad2, LayoutDashboard, LogIn, Plus, Search, Settings, Shield, UserRound } from 'lucide-react';
+import { ChevronDown, FolderOpen, Gamepad2, LayoutDashboard, LogIn, Plus, Search, Settings, Shield, UserRound } from 'lucide-react';
 import { avatarUrl, type UserPublic } from '../api';
 
 interface NavbarProps {
@@ -94,7 +94,7 @@ export function Navbar({
             e.preventDefault();
             onNavigate('/');
           }}
-          className="relative mx-auto flex-1 max-w-md"
+          className="relative mx-auto min-w-0 flex-1 max-w-md"
         >
           <Search
             className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -146,6 +146,9 @@ export function Navbar({
               <div className="absolute right-0 top-full mt-2 w-52 rounded-xl border border-violet-300/20 bg-[#17162C] p-1.5 shadow-xl">
                 <button type="button" className={menuItem} onClick={() => openAccountPage('/dashboard')}>
                   <LayoutDashboard className="h-4 w-4" aria-hidden="true" /> 我的 Dashboard
+                </button>
+                <button type="button" className={menuItem} onClick={() => openAccountPage('/manage/games')}>
+                  <FolderOpen className="h-4 w-4" aria-hidden="true" /> 我的作品
                 </button>
                 <button type="button" className={menuItem} onClick={() => openAccountPage('/settings')}>
                   <Settings className="h-4 w-4" aria-hidden="true" /> 个人配置

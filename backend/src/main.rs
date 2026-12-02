@@ -198,6 +198,14 @@ async fn main() -> Result<()> {
             "/api/games",
             get(games::list_games).post(games::upload_game),
         )
+        .at("/api/my-games", get(games::list_my_games))
+        .at(
+            "/api/my-games/:id",
+            get(games::get_my_game)
+                .patch(games::update_my_game)
+                .delete(games::delete_my_game),
+        )
+        .at("/api/my-games/:id/cover/:file", get(games::serve_my_cover))
         .at(
             "/api/games/:slug",
             get(games::get_game)

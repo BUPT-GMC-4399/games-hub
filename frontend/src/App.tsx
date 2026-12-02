@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { api, type GameDetail, type PublicAuthConfig, type UserPublic } from './api';
+import { api, type PublicAuthConfig, type UserPublic } from './api';
 import { AuthModal } from './components/AuthModal';
 import { Navbar } from './components/Navbar';
-import { UploadModal } from './components/UploadModal';
 import { AdminPage } from './pages/AdminPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ExplorePage } from './pages/ExplorePage';
+import { GameManagementPage } from './pages/GameManagementPage';
 import { PlayPage } from './pages/PlayPage';
 import { ProfilePage } from './pages/ProfilePage';
 
@@ -15,6 +15,7 @@ type Route =
   | { page: 'explore' }
   | { page: 'play'; slug: string }
   | { page: 'profile'; username: string }
+  | { page: 'manage'; gameKey?: string }
   | { page: 'admin' }
   | { page: 'settings' }
   | { page: 'dashboard' };
@@ -23,6 +24,8 @@ function parseRoute(pathname: string): Route {
   if (/^\/admin\/?$/.test(pathname)) return { page: 'admin' };
   if (/^\/settings\/?$/.test(pathname)) return { page: 'settings' };
   if (/^\/dashboard\/?$/.test(pathname)) return { page: 'dashboard' };
+  const manageMatch = /^\/manage\/games(?:\/(new|[0-9a-f-]{36}))?\/?$/.exec(pathname);
+  if (manageMatch) return { page: 'manage', gameKey: manageMatch[1] };
   const playMatch = /^\/play\/([^/]+)\/?$/.exec(pathname);
   if (playMatch) return { page: 'play', slug: decodeURIComponent(playMatch[1]) };
   const userMatch = /^\/u\/([^/]+)\/?$/.exec(pathname);
@@ -45,13 +48,12 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTag, setActiveTag] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [editingGame, setEditingGame] = useState<GameDetail | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const navigate = useCallback((path: string) => {
+  const navigate = useCallback((path: string, replace = false) => {
     if (window.location.pathname !== path) {
-      window.history.pushState(null, '', path);
+      if (replace) window.history.replaceState(null, '', path);
+      else window.history.pushState(null, '', path);
     }
     setRoute(parseRoute(path));
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -100,8 +102,7 @@ export function App() {
   }
 
   function openUpload() {
-    setEditingGame(null);
-    setUploadOpen(true);
+    navigate('/manage/games/new');
   }
 
   function handlePasswordChanged() {
@@ -178,10 +179,7 @@ export function App() {
           onNavigate={navigate}
           onSelectTag={handleSelectTag}
           onOpenAuth={(m) => setAuthMode(m)}
-          onEditGame={(g) => {
-            setEditingGame(g);
-            setUploadOpen(true);
-          }}
+          onEditGame={(g) => navigate(`/manage/games/${g.id}`)}
         />
       )}
 
@@ -227,6 +225,27 @@ export function App() {
         <DashboardPage key={user.id} user={user} onNavigate={navigate} onOpenUpload={openUpload} />
       )}
 
+      {route.page === 'manage' && (
+        <GameManagementPage
+          key={`${user?.id ?? 'guest'}:${route.gameKey ?? 'list'}`}
+          gameKey={route.gameKey}
+          user={user}
+          authReady={!authLoading}
+          onNavigate={navigate}
+          onOpenAuth={() => setAuthMode('login')}
+          onSaved={(game) => {
+            setRefreshKey((k) => k + 1);
+            if (route.gameKey === 'new') navigate(`/manage/games/${game.id}`, true);
+            setBanner({ kind: 'ok', text: game.status === 'draft' ? '草稿已保存' : '已保存并发布' });
+          }}
+          onDeleted={() => {
+            setRefreshKey((k) => k + 1);
+            setBanner({ kind: 'ok', text: '作品已删除' });
+            navigate('/manage/games');
+          }}
+        />
+      )}
+
       {route.page === 'admin' && user && (
         <AdminPage
           user={user}
@@ -248,20 +267,6 @@ export function App() {
           onSuccess={(u) => {
             setUser(u);
             setRefreshKey((k) => k + 1);
-          }}
-        />
-      )}
-
-      {uploadOpen && (
-        <UploadModal
-          editing={editingGame}
-          onClose={() => {
-            setUploadOpen(false);
-            setEditingGame(null);
-          }}
-          onSaved={(saved) => {
-            setRefreshKey((k) => k + 1);
-            navigate(`/play/${saved.slug}`);
           }}
         />
       )}

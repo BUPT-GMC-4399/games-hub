@@ -1,0 +1,401 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowLeft, ChevronRight, ExternalLink, Gamepad2, ImagePlus, Plus, Trash2 } from 'lucide-react';
+import {
+  api,
+  CATEGORIES,
+  formatBytes,
+  formatRelativeTime,
+  type GameStatus,
+  type ManagedGame,
+  type ManagedGameCard,
+  type UserPublic,
+} from '../api';
+
+const gamesPath = '/manage/games';
+const panelClass = 'rounded-2xl border border-violet-300/18 bg-[#151428]';
+const actionClass = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400 disabled:cursor-not-allowed disabled:opacity-50';
+const primaryClass = `${actionClass} bg-violet-600 text-white hover:bg-violet-700`;
+const secondaryClass = `${actionClass} border border-violet-300/25 bg-[#141326] text-slate-100 hover:border-violet-400/60`;
+const inputClass = 'min-h-11 w-full min-w-0 rounded-xl border border-violet-300/25 bg-[#0D0D1D] px-3 py-2 text-sm text-slate-100 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/35';
+const labelClass = 'grid min-w-0 gap-1.5 text-sm font-medium text-slate-200';
+const hintClass = 'text-sm font-normal leading-relaxed text-slate-400';
+const fileClass = `${inputClass} cursor-pointer file:mr-3 file:rounded-md file:border-0 file:bg-violet-400/15 file:px-2.5 file:py-1 file:font-medium file:text-violet-200`;
+
+interface GameManagementPageProps {
+  gameKey?: string;
+  user: UserPublic | null;
+  authReady: boolean;
+  onNavigate: (path: string) => void;
+  onOpenAuth: () => void;
+  onSaved: (game: ManagedGame) => void;
+  onDeleted: () => void;
+}
+
+function GameStatusLabel({ status }: { status: GameStatus }) {
+  return (
+    <span className={`inline-flex w-fit shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium ${
+      status === 'published'
+        ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
+        : 'border-amber-400/30 bg-amber-400/10 text-amber-200'
+    }`}>
+      {status === 'published' ? '已发布' : '草稿'}
+    </span>
+  );
+}
+
+export function GameManagementPage({
+  gameKey, user, authReady, onNavigate, onOpenAuth, onSaved, onDeleted,
+}: GameManagementPageProps) {
+  return (
+    <main className="mx-auto min-h-[65vh] max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+      {!authReady ? (
+        <p role="status" className={hintClass}>正在加载…</p>
+      ) : !user ? (
+        <div className={`${panelClass} p-6`}>
+          <h1 className="mb-4 font-heading text-2xl font-bold text-white">登录后管理作品</h1>
+          <button type="button" onClick={onOpenAuth} className={primaryClass}>登录 / 注册</button>
+        </div>
+      ) : gameKey ? (
+        <GameEditor gameKey={gameKey} onNavigate={onNavigate} onSaved={onSaved} onDeleted={onDeleted} />
+      ) : (
+        <MyGames onNavigate={onNavigate} />
+      )}
+    </main>
+  );
+}
+
+function MyGames({ onNavigate }: Pick<GameManagementPageProps, 'onNavigate'>) {
+  const [games, setGames] = useState<ManagedGameCard[] | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    api.listMyGames()
+      .then((items) => { if (active) setGames(items); })
+      .catch((err: Error) => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, []);
+
+  return (
+    <>
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <h1 className="font-heading text-3xl font-bold tracking-tight text-white">我的作品</h1>
+        <button type="button" onClick={() => onNavigate(`${gamesPath}/new`)} className={primaryClass}>
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          新建作品
+        </button>
+      </header>
+      {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : !games ? (
+        <p role="status" className={hintClass}>正在加载作品…</p>
+      ) : games.length === 0 ? (
+        <p className={`${panelClass} px-5 py-10 text-center text-sm text-slate-300`}>
+          还没有作品。点击「新建作品」开始。
+        </p>
+      ) : (
+        <ul className={`${panelClass} divide-y divide-violet-300/12`}>
+          {games.map((game) => (
+            <li key={game.id}>
+              <button
+                type="button"
+                aria-label={`管理 ${game.title}`}
+                onClick={() => onNavigate(`${gamesPath}/${game.id}`)}
+                className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-3 text-left transition hover:bg-violet-400/10 focus-visible:outline-2 focus-visible:outline-violet-400 sm:gap-4 sm:p-4"
+              >
+                <span className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-violet-400/10 text-violet-300 sm:h-14 sm:w-24">
+                  {game.cover_url ? (
+                    <img src={game.cover_url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                  ) : (
+                    <Gamepad2 className="h-5 w-5" aria-hidden="true" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold text-white">{game.title}</span>
+                  <span className="mt-1 block truncate text-sm text-slate-400">/play/{game.slug}</span>
+                </span>
+                <GameStatusLabel status={game.status} />
+                <span className="hidden w-28 text-right text-sm text-slate-400 sm:block">
+                  {formatRelativeTime(game.updated_at)}
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-violet-300" aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function GameEditor({
+  gameKey, onNavigate, onSaved, onDeleted,
+}: Pick<GameManagementPageProps, 'onNavigate' | 'onSaved' | 'onDeleted'> & { gameKey: string }) {
+  const [game, setGame] = useState<ManagedGame | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (gameKey === 'new') return;
+    let active = true;
+    api.getMyGame(gameKey)
+      .then((saved) => { if (active) setGame(saved); })
+      .catch((err: Error) => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [gameKey]);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => onNavigate(gamesPath)}
+        className={`${actionClass} mb-2 -ml-4 text-violet-200 hover:bg-violet-400/10`}
+      >
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        我的作品
+      </button>
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <h1 className="min-w-0 break-words font-heading text-3xl font-bold tracking-tight text-white">
+            {game?.title ?? (gameKey === 'new' ? '新建作品' : '管理作品')}
+          </h1>
+          {game && <GameStatusLabel status={game.status} />}
+        </div>
+        {game?.status === 'published' && (
+          <button type="button" onClick={() => onNavigate(`/play/${game.slug}`)} className={secondaryClass}>
+            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+            打开作品页
+          </button>
+        )}
+      </header>
+      {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : gameKey === 'new' || game ? (
+        <GameForm
+          key={game?.updated_at ?? 'new'}
+          game={game}
+          onSaved={(saved) => { setGame(saved); onSaved(saved); }}
+          onDeleted={onDeleted}
+        />
+      ) : (
+        <p role="status" className={hintClass}>正在加载作品…</p>
+      )}
+    </>
+  );
+}
+
+function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'onSaved' | 'onDeleted'> & {
+  game: ManagedGame | null;
+}) {
+  const [status, setStatus] = useState<GameStatus>(game?.status ?? 'draft');
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverPreview, setCoverPreview] = useState<string | null>(null);
+  const [removeCover, setRemoveCover] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const titleInput = useRef<HTMLInputElement>(null);
+  const gameInput = useRef<HTMLInputElement>(null);
+  const coverInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!coverFile) {
+      setCoverPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(coverFile);
+    setCoverPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [coverFile]);
+
+  function suggestTitle(file: File | undefined) {
+    const title = titleInput.current;
+    if (file && title && !title.value.trim()) {
+      title.value = file.name.replace(/\.(html?|zip)$/i, '').replace(/[_-]+/g, ' ').slice(0, 80);
+    }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    for (const field of ['game_file', 'cover_file']) {
+      const file = data.get(field);
+      if (file instanceof File && !file.name) data.delete(field);
+    }
+    if (removeCover) data.set('remove_cover', 'true');
+
+    setBusy(true);
+    setError('');
+    try {
+      const saved = game ? await api.updateMyGame(game.id, data) : await api.uploadGame(data);
+      onSaved(saved);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteGame() {
+    if (!game || !window.confirm(`确定删除「${game.title}」？删除后无法恢复。`)) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.deleteMyGame(game.id);
+      onDeleted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '删除失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const preview = coverPreview ?? (removeCover ? null : game?.cover_url);
+  const submitLabel = status === 'draft'
+    ? game?.status === 'published' ? '转为草稿' : '保存草稿'
+    : game?.status === 'published' ? '保存更新' : '发布作品';
+
+  return (
+    <form onSubmit={save} aria-busy={busy}>
+      <fieldset disabled={busy} className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <section aria-labelledby="game-metadata" className={`${panelClass} space-y-5 p-4 sm:p-6`}>
+          <h2 id="game-metadata" className="font-heading text-lg font-semibold text-white">作品资料</h2>
+          <label className={labelClass}>
+            标题
+            <input ref={titleInput} name="title" required maxLength={80} defaultValue={game?.title} className={inputClass} />
+          </label>
+          <label className={labelClass}>
+            作品 URL
+            <span className="flex items-center gap-2">
+              <span aria-hidden="true" className="shrink-0 font-mono text-sm text-violet-200">/play/</span>
+              <input
+                name="slug"
+                required={game !== null}
+                maxLength={60}
+                pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+                placeholder="my-game"
+                defaultValue={game?.slug}
+                aria-describedby="game-url-hint"
+                className={`${inputClass} font-mono`}
+              />
+            </span>
+            <span id="game-url-hint" className={hintClass}>
+              使用小写字母、数字及分隔用的短横线。{game ? '修改后旧链接会失效。' : '留空时自动生成。'}
+            </span>
+          </label>
+          <label className={labelClass}>
+            一句话简介
+            <input name="summary" maxLength={200} defaultValue={game?.summary} className={inputClass} />
+          </label>
+          <label className={labelClass}>
+            描述
+            <textarea name="description" rows={6} maxLength={4000} defaultValue={game?.description} className={inputClass} />
+          </label>
+          <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_10rem]">
+            <label className={labelClass}>
+              自定义标签
+              <input name="tags" defaultValue={game?.tags.join(', ')} aria-describedby="game-tags-hint" className={inputClass} />
+              <span id="game-tags-hint" className={hintClass}>用逗号分隔，最多 6 个，每个最多 20 字。</span>
+            </label>
+            <label className={`${labelClass} self-start`}>
+              分类
+              <select name="category" defaultValue={game?.category ?? 'arcade'} className={inputClass}>
+                {CATEGORIES.filter(({ id }) => id !== 'all').map(({ id, label }) => (
+                  <option key={id} value={id}>{label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <div className="space-y-5">
+          <section aria-labelledby="game-publish" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
+            <h2 id="game-publish" className="font-heading text-lg font-semibold text-white">发布设置</h2>
+            <label className={labelClass}>
+              发布状态
+              <select name="status" value={status} onChange={(e) => setStatus(e.target.value as GameStatus)} aria-describedby="game-status-hint" className={inputClass}>
+                <option value="draft">草稿</option>
+                <option value="published">已发布</option>
+              </select>
+              <span id="game-status-hint" className={hintClass}>
+                {status === 'draft' ? '草稿仅作者可见。' : '保存后，其他用户可以打开并试玩。'}
+              </span>
+            </label>
+            <label
+              data-dragging={dragActive}
+              className={`${labelClass} rounded-xl data-[dragging=true]:ring-2 data-[dragging=true]:ring-violet-400`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (!busy) setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                const file = e.dataTransfer.files[0];
+                if (busy || !file || !gameInput.current) return;
+                const selection = new DataTransfer();
+                selection.items.add(file);
+                gameInput.current.files = selection.files;
+                suggestTitle(file);
+              }}
+            >
+              游戏文件
+              {game?.kind && (
+                <span className={hintClass}>
+                  当前为 {game.kind === 'zip_bundle' ? 'ZIP 工程包' : 'HTML 文件'} · {formatBytes(game.file_size_bytes)}
+                </span>
+              )}
+              <input ref={gameInput} type="file" name="game_file" accept=".html,.htm,.zip" required={status === 'published' && !game?.kind} aria-describedby="game-file-hint" className={fileClass} onChange={(e) => suggestTitle(e.target.files?.[0])} />
+              <span id="game-file-hint" className={hintClass}>选择或拖入文件。HTML 最大 20 MB，ZIP 最大 60 MB。</span>
+            </label>
+          </section>
+
+          <section aria-labelledby="game-cover" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
+            <h2 id="game-cover" className="font-heading text-lg font-semibold text-white">封面</h2>
+            <div className="flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-violet-300/18 bg-[#0D0D1D]">
+              {preview ? (
+                <img src={preview} alt="游戏封面预览" className="h-full w-full object-cover" />
+              ) : (
+                <ImagePlus className="h-8 w-8 text-violet-300/70" aria-hidden="true" />
+              )}
+            </div>
+            <label className={labelClass}>
+              上传封面
+              <input
+                ref={coverInput}
+                type="file"
+                name="cover_file"
+                accept=".png,.jpg,.jpeg,.webp,.gif"
+                aria-describedby="game-cover-hint"
+                className={fileClass}
+                onChange={(e) => {
+                  setCoverFile(e.target.files?.[0] ?? null);
+                  setRemoveCover(false);
+                }}
+              />
+              <span id="game-cover-hint" className={hintClass}>PNG、JPG、WebP 或 GIF，最大 5 MB。</span>
+            </label>
+            {(preview || removeCover) && (
+              <button type="button" className={secondaryClass} onClick={() => {
+                if (coverInput.current) coverInput.current.value = '';
+                setCoverFile(null);
+                setRemoveCover(!removeCover && Boolean(game?.cover_url));
+              }}>
+                {removeCover ? '恢复封面' : '移除封面'}
+              </button>
+            )}
+          </section>
+        </div>
+
+        <div className="space-y-3 lg:col-span-2">
+          {error && <p role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">{error}</p>}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {game && (
+              <button type="button" onClick={deleteGame} className={`${actionClass} mr-auto text-rose-200 hover:bg-rose-500/15`}>
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                删除作品
+              </button>
+            )}
+            <button type="submit" className={primaryClass}>{busy ? '处理中…' : submitLabel}</button>
+          </div>
+        </div>
+      </fieldset>
+    </form>
+  );
+}
