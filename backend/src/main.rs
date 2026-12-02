@@ -2,6 +2,7 @@ mod auth;
 mod avatar;
 mod error;
 mod games;
+mod mcp;
 mod multiplayer;
 mod oauth;
 mod seed;
@@ -175,6 +176,10 @@ async fn main() -> Result<()> {
     seed::seed_if_empty(&state).await?;
 
     let app = Route::new()
+        .at(
+            "/mcp",
+            mcp::endpoint(state.db.clone(), env::var("MCP_ALLOWED_HOST").ok().as_deref()),
+        )
         .at("/api/health", get(health))
         .at("/api/auth/config", get(oauth::public_auth_config))
         .at("/api/auth/register", post(auth::register))
