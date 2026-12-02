@@ -1,0 +1,212 @@
+mod auth;
+mod error;
+mod games;
+mod seed;
+mod social;
+mod state;
+
+use std::{env, path::PathBuf, sync::Arc, time::Duration};
+
+use anyhow::{Context, Result};
+use poem::{
+    EndpointExt, Request, Response, Route, Server, delete, get, handler,
+    http::{StatusCode, header},
+    listener::TcpListener,
+    middleware::{CookieJarManager, SizeLimit, Tracing},
+    post,
+    web::{Data, Json},
+};
+use serde_json::json;
+use sqlx::postgres::PgPoolOptions;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tracing_subscriber::EnvFilter;
+
+use crate::state::{AppConfig, AppState};
+
+#[handler]
+async fn health(Data(state): Data<&AppState>) -> (StatusCode, Json<serde_json::Value>) {
+    match sqlx::query_scalar::<_, i32>("SELECT 1")
+        .fetch_one(&state.db)
+        .await
+    {
+        Ok(_) => (StatusCode::OK, Json(json!({ "status": "ok" }))),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "status": "db_unavailable" })),
+        ),
+    }
+}
+
+#[handler]
+async fn serve_spa(Data(state): Data<&AppState>, req: &Request) -> Response {
+    let raw_path = req.uri().path().trim_start_matches('/');
+    let dist = &state.cfg.frontend_dir;
+
+    // Try exact static asset first (ignoring traversal segments).
+    if !raw_path.is_empty() && !raw_path.contains("..") && !raw_path.contains('\\') {
+        let candidate = dist.join(raw_path);
+        if candidate.is_file()
+            && let Ok(bytes) = tokio::fs::read(&candidate).await
+        {
+            let mime = mime_guess::from_path(&candidate)
+                .first_or_octet_stream()
+                .essence_str()
+                .to_owned();
+            let cache = if raw_path.starts_with("assets/") {
+                "public, max-age=31536000, immutable"
+            } else {
+                "public, max-age=300"
+            };
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::CACHE_CONTROL, cache)
+                .body(bytes);
+        }
+    }
+
+    // SPA fallback to index.html
+    match tokio::fs::read(dist.join("index.html")).await {
+        Ok(bytes) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .body(bytes),
+        Err(_) => Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body("frontend not built yet"),
+    }
+}
+
+async fn run_healthcheck(port: u16) -> Result<()> {
+    let mut stream = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::net::TcpStream::connect(("127.0.0.1", port)),
+    )
+    .await
+    .context("healthcheck connect timeout")??;
+
+    const REQ: &[u8] = b"GET /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    stream.write_all(REQ).await?;
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).await?;
+    let resp = String::from_utf8_lossy(&buf);
+    if resp.starts_with("HTTP/1.1 200") || resp.starts_with("HTTP/1.0 200") {
+        Ok(())
+    } else {
+        anyhow::bail!("unhealthy response: {}", resp.lines().next().unwrap_or(""))
+    }
+}
+
+async fn connect_db_with_retry(database_url: &str) -> Result<sqlx::PgPool> {
+    let mut last_err = None;
+    for attempt in 1..=15 {
+        match PgPoolOptions::new()
+            .max_connections(12)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect(database_url)
+            .await
+        {
+            Ok(pool) => return Ok(pool),
+            Err(err) => {
+                tracing::warn!("database connect attempt {attempt}/15 failed: {err}");
+                last_err = Some(err);
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
+    }
+    Err(last_err
+        .map(anyhow::Error::from)
+        .unwrap_or_else(|| anyhow::anyhow!("database connection failed")))
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let port: u16 = env::var("PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8080);
+
+    if env::args().any(|a| a == "--healthcheck") {
+        return run_healthcheck(port).await;
+    }
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let database_url =
+        env::var("DATABASE_URL").context("DATABASE_URL environment variable must be set")?;
+    let data_dir = PathBuf::from(env::var("DATA_DIR").unwrap_or_else(|_| "./data".into()));
+    let frontend_dir =
+        PathBuf::from(env::var("FRONTEND_DIR").unwrap_or_else(|_| "../frontend/dist".into()));
+    let cookie_secure = env::var("COOKIE_SECURE")
+        .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
+        .unwrap_or(false);
+
+    std::fs::create_dir_all(data_dir.join("games"))?;
+    std::fs::create_dir_all(data_dir.join("covers"))?;
+
+    let db = connect_db_with_retry(&database_url).await?;
+    sqlx::migrate!("./migrations").run(&db).await?;
+
+    let state = AppState {
+        db,
+        cfg: Arc::new(AppConfig {
+            data_dir,
+            frontend_dir,
+            cookie_secure,
+        }),
+    };
+
+    seed::seed_if_empty(&state).await?;
+
+    let app = Route::new()
+        .at("/api/health", get(health))
+        .at("/api/auth/register", post(auth::register))
+        .at("/api/auth/login", post(auth::login))
+        .at("/api/auth/logout", post(auth::logout))
+        .at("/api/auth/me", get(auth::me).patch(auth::update_me))
+        .at(
+            "/api/games",
+            get(games::list_games).post(games::upload_game),
+        )
+        .at(
+            "/api/games/:slug",
+            get(games::get_game)
+                .patch(games::update_game)
+                .delete(games::delete_game),
+        )
+        .at("/api/games/:slug/play", post(games::record_play))
+        .at("/api/games/:slug/like", post(social::toggle_like))
+        .at(
+            "/api/games/:slug/comments",
+            get(social::list_comments).post(social::create_comment),
+        )
+        .at("/api/comments/:id", delete(social::delete_comment))
+        .at("/api/users/:username", get(social::get_profile))
+        .at("/api/users/:username/follow", post(social::toggle_follow))
+        .at("/play-files/:id/*path", get(games::serve_play_file))
+        .at("/covers/:file", get(games::serve_cover))
+        .at("/", get(serve_spa))
+        .at("/*path", get(serve_spa))
+        .with(SizeLimit::new(70 * 1024 * 1024))
+        .with(CookieJarManager::new())
+        .with(Tracing)
+        .data(state);
+
+    let addr = format!("0.0.0.0:{port}");
+    tracing::info!("games-hub listening on http://{addr}");
+    Server::new(TcpListener::bind(&addr))
+        .run_with_graceful_shutdown(
+            app,
+            async {
+                let _ = tokio::signal::ctrl_c().await;
+            },
+            Some(Duration::from_secs(5)),
+        )
+        .await?;
+    Ok(())
+}

@@ -1,0 +1,12 @@
+# Games Hub
+target/
+backend/target/
+frontend/node_modules/
+frontend/dist/
+.env
+.env.local
+data/
+*.tar.zst
+*.tar.gz
+.DS_Store
+Thumbs.db

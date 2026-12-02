@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+:root {
+  --color-background: #0b0b19;
+  --color-surface: #141326;
+  --color-card: #1a1832;
+  --color-muted: #252440;
+  --color-primary: #7c3aed;
+  --color-secondary: #a78bfa;
+  --color-accent: #f43f5e;
+  --color-foreground: #f1f5f9;
+  --color-muted-foreground: #94a3b8;
+  --color-border: rgba(167, 139, 250, 0.16);
+  --font-heading: "Space Grotesk", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-body: "DM Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+body {
+  font-family: var(--font-body);
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+  overflow-x: clip;
+}
+
+h1, h2, h3, .font-heading {
+  font-family: var(--font-heading);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ambient-bg {
+  background-image:
+    radial-gradient(60% 45% at 15% 0%, rgba(124, 58, 237, 0.18), transparent 70%),
+    radial-gradient(50% 40% at 88% 4%, rgba(244, 63, 94, 0.12), transparent 68%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

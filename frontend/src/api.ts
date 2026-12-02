@@ -1,0 +1,174 @@
+export interface UserPublic {
+  id: string;
+  username: string;
+  display_name: string;
+  bio: string;
+  avatar_hue: number;
+  created_at: string;
+}
+
+export interface GameCardItem {
+  id: string;
+  slug: string;
+  title: string;
+  summary: string;
+  kind: 'single_html' | 'zip_bundle';
+  category: string;
+  tags: string[];
+  cover_file: string | null;
+  entry_file: string;
+  file_size_bytes: number;
+  play_count: number;
+  like_count: number;
+  comment_count: number;
+  liked_by_me: boolean;
+  created_at: string;
+  updated_at: string;
+  author_id: string;
+  author_username: string;
+  author_display_name: string;
+  author_avatar_hue: number;
+  play_url: string;
+  cover_url: string | null;
+}
+
+export interface GameDetail extends GameCardItem {
+  description: string;
+  author_bio: string;
+  author_follower_count: number;
+  author_followed_by_me: boolean;
+}
+
+export interface CommentItem {
+  id: string;
+  game_id: string;
+  body: string;
+  created_at: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_hue: number;
+}
+
+export interface ProfileData {
+  user: UserPublic;
+  follower_count: number;
+  following_count: number;
+  game_count: number;
+  total_plays: number;
+  total_likes: number;
+  is_following: boolean;
+  games: GameCardItem[];
+  liked_games: GameCardItem[];
+}
+
+export const CATEGORIES = [
+  { id: 'all', label: '全部类型' },
+  { id: 'arcade', label: '街机' },
+  { id: 'action', label: '动作' },
+  { id: 'puzzle', label: '解谜' },
+  { id: 'strategy', label: '策略' },
+  { id: 'rpg', label: 'RPG' },
+  { id: '3d', label: '3D / WebGL' },
+  { id: 'rhythm', label: '音游' },
+  { id: 'casual', label: '休闲' },
+  { id: 'other', label: '其他' },
+] as const;
+
+export function categoryLabel(id: string): string {
+  return CATEGORIES.find((c) => c.id === id)?.label ?? id;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function formatRelativeTime(iso: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  if (diffSec < 86400 * 30) return `${Math.floor(diffSec / 86400)} 天前`;
+  return new Date(iso).toLocaleDateString('zh-CN');
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    ...init,
+  });
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `请求失败 (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  me: () => request<{ user: UserPublic | null }>('/api/auth/me'),
+  register: (payload: { username: string; display_name?: string; password: string }) =>
+    request<{ user: UserPublic }>('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  login: (payload: { username: string; password: string }) =>
+    request<{ user: UserPublic }>('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  logout: () => request<{ user: null }>('/api/auth/logout', { method: 'POST' }),
+  updateMe: (payload: { display_name?: string; bio?: string; avatar_hue?: number }) =>
+    request<{ user: UserPublic }>('/api/auth/me', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  listGames: (params: Record<string, string | number | boolean | undefined>) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== '' && v !== 'all') qs.set(k, String(v));
+    }
+    const q = qs.toString();
+    return request<{ items: GameCardItem[]; total: number }>(`/api/games${q ? `?${q}` : ''}`);
+  },
+  getGame: (slug: string) => request<GameDetail>(`/api/games/${encodeURIComponent(slug)}`),
+  uploadGame: (formData: FormData) =>
+    request<GameDetail>('/api/games', { method: 'POST', body: formData }),
+  updateGame: (slug: string, formData: FormData) =>
+    request<GameDetail>(`/api/games/${encodeURIComponent(slug)}`, {
+      method: 'PATCH',
+      body: formData,
+    }),
+  deleteGame: (slug: string) =>
+    request<void>(`/api/games/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
+  recordPlay: (slug: string) =>
+    request<{ play_count: number }>(`/api/games/${encodeURIComponent(slug)}/play`, {
+      method: 'POST',
+    }),
+  toggleLike: (slug: string) =>
+    request<{ liked: boolean; like_count: number }>(`/api/games/${encodeURIComponent(slug)}/like`, {
+      method: 'POST',
+    }),
+  listComments: (slug: string) =>
+    request<CommentItem[]>(`/api/games/${encodeURIComponent(slug)}/comments`),
+  createComment: (slug: string, body: string) =>
+    request<CommentItem>(`/api/games/${encodeURIComponent(slug)}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body }),
+    }),
+  deleteComment: (id: string) =>
+    request<void>(`/api/comments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getProfile: (username: string) =>
+    request<ProfileData>(`/api/users/${encodeURIComponent(username)}`),
+  toggleFollow: (username: string) =>
+    request<{ following: boolean; follower_count: number }>(
+      `/api/users/${encodeURIComponent(username)}/follow`,
+      { method: 'POST' },
+    ),
+};

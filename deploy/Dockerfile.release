@@ -1,0 +1,7 @@
+FROM scratch
+
+COPY games-hub /games-hub
+COPY dist /dist
+
+EXPOSE 8080
+ENTRYPOINT ["/games-hub"]
