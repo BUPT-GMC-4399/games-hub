@@ -10,13 +10,14 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import { api, type AdminSettings, type UserPublic } from '../api';
+import { api, avatarUrl, type AdminSettings, type UserPublic } from '../api';
 import { Avatar } from '../components/Navbar';
 
 interface AdminPageProps {
   user: UserPublic | null;
   onNavigate: (path: string) => void;
   onSettingsSaved: () => void;
+  onUserUpdated: (user: UserPublic) => void;
 }
 
 function Toggle({
@@ -60,7 +61,11 @@ function Toggle({
   );
 }
 
-export function AdminPage({ user, onNavigate, onSettingsSaved }: AdminPageProps) {
+export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: AdminPageProps) {
+  const [tab, setTab] = useState<'users' | 'github'>('users');
+  const [query, setQuery] = useState('');
+  const [roleBusy, setRoleBusy] = useState(false);
+  const [roleError, setRoleError] = useState('');
   const [settings, setSettings] = useState<AdminSettings | null>(null);
   const [users, setUsers] = useState<UserPublic[]>([]);
   const [loading, setLoading] = useState(true);
@@ -155,14 +160,26 @@ export function AdminPage({ user, onNavigate, onSettingsSaved }: AdminPageProps)
   }
 
   async function toggleAdmin(target: UserPublic) {
-    setError(null);
+    const nextRole = target.is_admin ? '普通用户' : '管理员';
+    if (!window.confirm(`确定将 @${target.username} 设为${nextRole}？`)) return;
+    setRoleError('');
+    setRoleBusy(true);
     try {
       const updated = await api.updateUserRole(target.id, !target.is_admin);
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      if (updated.id === user?.id) onUserUpdated(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '修改权限失败');
+      setRoleError(err instanceof Error ? err.message : '修改权限失败');
+    } finally {
+      setRoleBusy(false);
     }
   }
+
+  const keyword = query.trim().toLowerCase();
+  const visibleUsers = users.filter((account) =>
+    [account.username, account.display_name, account.github_login].some((value) => value?.toLowerCase().includes(keyword)),
+  );
+  const adminCount = users.filter((account) => account.is_admin).length;
 
   const effectiveCallback = callbackUrl.trim() || settings?.suggested_callback_url || '';
 
@@ -194,9 +211,6 @@ export function AdminPage({ user, onNavigate, onSettingsSaved }: AdminPageProps)
             <ShieldCheck className="h-6 w-6 text-amber-300" aria-hidden="true" />
             管理员站点配置
           </h1>
-          <p className="mt-1 text-xs text-slate-400">
-            管理 GitHub OAuth 快速登录/注册、绑定信息与管理员角色
-          </p>
         </div>
         {settings && (
           <span
@@ -211,11 +225,25 @@ export function AdminPage({ user, onNavigate, onSettingsSaved }: AdminPageProps)
         )}
       </div>
 
+      <nav aria-label="管理员配置" className="mt-5 flex flex-wrap gap-2">
+        {([{ id: 'users', label: '用户与权限' }, { id: 'github', label: 'GitHub 登录' }] as const).map(({ id, label }) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={tab === id}
+            onClick={() => setTab(id)}
+            className={`min-h-11 cursor-pointer rounded-xl border px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-violet-400 ${tab === id ? 'border-violet-400/45 bg-violet-500/25 text-white' : 'border-violet-300/15 bg-[#141326] text-slate-300 hover:bg-[#211E3D]'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
       {loading ? (
         <div className="mt-6 h-80 animate-pulse rounded-2xl bg-[#151428]" />
       ) : (
         <div className="mt-6 space-y-6">
-          <form
+          {error && !settings && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+          {tab === 'github' && settings && <form
             onSubmit={saveSettings}
             className="space-y-5 rounded-2xl border border-violet-300/16 bg-[#151428] p-6"
           >
@@ -375,9 +403,9 @@ export function AdminPage({ user, onNavigate, onSettingsSaved }: AdminPageProps)
                 {saving ? '保存中...' : '保存配置'}
               </button>
             </div>
-          </form>
+          </form>}
 
-          <section className="rounded-2xl border border-violet-300/16 bg-[#151428] p-6">
+          {tab === 'users' && settings && <section className="rounded-2xl border border-violet-300/16 bg-[#151428] p-6">
             <h2 className="flex items-center gap-2 font-heading text-base font-semibold text-white">
               <Users className="h-4 w-4 text-violet-300" aria-hidden="true" />
               成员与管理员权限
@@ -386,11 +414,22 @@ export function AdminPage({ user, onNavigate, onSettingsSaved }: AdminPageProps)
               </span>
             </h2>
 
-            <div className="mt-4 divide-y divide-violet-300/10">
-              {users.map((u) => (
-                <div key={u.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <p className="mt-2 text-sm text-slate-300">普通用户可以试玩和发布作品。管理员还可以配置 GitHub 登录和管理用户角色。</p>
+            <input
+              type="search"
+              aria-label="搜索用户"
+              placeholder="搜索用户名、昵称或 GitHub"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="mt-4 h-11 w-full rounded-xl border border-violet-300/20 bg-[#0D0D1D] px-3 text-sm text-white placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-violet-400"
+            />
+            {roleError && <p role="alert" className="mt-3 text-sm text-rose-300">{roleError}</p>}
+            {visibleUsers.length === 0 && <p role="status" className="mt-4 text-sm text-slate-300">没有匹配的用户。</p>}
+            <ul className="mt-3 divide-y divide-violet-300/10">
+              {visibleUsers.map((u) => (
+                <li key={u.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div className="flex min-w-0 items-center gap-3">
-                    <Avatar name={u.display_name} hue={u.avatar_hue} size="sm" />
+                    <Avatar name={u.display_name} hue={u.avatar_hue} src={avatarUrl(u.id, u.avatar_version)} size="sm" />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
@@ -400,25 +439,22 @@ export function AdminPage({ user, onNavigate, onSettingsSaved }: AdminPageProps)
                         >
                           {u.display_name}
                         </button>
-                        {u.is_admin && (
-                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
-                            管理员
-                          </span>
-                        )}
-                        {u.github_login && (
-                          <span className="rounded border border-slate-500/30 bg-slate-800/70 px-1.5 py-0.5 text-[10px] text-slate-300">
-                            GitHub: @{u.github_login}
-                          </span>
-                        )}
+                        <span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${u.is_admin ? 'bg-amber-500/20 text-amber-200' : 'bg-slate-700/60 text-slate-200'}`}>
+                          {u.is_admin ? '管理员' : '普通用户'}
+                        </span>
                       </div>
-                      <p className="text-xs text-slate-400">@{u.username}</p>
+                      <p className="mt-1 text-xs text-slate-400">@{u.username} · 注册于 {new Date(u.created_at).toLocaleDateString('zh-CN')}</p>
+                      <p className="mt-1 break-words text-xs text-slate-300">{u.github_login ? `GitHub · @${u.github_login}` : 'GitHub 未绑定'}</p>
+                      {u.bio && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-slate-400">{u.bio}</p>}
                     </div>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => toggleAdmin(u)}
-                    className={`h-8 cursor-pointer rounded-lg border px-3 text-xs font-medium transition ${
+                    disabled={roleBusy || (u.is_admin && adminCount === 1)}
+                    aria-label={`${u.is_admin ? '取消管理员' : '设为管理员'} @${u.username}`}
+                    className={`min-h-11 shrink-0 cursor-pointer rounded-lg border px-3 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
                       u.is_admin
                         ? 'border-rose-400/35 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20'
                         : 'border-violet-300/20 bg-[#1D1B36] text-slate-200 hover:border-violet-400/50'
@@ -426,10 +462,10 @@ export function AdminPage({ user, onNavigate, onSettingsSaved }: AdminPageProps)
                   >
                     {u.is_admin ? '取消管理员' : '设为管理员'}
                   </button>
-                </div>
+                </li>
               ))}
-            </div>
-          </section>
+            </ul>
+          </section>}
         </div>
       )}
     </main>

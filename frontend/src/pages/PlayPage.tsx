@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  avatarUrl,
   categoryLabel,
   formatBytes,
   formatRelativeTime,
@@ -356,7 +357,7 @@ export function PlayPage({
                 onClick={() => onNavigate(`/u/${game.author_username}`)}
                 className="cursor-pointer"
               >
-                <Avatar name={game.author_display_name} hue={game.author_avatar_hue} size="md" />
+                <Avatar name={game.author_display_name} hue={game.author_avatar_hue} src={avatarUrl(game.author_id, game.author_avatar_version)} size="md" />
               </button>
               <div className="min-w-0 flex-1">
                 <button

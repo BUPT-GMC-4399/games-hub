@@ -55,6 +55,7 @@ pub struct GameItem {
     pub author_username: String,
     pub author_display_name: String,
     pub author_avatar_hue: i16,
+    pub author_avatar_version: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize)]
@@ -488,7 +489,7 @@ pub async fn list_games(
         ") END AS liked_by_me,
             g.created_at, g.updated_at,
             u.id AS author_id, u.username AS author_username,
-            u.display_name AS author_display_name, u.avatar_hue AS author_avatar_hue
+            u.display_name AS author_display_name, u.avatar_hue AS author_avatar_hue, u.avatar_version AS author_avatar_version
          FROM games g
          JOIN users u ON u.id = g.author_id",
     );
@@ -542,6 +543,7 @@ pub async fn fetch_game_detail(
         author_username: String,
         author_display_name: String,
         author_avatar_hue: i16,
+        author_avatar_version: Option<Uuid>,
         author_bio: String,
         author_follower_count: i64,
         author_followed_by_me: bool,
@@ -558,7 +560,7 @@ pub async fn fetch_game_detail(
             ) END AS liked_by_me,
             g.created_at, g.updated_at,
             u.id AS author_id, u.username AS author_username,
-            u.display_name AS author_display_name, u.avatar_hue AS author_avatar_hue,
+            u.display_name AS author_display_name, u.avatar_hue AS author_avatar_hue, u.avatar_version AS author_avatar_version,
             u.bio AS author_bio,
             (SELECT COUNT(*) FROM follows f WHERE f.followee_id = u.id) AS author_follower_count,
             CASE WHEN $2::uuid IS NULL THEN FALSE ELSE EXISTS (
@@ -599,6 +601,7 @@ pub async fn fetch_game_detail(
             author_username: row.author_username,
             author_display_name: row.author_display_name,
             author_avatar_hue: row.author_avatar_hue,
+            author_avatar_version: row.author_avatar_version,
         },
         description: row.description,
         play_url,

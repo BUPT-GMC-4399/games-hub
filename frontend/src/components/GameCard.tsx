@@ -1,5 +1,5 @@
 import { FileCode2, FolderArchive, Heart, MessageCircle, Play } from 'lucide-react';
-import { categoryLabel, type GameCardItem } from '../api';
+import { avatarUrl, categoryLabel, type GameCardItem } from '../api';
 import { Avatar } from './Navbar';
 
 interface GameCardProps {
@@ -124,7 +124,7 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
             onClick={() => onOpenAuthor(game.author_username)}
             className="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg pr-1 text-left transition hover:text-violet-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
           >
-            <Avatar name={game.author_display_name} hue={game.author_avatar_hue} size="xs" />
+            <Avatar name={game.author_display_name} hue={game.author_avatar_hue} src={avatarUrl(game.author_id, game.author_avatar_version)} size="xs" />
             <span className="truncate text-xs font-medium text-slate-300">
               {game.author_display_name}
             </span>

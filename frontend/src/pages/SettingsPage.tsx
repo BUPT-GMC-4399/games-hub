@@ -1,0 +1,267 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { ArrowLeft, ImagePlus, KeyRound, LogOut } from 'lucide-react';
+import { api, avatarUrl, type PasswordStatus, type PublicAuthConfig, type UserPublic } from '../api';
+import { GitHubIcon } from '../components/AuthModal';
+import { Avatar } from '../components/Navbar';
+
+interface SettingsPageProps {
+  user: UserPublic;
+  authConfig: PublicAuthConfig;
+  onNavigate: (path: string) => void;
+  onUserUpdated: (user: UserPublic) => void;
+  onPasswordChanged: () => void;
+  onLogout: () => void;
+}
+
+const panel = 'rounded-2xl border border-violet-300/15 bg-[#151428] p-4 sm:p-6';
+const field = 'mt-1.5 w-full rounded-xl border border-violet-300/20 bg-[#0D0D1D] px-3 py-2.5 text-sm text-slate-100 focus-visible:outline-2 focus-visible:outline-violet-400';
+const button = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-violet-300/25 bg-[#1D1B36] px-4 py-2 text-sm font-medium text-slate-100 hover:bg-[#272446] focus-visible:outline-2 focus-visible:outline-violet-400 disabled:cursor-not-allowed disabled:opacity-60';
+const primary = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-500 focus-visible:outline-2 focus-visible:outline-violet-300 disabled:cursor-not-allowed disabled:opacity-60';
+
+type Feedback = { text: string; error?: boolean };
+
+function Result({ feedback }: { feedback: Feedback | null }) {
+  return feedback ? (
+    <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'text-sm text-rose-300' : 'text-sm text-emerald-300'}>
+      {feedback.text}
+    </p>
+  ) : null;
+}
+
+async function makeAvatar(file: File): Promise<Blob> {
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+    throw new Error('请选择不超过 5 MB 的 PNG、JPEG 或 WebP 图片');
+  }
+  const image = await createImageBitmap(file).catch(() => { throw new Error('图片无法读取，请换一张重试'); });
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const context = canvas.getContext('2d');
+  const side = Math.min(image.width, image.height);
+  try {
+    if (!context) throw new Error('当前浏览器无法处理头像图片');
+    context.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 128, 128);
+  } finally {
+    image.close();
+  }
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('头像转换失败')), 'image/png');
+  });
+}
+
+function ProfileSettings({ user, onUserUpdated }: Pick<SettingsPageProps, 'user' | 'onUserUpdated'>) {
+  const [displayName, setDisplayName] = useState(user.display_name);
+  const [bio, setBio] = useState(user.bio);
+  const [hue, setHue] = useState(user.avatar_hue);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+
+  async function save(update: () => Promise<UserPublic>, message: string) {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const updated = await update();
+      onUserUpdated(updated);
+      setFeedback({ text: message });
+    } catch (error) {
+      setFeedback({ text: (error as Error).message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function saveProfile(e: FormEvent) {
+    e.preventDefault();
+    void save(async () => {
+      const { user: updated } = await api.updateMe({ display_name: displayName.trim(), bio: bio.trim(), avatar_hue: hue });
+      setDisplayName(updated.display_name);
+      setBio(updated.bio);
+      return updated;
+    }, '个人资料已保存');
+  }
+
+  return (
+    <section className={panel} aria-labelledby="profile-settings">
+      <h2 id="profile-settings" className="font-heading text-lg font-semibold text-white">头像与资料</h2>
+      <div className="my-5 flex flex-wrap items-center gap-4 border-b border-violet-300/12 pb-5">
+        <Avatar name={user.display_name} hue={user.avatar_hue} src={avatarUrl(user.id, user.avatar_version)} size="lg" />
+        <div className="min-w-0">
+          <p className="break-words font-semibold text-white">{user.display_name}</p>
+          <p className="text-sm text-slate-400">@{user.username}</p>
+        </div>
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
+          <label className={`${button} focus-within:outline-2 focus-within:outline-violet-400 ${busy ? 'pointer-events-none opacity-60' : ''}`}>
+            <ImagePlus className="h-4 w-4" aria-hidden="true" />
+            上传头像
+            <input
+              type="file"
+              className="sr-only"
+              accept="image/png,image/jpeg,image/webp"
+              disabled={busy}
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = '';
+                if (file) void save(async () => api.uploadAvatar(await makeAvatar(file)), '头像已更新');
+              }}
+            />
+          </label>
+          {user.avatar_version && (
+            <button type="button" className={button} disabled={busy} onClick={() => void save(api.removeAvatar, '已恢复默认头像')}>
+              恢复默认头像
+            </button>
+          )}
+        </div>
+      </div>
+      <form onSubmit={saveProfile} className="space-y-4">
+        <label className="block text-sm font-medium text-slate-200">
+          昵称
+          <input className={field} value={displayName} onChange={(e) => setDisplayName(e.target.value)} required maxLength={40} autoComplete="nickname" />
+        </label>
+        <label className="block text-sm font-medium text-slate-200">
+          个人简介
+          <textarea className={field} rows={3} value={bio} onChange={(e) => setBio(e.target.value)} maxLength={280} />
+        </label>
+        {!user.avatar_version && (
+          <label className="block text-sm font-medium text-slate-200">
+            默认头像色相
+            <input className="mt-2 block h-7 w-full accent-violet-500" type="range" min={0} max={359} value={hue} onChange={(e) => setHue(Number(e.target.value))} />
+          </label>
+        )}
+        <button type="submit" className={primary} disabled={busy || !displayName.trim()}>保存资料</button>
+        <Result feedback={feedback} />
+      </form>
+    </section>
+  );
+}
+
+export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPasswordChanged, onLogout }: SettingsPageProps) {
+  const [security, setSecurity] = useState<PasswordStatus | null>(null);
+  const [securityError, setSecurityError] = useState<Feedback | null>(null);
+  const [githubFeedback, setGithubFeedback] = useState<Feedback | null>(null);
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [changing, setChanging] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.passwordStatus()
+      .then((status) => { if (active) setSecurity(status); })
+      .catch((error: Error) => { if (active) setSecurityError({ text: error.message, error: true }); });
+    return () => { active = false; };
+  }, [user.github_login]);
+
+  async function updateGithub(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const password = String(new FormData(form).get('password'));
+    setGithubBusy(true);
+    setGithubFeedback(null);
+    try {
+      if (user.github_login) {
+        onUserUpdated(await api.unlinkGithub(password));
+        form.reset();
+        setGithubFeedback({ text: 'GitHub 已解绑' });
+      } else {
+        const { url } = await api.linkGithub(password);
+        window.location.assign(url);
+      }
+    } catch (error) {
+      setGithubFeedback({ text: (error as Error).message, error: true });
+    } finally {
+      setGithubBusy(false);
+    }
+  }
+
+  async function changePassword(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const values = new FormData(e.currentTarget);
+    const next = String(values.get('new_password'));
+    if (next !== values.get('confirm_password')) {
+      setSecurityError({ text: '两次输入的新密码不一致', error: true });
+      return;
+    }
+    setChanging(true);
+    setSecurityError(null);
+    try {
+      await api.changePassword({
+        current_password: security?.github_verified ? undefined : String(values.get('current_password')),
+        new_password: next,
+      });
+      onPasswordChanged();
+    } catch (error) {
+      setSecurityError({ text: (error as Error).message, error: true });
+    } finally {
+      setChanging(false);
+    }
+  }
+
+  return (
+    <main className="mx-auto max-w-3xl space-y-4 px-4 pb-16 pt-6 sm:px-6">
+      <button type="button" className={button} onClick={() => onNavigate('/dashboard')}>
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> 我的 Dashboard
+      </button>
+      <h1 className="font-heading text-2xl font-bold text-white sm:text-3xl">个人配置</h1>
+      <ProfileSettings user={user} onUserUpdated={onUserUpdated} />
+
+      <section className={panel} aria-labelledby="github-settings">
+        <h2 id="github-settings" className="flex items-center gap-2 font-heading text-lg font-semibold text-white">
+          <GitHubIcon className="h-5 w-5" /> GitHub 绑定
+        </h2>
+        <p className="mt-2 break-words text-sm text-slate-300">
+          {user.github_login ? `已绑定 @${user.github_login}` : authConfig.github_enabled ? '绑定后可使用 GitHub 登录当前账号。' : '管理员尚未开启 GitHub 登录。'}
+        </p>
+        {user.github_login && security && !security.has_password && (
+          <p className="mt-4 text-sm text-slate-300">设置站内密码后即可解绑。</p>
+        )}
+        {security?.has_password && (user.github_login || authConfig.github_enabled) && (
+          <form onSubmit={updateGithub} className="mt-4 flex flex-wrap items-end gap-3">
+            <label className="block w-full text-sm text-slate-300 sm:flex-1">
+              {user.github_login ? '确认站内密码后解绑' : '确认站内密码后绑定'}
+              <input type="password" name="password" className={field} required autoComplete="current-password" maxLength={128} />
+            </label>
+            <button type="submit" className={button} disabled={githubBusy || changing}>
+              {user.github_login ? '解绑 GitHub' : '绑定 GitHub'}
+            </button>
+          </form>
+        )}
+        {githubFeedback && <div className="mt-2"><Result feedback={githubFeedback} /></div>}
+      </section>
+
+      <section id="password" className={panel} aria-labelledby="password-settings">
+        <h2 id="password-settings" className="flex items-center gap-2 font-heading text-lg font-semibold text-white">
+          <KeyRound className="h-5 w-5 text-violet-300" aria-hidden="true" />
+          {security && !security.has_password ? '设置密码' : '修改密码'}
+        </h2>
+        <p className="mt-2 text-sm text-slate-300">保存新密码后，所有设备需要重新登录。</p>
+        {security && (security.has_password || security.github_verified) && (
+          <form onSubmit={changePassword} className="mt-4 space-y-4">
+            {!security.github_verified && (
+              <label className="block text-sm text-slate-200">
+                当前密码
+                <input type="password" className={field} name="current_password" autoComplete="current-password" required maxLength={128} />
+              </label>
+            )}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block text-sm text-slate-200">
+                新密码
+                <input type="password" className={field} name="new_password" autoComplete="new-password" required minLength={6} maxLength={128} />
+              </label>
+              <label className="block text-sm text-slate-200">
+                确认新密码
+                <input type="password" className={field} name="confirm_password" autoComplete="new-password" required minLength={6} maxLength={128} />
+              </label>
+            </div>
+            <button type="submit" className={primary} disabled={changing || githubBusy}>
+              {changing ? '正在保存…' : '保存密码并重新登录'}
+            </button>
+          </form>
+        )}
+        {!security?.github_verified && user.github_login && authConfig.github_enabled && (
+          <a className={`${button} mt-4`} href="/api/auth/github/start?mode=password">通过 GitHub 验证后设置密码</a>
+        )}
+        <div className="mt-2"><Result feedback={securityError} /></div>
+      </section>
+      <button type="button" className={button} onClick={onLogout}>
+        <LogOut className="h-4 w-4" aria-hidden="true" /> 退出登录
+      </button>
+    </main>
+  );
+}

@@ -1,4 +1,5 @@
 mod auth;
+mod avatar;
 mod error;
 mod games;
 mod oauth;
@@ -10,11 +11,11 @@ use std::{env, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
 use poem::{
-    EndpointExt, Request, Response, Route, Server, delete, get, handler,
+    Endpoint, EndpointExt, Request, Response, Route, Server, delete, get, handler,
     http::{StatusCode, header},
     listener::TcpListener,
-    middleware::{CookieJarManager, Tracing},
-    patch, post,
+    middleware::CookieJarManager,
+    patch, post, put,
     web::{Data, Json},
 };
 use serde_json::json;
@@ -179,8 +180,13 @@ async fn main() -> Result<()> {
         .at("/api/auth/login", post(auth::login))
         .at("/api/auth/logout", post(auth::logout))
         .at("/api/auth/me", get(auth::me).patch(auth::update_me))
+        .at("/api/auth/password", get(auth::password_status).patch(auth::change_password))
+        .at("/api/auth/avatar", put(avatar::upload).delete(avatar::remove))
+        .at("/api/avatars/:id", get(avatar::get))
+        .at("/api/dashboard", get(social::dashboard))
         .at("/api/auth/github/start", get(oauth::github_start))
         .at("/api/auth/github/callback", get(oauth::github_callback))
+        .at("/api/auth/github/link", post(oauth::github_link))
         .at("/api/auth/github/unlink", post(oauth::unlink_github))
         .at(
             "/api/admin/settings",
@@ -212,7 +218,25 @@ async fn main() -> Result<()> {
         .at("/", get(serve_spa))
         .at("/*path", get(serve_spa))
         .with(CookieJarManager::new())
-        .with(Tracing)
+        .around(|endpoint, req| async move {
+            let request_id = uuid::Uuid::new_v4();
+            let method = req.method().clone();
+            let started = std::time::Instant::now();
+            let span = tracing::info_span!("http_request", %request_id, %method);
+            use tracing::Instrument;
+            async move {
+                let result = endpoint.call(req).await;
+                let status = match &result {
+                    Ok(response) => response.status(),
+                    Err(error) => error.status(),
+                };
+                // OAuth callbacks carry authorization codes in the query string.
+                tracing::info!(event = "http_response", %status, elapsed_ms = started.elapsed().as_millis());
+                result
+            }
+            .instrument(span)
+            .await
+        })
         .data(state);
 
     let addr = format!("0.0.0.0:{port}");

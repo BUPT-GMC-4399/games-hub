@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Heart, Pencil, Play, Plus, Unlink, UserCheck, UserPlus, Users } from 'lucide-react';
-import { api, type ProfileData, type PublicAuthConfig, type UserPublic } from '../api';
+import { ArrowLeft, Heart, Play, Plus, Settings, UserCheck, UserPlus, Users } from 'lucide-react';
+import { api, avatarUrl, type ProfileData, type UserPublic } from '../api';
 import { GitHubIcon } from '../components/AuthModal';
 import { GameCard } from '../components/GameCard';
 import { Avatar } from '../components/Navbar';
@@ -8,34 +8,24 @@ import { Avatar } from '../components/Navbar';
 interface ProfilePageProps {
   username: string;
   viewer: UserPublic | null;
-  authConfig: PublicAuthConfig;
   refreshKey: number;
   onNavigate: (path: string) => void;
   onOpenUpload: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
-  onViewerUpdated: (user: UserPublic) => void;
 }
 
 export function ProfilePage({
   username,
   viewer,
-  authConfig,
   refreshKey,
   onNavigate,
   onOpenUpload,
   onOpenAuth,
-  onViewerUpdated,
 }: ProfilePageProps) {
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [tab, setTab] = useState<'games' | 'liked'>('games');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [editingBio, setEditingBio] = useState(false);
-  const [displayName, setDisplayName] = useState('');
-  const [bio, setBio] = useState('');
-  const [hue, setHue] = useState(265);
-  const [saving, setSaving] = useState(false);
-
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -45,9 +35,6 @@ export function ProfilePage({
       .then((data) => {
         if (cancelled) return;
         setProfile(data);
-        setDisplayName(data.user.display_name);
-        setBio(data.user.bio);
-        setHue(data.user.avatar_hue);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : '加载主页失败');
@@ -72,34 +59,6 @@ export function ProfilePage({
       is_following: res.following,
       follower_count: res.follower_count,
     });
-  }
-
-  async function saveProfile(e: React.FormEvent) {
-    e.preventDefault();
-    if (!profile) return;
-    setSaving(true);
-    try {
-      const { user } = await api.updateMe({
-        display_name: displayName.trim(),
-        bio: bio.trim(),
-        avatar_hue: hue,
-      });
-      setProfile({ ...profile, user });
-      onViewerUpdated(user);
-      setEditingBio(false);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleUnlinkGithub() {
-    if (!profile) return;
-    if (!window.confirm('确定解除当前账号的 GitHub 绑定吗？若从未设置站内密码，解绑后可能无法重新登录。')) {
-      return;
-    }
-    const user = await api.unlinkGithub();
-    setProfile({ ...profile, user });
-    onViewerUpdated(user);
   }
 
   if (loading) {
@@ -143,7 +102,7 @@ export function ProfilePage({
       <section className="rounded-3xl border border-violet-300/18 bg-gradient-to-br from-[#171530] to-[#121124] p-6">
         <div className="flex flex-wrap items-start justify-between gap-5">
           <div className="flex items-start gap-4">
-            <Avatar name={profile.user.display_name} hue={profile.user.avatar_hue} size="lg" />
+            <Avatar name={profile.user.display_name} hue={profile.user.avatar_hue} src={avatarUrl(profile.user.id, profile.user.avatar_version)} size="lg" />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="font-heading text-2xl font-bold text-white">
@@ -172,33 +131,13 @@ export function ProfilePage({
           <div className="flex flex-wrap items-center gap-2">
             {isMe ? (
               <>
-                {profile.user.github_login ? (
-                  <button
-                    type="button"
-                    onClick={handleUnlinkGithub}
-                    className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-400/20 bg-[#1B1933] px-3 text-xs font-medium text-slate-300 hover:border-rose-400/50 hover:text-rose-200"
-                  >
-                    <Unlink className="h-3.5 w-3.5" aria-hidden="true" />
-                    解绑 GitHub
-                  </button>
-                ) : (
-                  authConfig.github_enabled && (
-                    <a
-                      href="/api/auth/github/start"
-                      className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-400/25 bg-[#1B1933] px-3.5 text-xs font-medium text-slate-100 hover:border-violet-400/55"
-                    >
-                      <GitHubIcon className="h-3.5 w-3.5" />
-                      绑定 GitHub
-                    </a>
-                  )
-                )}
                 <button
                   type="button"
-                  onClick={() => setEditingBio((v) => !v)}
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-300/20 bg-[#1B1933] px-3.5 text-xs font-medium text-slate-100 hover:border-violet-400/50"
+                  onClick={() => onNavigate('/settings')}
+                  className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-300/20 bg-[#1B1933] px-3.5 text-xs font-medium text-slate-100 hover:border-violet-400/50"
                 >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  编辑资料
+                  <Settings className="h-4 w-4" aria-hidden="true" />
+                  个人配置
                 </button>
                 <button
                   type="button"
@@ -234,72 +173,6 @@ export function ProfilePage({
             )}
           </div>
         </div>
-
-        {editingBio && isMe && (
-          <form
-            onSubmit={saveProfile}
-            className="mt-5 grid gap-3 rounded-2xl border border-violet-300/15 bg-[#0E0E1F] p-4 sm:grid-cols-2"
-          >
-            <div>
-              <label htmlFor="prof-name" className="mb-1 block text-xs text-slate-300">
-                展示昵称
-              </label>
-              <input
-                id="prof-name"
-                type="text"
-                required
-                maxLength={40}
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="h-10 w-full rounded-xl border border-violet-300/15 bg-[#151428] px-3 text-sm text-white"
-              />
-            </div>
-            <div>
-              <label htmlFor="prof-hue" className="mb-1 block text-xs text-slate-300">
-                头像主题色相 ({hue}°)
-              </label>
-              <input
-                id="prof-hue"
-                type="range"
-                min={0}
-                max={359}
-                value={hue}
-                onChange={(e) => setHue(Number(e.target.value))}
-                className="mt-2 w-full accent-violet-500"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label htmlFor="prof-bio" className="mb-1 block text-xs text-slate-300">
-                个人简介
-              </label>
-              <textarea
-                id="prof-bio"
-                rows={2}
-                maxLength={280}
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                placeholder="介绍一下你的技术栈和正在做的游戏..."
-                className="w-full rounded-xl border border-violet-300/15 bg-[#151428] p-2.5 text-sm text-white"
-              />
-            </div>
-            <div className="flex justify-end gap-2 sm:col-span-2">
-              <button
-                type="button"
-                onClick={() => setEditingBio(false)}
-                className="h-9 cursor-pointer rounded-xl border border-violet-300/15 px-3 text-xs text-slate-300"
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="h-9 cursor-pointer rounded-xl bg-violet-600 px-4 text-xs font-semibold text-white"
-              >
-                {saving ? '保存中...' : '保存资料'}
-              </button>
-            </div>
-          </form>
-        )}
 
         <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
           {[

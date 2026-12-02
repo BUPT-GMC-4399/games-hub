@@ -31,6 +31,7 @@ pub struct CommentItem {
     pub username: String,
     pub display_name: String,
     pub avatar_hue: i16,
+    pub avatar_version: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -111,7 +112,7 @@ pub async fn list_comments(
 
     let rows = sqlx::query_as::<_, CommentItem>(
         "SELECT c.id, c.game_id, c.body, c.created_at,
-                u.id AS user_id, u.username, u.display_name, u.avatar_hue
+                u.id AS user_id, u.username, u.display_name, u.avatar_hue, u.avatar_version
          FROM comments c
          JOIN users u ON u.id = c.user_id
          WHERE c.game_id = $1
@@ -164,6 +165,7 @@ pub async fn create_comment(
         username: user.username,
         display_name: user.display_name,
         avatar_hue: user.avatar_hue,
+        avatar_version: user.avatar_version,
     }))
 }
 
@@ -263,7 +265,7 @@ pub async fn get_profile(
     let uname = username.trim().to_ascii_lowercase();
 
     let user = sqlx::query_as::<_, UserPublic>(
-        "SELECT id, username, display_name, bio, avatar_hue, is_admin, github_login, created_at FROM users WHERE username = $1",
+        "SELECT id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at FROM users WHERE username = $1",
     )
     .bind(&uname)
     .fetch_optional(&state.db)
@@ -296,27 +298,7 @@ pub async fn get_profile(
     .fetch_one(&state.db)
     .await?;
 
-    let games = sqlx::query_as::<_, GameItem>(
-        "SELECT
-            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags,
-            g.cover_file, g.entry_file, g.file_size_bytes, g.play_count,
-            (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
-            (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
-            CASE WHEN $2::uuid IS NULL THEN FALSE ELSE EXISTS (
-                SELECT 1 FROM game_likes gl WHERE gl.game_id = g.id AND gl.user_id = $2
-            ) END AS liked_by_me,
-            g.created_at, g.updated_at,
-            u.id AS author_id, u.username AS author_username,
-            u.display_name AS author_display_name, u.avatar_hue AS author_avatar_hue
-         FROM games g
-         JOIN users u ON u.id = g.author_id
-         WHERE g.author_id = $1
-         ORDER BY g.created_at DESC",
-    )
-    .bind(user.id)
-    .bind(viewer_id)
-    .fetch_all(&state.db)
-    .await?;
+    let games = owned_games(state, user.id, viewer_id).await?;
 
     let liked_games = sqlx::query_as::<_, GameItem>(
         "SELECT
@@ -329,7 +311,7 @@ pub async fn get_profile(
             ) END AS liked_by_me,
             g.created_at, g.updated_at,
             u.id AS author_id, u.username AS author_username,
-            u.display_name AS author_display_name, u.avatar_hue AS author_avatar_hue
+            u.display_name AS author_display_name, u.avatar_hue AS author_avatar_hue, u.avatar_version AS author_avatar_version
          FROM game_likes myl
          JOIN games g ON g.id = myl.game_id
          JOIN users u ON u.id = g.author_id
@@ -350,7 +332,45 @@ pub async fn get_profile(
         total_plays: stats.total_plays,
         total_likes: stats.total_likes,
         is_following: stats.is_following,
-        games: games.into_iter().map(GameCardResp::from).collect(),
+        games,
         liked_games: liked_games.into_iter().map(GameCardResp::from).collect(),
     }))
+}
+
+async fn owned_games(
+    state: &AppState,
+    author_id: Uuid,
+    viewer_id: Option<Uuid>,
+) -> AppResult<Vec<GameCardResp>> {
+    let games = sqlx::query_as::<_, GameItem>(
+        "SELECT
+            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags,
+            g.cover_file, g.entry_file, g.file_size_bytes, g.play_count,
+            (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
+            (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
+            CASE WHEN $2::uuid IS NULL THEN FALSE ELSE EXISTS (
+                SELECT 1 FROM game_likes gl WHERE gl.game_id = g.id AND gl.user_id = $2
+            ) END AS liked_by_me,
+            g.created_at, g.updated_at,
+            u.id AS author_id, u.username AS author_username,
+            u.display_name AS author_display_name, u.avatar_hue AS author_avatar_hue, u.avatar_version AS author_avatar_version
+         FROM games g
+         JOIN users u ON u.id = g.author_id
+         WHERE g.author_id = $1
+         ORDER BY g.created_at DESC",
+    )
+    .bind(author_id)
+    .bind(viewer_id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(games.into_iter().map(GameCardResp::from).collect())
+}
+
+#[handler]
+pub async fn dashboard(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+) -> AppResult<Json<Vec<GameCardResp>>> {
+    let user = require_user(state, jar).await?;
+    Ok(Json(owned_games(state, user.id, Some(user.id)).await?))
 }
