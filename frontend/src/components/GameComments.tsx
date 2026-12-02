@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { MessageCircle, Send, Trash2 } from 'lucide-react';
-import { api, formatRelativeTime, type CommentItem } from '../api';
+import { api, avatarUrl, formatRelativeTime, type CommentItem } from '../api';
 import { Avatar } from './Navbar';
 
 const COMMENT_LIMIT = 1000;
@@ -150,7 +150,7 @@ export function GameComments({ slug, authorId, userId, onOpenLogin, onNavigate }
                   onClick={() => onNavigate(`/u/${comment.username}`)}
                   className="inline-flex min-h-11 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-lg text-left text-sm font-semibold text-slate-100 hover:text-violet-300 focus-visible:outline-2 focus-visible:outline-violet-400"
                 >
-                  <Avatar name={comment.display_name} hue={comment.avatar_hue} />
+                  <Avatar name={comment.display_name} hue={comment.avatar_hue} src={avatarUrl(comment.user_id, comment.avatar_version)} />
                   <span className="[overflow-wrap:anywhere]">{comment.display_name}</span>
                 </button>
                 {comment.user_id === authorId && (

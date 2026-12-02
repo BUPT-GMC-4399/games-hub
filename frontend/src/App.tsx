@@ -5,6 +5,8 @@ import { AuthModal } from './components/AuthModal';
 import { Navbar } from './components/Navbar';
 import { UploadModal } from './components/UploadModal';
 import { AdminPage } from './pages/AdminPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { ExplorePage } from './pages/ExplorePage';
 import { PlayPage } from './pages/PlayPage';
 import { ProfilePage } from './pages/ProfilePage';
@@ -13,10 +15,14 @@ type Route =
   | { page: 'explore' }
   | { page: 'play'; slug: string }
   | { page: 'profile'; username: string }
-  | { page: 'admin' };
+  | { page: 'admin' }
+  | { page: 'settings' }
+  | { page: 'dashboard' };
 
 function parseRoute(pathname: string): Route {
   if (/^\/admin\/?$/.test(pathname)) return { page: 'admin' };
+  if (/^\/settings\/?$/.test(pathname)) return { page: 'settings' };
+  if (/^\/dashboard\/?$/.test(pathname)) return { page: 'dashboard' };
   const playMatch = /^\/play\/([^/]+)\/?$/.exec(pathname);
   if (playMatch) return { page: 'play', slug: decodeURIComponent(playMatch[1]) };
   const userMatch = /^\/u\/([^/]+)\/?$/.exec(pathname);
@@ -33,6 +39,7 @@ const DEFAULT_AUTH_CONFIG: PublicAuthConfig = {
 export function App() {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname));
   const [user, setUser] = useState<UserPublic | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [authConfig, setAuthConfig] = useState<PublicAuthConfig>(DEFAULT_AUTH_CONFIG);
   const [banner, setBanner] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -80,16 +87,31 @@ export function App() {
     api
       .me()
       .then((res) => setUser(res.user))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setAuthLoading(false));
     refreshAuthConfig();
   }, [refreshAuthConfig]);
 
   async function handleLogout() {
     await api.logout().catch(() => {});
     setUser(null);
-    if (route.page === 'admin') navigate('/');
+    if (route.page === 'admin' || route.page === 'settings' || route.page === 'dashboard') navigate('/');
     setRefreshKey((k) => k + 1);
   }
+
+  function openUpload() {
+    setEditingGame(null);
+    setUploadOpen(true);
+  }
+
+  function handlePasswordChanged() {
+    setUser(null);
+    setBanner({ kind: 'ok', text: '密码已保存，请使用新密码重新登录' });
+    setAuthMode('login');
+    setRefreshKey((k) => k + 1);
+  }
+
+  const requiresLogin = route.page === 'admin' || route.page === 'settings' || route.page === 'dashboard';
 
   function handleSelectTag(tag: string) {
     setActiveTag(tag);
@@ -107,11 +129,7 @@ export function App() {
         }}
         onNavigate={navigate}
         onOpenAuth={(m) => setAuthMode(m)}
-        onOpenUpload={() => {
-          setEditingGame(null);
-          setUploadOpen(true);
-        }}
-        onLogout={handleLogout}
+        onOpenUpload={openUpload}
       />
 
       {banner && (
@@ -146,10 +164,7 @@ export function App() {
           onClearTag={() => setActiveTag('')}
           onOpenGame={(slug) => navigate(`/play/${slug}`)}
           onOpenAuthor={(username) => navigate(`/u/${username}`)}
-          onOpenUpload={() => {
-            setEditingGame(null);
-            setUploadOpen(true);
-          }}
+          onOpenUpload={openUpload}
           onOpenAuth={(m) => setAuthMode(m)}
         />
       )}
@@ -174,23 +189,50 @@ export function App() {
         <ProfilePage
           username={route.username}
           viewer={user}
-          authConfig={authConfig}
           refreshKey={refreshKey}
           onNavigate={navigate}
-          onOpenUpload={() => {
-            setEditingGame(null);
-            setUploadOpen(true);
-          }}
+          onOpenUpload={openUpload}
           onOpenAuth={(m) => setAuthMode(m)}
-          onViewerUpdated={(u) => setUser(u)}
         />
       )}
 
-      {route.page === 'admin' && (
+      {requiresLogin && !user && (
+        <main className="mx-auto max-w-3xl px-4 py-16 text-center">
+          {authLoading ? (
+            <p role="status" className="text-slate-300">正在确认登录状态…</p>
+          ) : (
+            <>
+              <h1 className="font-heading text-xl font-bold text-white">登录后继续</h1>
+              <button type="button" className="mt-4 min-h-11 cursor-pointer rounded-xl bg-violet-600 px-4 font-semibold text-white" onClick={() => setAuthMode('login')}>
+                登录
+              </button>
+            </>
+          )}
+        </main>
+      )}
+
+      {route.page === 'settings' && user && (
+        <SettingsPage
+          key={user.id}
+          user={user}
+          authConfig={authConfig}
+          onNavigate={navigate}
+          onUserUpdated={setUser}
+          onPasswordChanged={handlePasswordChanged}
+          onLogout={handleLogout}
+        />
+      )}
+
+      {route.page === 'dashboard' && user && (
+        <DashboardPage key={user.id} user={user} onNavigate={navigate} onOpenUpload={openUpload} />
+      )}
+
+      {route.page === 'admin' && user && (
         <AdminPage
           user={user}
           onNavigate={navigate}
           onSettingsSaved={refreshAuthConfig}
+          onUserUpdated={setUser}
         />
       )}
 

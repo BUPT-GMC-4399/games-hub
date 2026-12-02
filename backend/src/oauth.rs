@@ -1,3 +1,4 @@
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use poem::{
     Request, Response, handler,
@@ -9,14 +10,15 @@ use poem::{
 };
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use sqlx::FromRow;
 use url::Url;
 use uuid::Uuid;
 
 use crate::{
     auth::{
-        UserPublic, create_session, current_user_opt, hash_password, require_admin, require_user,
-        should_bootstrap_admin,
+        UserPublic, create_session, require_admin, require_user, session_hash,
+        should_bootstrap_admin, verify_current_password,
     },
     error::{AppError, AppResult},
     state::AppState,
@@ -77,14 +79,11 @@ pub struct GithubCallbackQuery {
     pub code: Option<String>,
     pub state: Option<String>,
     pub error: Option<String>,
-    pub error_description: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct GithubTokenResp {
     access_token: Option<String>,
-    error: Option<String>,
-    error_description: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -149,6 +148,7 @@ fn redirect_with_query(path: &str, key: &str, value: &str) -> Response {
     Response::builder()
         .status(StatusCode::FOUND)
         .header(header::LOCATION, location)
+        .header(header::REFERRER_POLICY, "no-referrer")
         .finish()
 }
 
@@ -156,6 +156,7 @@ fn redirect_to(location: &str) -> Response {
     Response::builder()
         .status(StatusCode::FOUND)
         .header(header::LOCATION, location)
+        .header(header::REFERRER_POLICY, "no-referrer")
         .finish()
 }
 
@@ -207,9 +208,7 @@ async fn allocate_unique_username(state: &AppState, base: &str) -> AppResult<Str
 #[handler]
 pub async fn public_auth_config(Data(state): Data<&AppState>) -> AppResult<Json<PublicAuthConfig>> {
     let s = load_settings(state).await?;
-    let ready = s.github_oauth_enabled
-        && !s.github_client_id.trim().is_empty()
-        && !s.github_client_secret.trim().is_empty();
+    let ready = settings_ready(&s);
     Ok(Json(PublicAuthConfig {
         github_enabled: ready,
         github_allow_registration: s.github_allow_registration,
@@ -333,10 +332,9 @@ pub async fn list_admin_users(
 ) -> AppResult<Json<Vec<UserPublic>>> {
     require_admin(state, jar).await?;
     let rows = sqlx::query_as::<_, UserPublic>(
-        "SELECT id, username, display_name, bio, avatar_hue, is_admin, github_login, created_at
+        "SELECT id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at
          FROM users
-         ORDER BY is_admin DESC, created_at ASC
-         LIMIT 200",
+         ORDER BY is_admin DESC, created_at ASC, id",
     )
     .fetch_all(&state.db)
     .await?;
@@ -350,30 +348,89 @@ pub async fn update_user_role(
     PathParam(target_id): PathParam<Uuid>,
     Json(req): Json<UpdateUserAdminReq>,
 ) -> AppResult<Json<UserPublic>> {
-    require_admin(state, jar).await?;
+    let admin = require_admin(state, jar).await?;
+    let mut tx = state.db.begin().await?;
+    // Serialize role updates so concurrent demotions cannot remove every administrator.
+    sqlx::query("SELECT pg_advisory_xact_lock(319285104)")
+        .execute(&mut *tx)
+        .await?;
+    let still_admin: bool = sqlx::query_scalar("SELECT is_admin FROM users WHERE id = $1")
+        .bind(admin.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !still_admin {
+        return Err(AppError::forbidden("admin permission required"));
+    }
 
-    if !req.is_admin {
-        let other_admins: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE is_admin = TRUE AND id <> $1")
+    if !req.is_admin && target_id == admin.id {
+        let has_other_admin: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE is_admin AND id <> $1)")
                 .bind(target_id)
-                .fetch_one(&state.db)
+                .fetch_one(&mut *tx)
                 .await?;
-        if other_admins == 0 {
+        if !has_other_admin {
             return Err(AppError::bad_request("系统至少需要保留一位管理员"));
         }
     }
 
     let updated = sqlx::query_as::<_, UserPublic>(
         "UPDATE users SET is_admin = $1 WHERE id = $2
-         RETURNING id, username, display_name, bio, avatar_hue, is_admin, github_login, created_at",
+         RETURNING id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at",
     )
     .bind(req.is_admin)
     .bind(target_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::not_found("user not found"))?;
-
+    tx.commit().await?;
+    tracing::info!(event = "user_role_updated", is_admin = updated.is_admin);
     Ok(Json(updated))
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum GithubFlow {
+    #[default]
+    Login,
+    Link,
+    Password,
+}
+
+impl GithubFlow {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Login => "login",
+            Self::Link => "link",
+            Self::Password => "password",
+        }
+    }
+
+    fn return_path(self) -> &'static str {
+        match self {
+            Self::Login => "/",
+            Self::Link | Self::Password => "/settings",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct GithubStartQuery {
+    #[serde(default)]
+    mode: GithubFlow,
+}
+
+fn settings_ready(settings: &SiteSettingsRow) -> bool {
+    settings.github_oauth_enabled
+        && !settings.github_client_id.trim().is_empty()
+        && !settings.github_client_secret.trim().is_empty()
+}
+
+fn callback_url(settings: &SiteSettingsRow, req: &Request) -> String {
+    if settings.github_callback_url.trim().is_empty() {
+        derive_callback_url(req)
+    } else {
+        settings.github_callback_url.trim().to_owned()
+    }
 }
 
 #[handler]
@@ -381,55 +438,128 @@ pub async fn github_start(
     Data(state): Data<&AppState>,
     jar: &CookieJar,
     req: &Request,
+    Query(query): Query<GithubStartQuery>,
 ) -> AppResult<Response> {
+    let flow = query.mode;
     let settings = load_settings(state).await?;
-    if !settings.github_oauth_enabled
-        || settings.github_client_id.trim().is_empty()
-        || settings.github_client_secret.trim().is_empty()
-    {
+    if !settings_ready(&settings) {
         return Ok(redirect_with_query(
-            "/",
+            flow.return_path(),
             "auth_error",
-            "管理员尚未开启或未配置 GitHub 快速登录",
+            "管理员尚未配置 GitHub 登录",
         ));
     }
+    let initiating_session = match flow {
+        GithubFlow::Login => String::new(),
+        GithubFlow::Link => {
+            return Err(AppError::bad_request("请在个人配置中确认密码后绑定 GitHub"));
+        }
+        GithubFlow::Password => {
+            let user = require_user(state, jar).await?;
+            if user.github_login.is_none() {
+                return Err(AppError::bad_request("请先绑定 GitHub"));
+            }
+            session_hash(jar)?
+        }
+    };
+    Ok(redirect_to(
+        github_authorization(state, jar, req, &settings, flow, &initiating_session).as_str(),
+    ))
+}
 
-    let mut raw = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut raw);
-    let oauth_state = hex::encode(raw);
+#[derive(Deserialize)]
+pub struct ConfirmPasswordReq {
+    password: String,
+}
 
-    let mut cookie = Cookie::new_with_str(OAUTH_STATE_COOKIE, oauth_state.clone());
+#[derive(Serialize)]
+pub struct GithubLinkResp {
+    url: String,
+}
+
+async fn confirm_password(state: &AppState, user_id: Uuid, password: String) -> AppResult<String> {
+    let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await?;
+    let hash = hash.ok_or_else(|| AppError::bad_request("请先设置站内密码"))?;
+    verify_current_password(password, &hash).await?;
+    Ok(hash)
+}
+
+#[handler]
+pub async fn github_link(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    req: &Request,
+    Json(body): Json<ConfirmPasswordReq>,
+) -> AppResult<Json<GithubLinkResp>> {
+    let user = require_user(state, jar).await?;
+    if user.github_login.is_some() {
+        return Err(AppError::conflict("当前账号已绑定 GitHub"));
+    }
+    let settings = load_settings(state).await?;
+    if !settings_ready(&settings) {
+        return Err(AppError::bad_request("管理员尚未配置 GitHub 登录"));
+    }
+    confirm_password(state, user.id, body.password).await?;
+    let url = github_authorization(
+        state,
+        jar,
+        req,
+        &settings,
+        GithubFlow::Link,
+        &session_hash(jar)?,
+    );
+    Ok(Json(GithubLinkResp { url: url.into() }))
+}
+
+fn github_authorization(
+    state: &AppState,
+    jar: &CookieJar,
+    req: &Request,
+    settings: &SiteSettingsRow,
+    flow: GithubFlow,
+    initiating_session: &str,
+) -> Url {
+    let mut raw_state = [0u8; 16];
+    let mut raw_verifier = [0u8; 32];
+    let mut rng = rand::thread_rng();
+    rng.fill_bytes(&mut raw_state);
+    rng.fill_bytes(&mut raw_verifier);
+    let oauth_state = hex::encode(raw_state);
+    let verifier = URL_SAFE_NO_PAD.encode(raw_verifier);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let mut cookie = Cookie::new_with_str(
+        OAUTH_STATE_COOKIE,
+        format!(
+            "{oauth_state}:{verifier}:{}:{initiating_session}",
+            flow.name()
+        ),
+    );
     cookie.set_http_only(true);
     cookie.set_same_site(SameSite::Lax);
     cookie.set_path("/api");
     cookie.set_max_age(std::time::Duration::from_secs(OAUTH_STATE_TTL_SECS));
-    if state.cfg.cookie_secure {
-        cookie.set_secure(true);
-    }
+    cookie.set_secure(state.cfg.cookie_secure);
     jar.add(cookie);
-
-    let callback_url = if settings.github_callback_url.trim().is_empty() {
-        derive_callback_url(req)
-    } else {
-        settings.github_callback_url.trim().to_owned()
-    };
 
     let scope = if settings.github_allowed_org.trim().is_empty() {
         "read:user"
     } else {
         "read:user read:org"
     };
-
     let mut authorize = Url::parse("https://github.com/login/oauth/authorize")
         .expect("static github authorize url");
     authorize
         .query_pairs_mut()
         .append_pair("client_id", settings.github_client_id.trim())
-        .append_pair("redirect_uri", &callback_url)
+        .append_pair("redirect_uri", &callback_url(settings, req))
         .append_pair("scope", scope)
-        .append_pair("state", &oauth_state);
-
-    Ok(redirect_to(authorize.as_str()))
+        .append_pair("state", &oauth_state)
+        .append_pair("code_challenge", &challenge)
+        .append_pair("code_challenge_method", "S256");
+    authorize
 }
 
 #[handler]
@@ -438,65 +568,122 @@ pub async fn github_callback(
     jar: &CookieJar,
     req: &Request,
     Query(query): Query<GithubCallbackQuery>,
-) -> AppResult<Response> {
-    let clear_state = || {
-        let mut cleared = Cookie::new_with_str(OAUTH_STATE_COOKIE, "");
-        cleared.set_http_only(true);
-        cleared.set_same_site(SameSite::Lax);
-        cleared.set_path("/api");
-        cleared.set_max_age(std::time::Duration::from_secs(0));
-        jar.add(cleared);
+) -> Response {
+    let cookie = jar.get(OAUTH_STATE_COOKIE);
+    let mut cleared = Cookie::new_with_str(OAUTH_STATE_COOKIE, "");
+    cleared.set_http_only(true);
+    cleared.set_same_site(SameSite::Lax);
+    cleared.set_path("/api");
+    cleared.set_max_age(std::time::Duration::from_secs(0));
+    cleared.set_secure(state.cfg.cookie_secure);
+    jar.add(cleared);
+
+    let mut values = cookie
+        .as_ref()
+        .map(|c| c.value_str())
+        .unwrap_or("")
+        .split(':');
+    let expected_state = values.next().filter(|s| !s.is_empty());
+    let verifier = values.next();
+    let flow = match values.next() {
+        Some("link") => GithubFlow::Link,
+        Some("password") => GithubFlow::Password,
+        _ => GithubFlow::Login,
     };
-
-    if let Some(err) = query.error {
-        clear_state();
-        let msg = query.error_description.unwrap_or(err);
-        return Ok(redirect_with_query(
-            "/",
-            "auth_error",
-            &format!("GitHub 授权取消或失败：{msg}"),
-        ));
+    let session = values.next().filter(|s| !s.is_empty());
+    let failure = |err: &str| redirect_with_query(flow.return_path(), "auth_error", err);
+    if query.error.is_some() {
+        return failure("GitHub 授权取消或失败");
     }
-
-    let expected_state = jar
-        .get(OAUTH_STATE_COOKIE)
-        .map(|c| c.value_str().to_owned());
-    clear_state();
-
-    let (Some(code), Some(got_state), Some(want_state)) = (query.code, query.state, expected_state)
+    let (Some(code), Some(got_state), Some(want_state), Some(verifier)) =
+        (query.code, query.state, expected_state, verifier)
     else {
-        return Ok(redirect_with_query(
-            "/",
-            "auth_error",
-            "GitHub 授权状态已过期，请重试",
-        ));
+        return failure("GitHub 授权状态已过期，请重试");
     };
-    if got_state != want_state || code.trim().is_empty() {
-        return Ok(redirect_with_query(
-            "/",
-            "auth_error",
-            "GitHub 授权校验失败，请重试",
-        ));
+    if got_state != want_state || code.is_empty() {
+        return failure("GitHub 授权校验失败，请重试");
     }
 
-    let settings = load_settings(state).await?;
-    if !settings.github_oauth_enabled
-        || settings.github_client_id.trim().is_empty()
-        || settings.github_client_secret.trim().is_empty()
-    {
-        return Ok(redirect_with_query(
-            "/",
-            "auth_error",
-            "GitHub 登录当前未启用",
-        ));
+    let result: AppResult<Response> = async {
+        let current = match flow {
+            GithubFlow::Login => None,
+            GithubFlow::Link | GithubFlow::Password => {
+                let current_hash = session_hash(jar)?;
+                if session != Some(current_hash.as_str()) {
+                    return Err(AppError::forbidden("登录会话已变更，请重新开始 GitHub 授权"));
+                }
+                Some((require_user(state, jar).await?, current_hash))
+            }
+        };
+        let settings = load_settings(state).await?;
+        if !settings_ready(&settings) {
+            return Err(AppError::bad_request("GitHub 登录当前未启用"));
+        }
+        let gh_user = github_identity(state, &settings, &callback_url(&settings, req), &code, verifier).await?;
+        match (flow, current) {
+            (GithubFlow::Link, Some((user, token_hash))) => {
+                let linked = sqlx::query(
+                    "UPDATE users SET github_id = $1, github_login = $2
+                     WHERE id = $3 AND github_id IS NULL AND EXISTS (
+                       SELECT 1 FROM sessions WHERE token_hash = $4 AND user_id = $3 AND expires_at > NOW()
+                     )",
+                )
+                .bind(gh_user.id)
+                .bind(&gh_user.login)
+                .bind(user.id)
+                .bind(token_hash)
+                .execute(&state.db)
+                .await
+                .map_err(|err| match err {
+                    sqlx::Error::Database(ref db) if db.is_unique_violation() =>
+                        AppError::conflict("该 GitHub 账号已绑定到其他用户"),
+                    _ => err.into(),
+                })?;
+                if linked.rows_affected() == 0 {
+                    return Err(AppError::conflict("账号状态已变更，请重新打开个人配置"));
+                }
+                tracing::info!(event = "github_linked");
+                Ok(redirect_with_query("/settings", "auth_ok", "GitHub 已绑定"))
+            }
+            (GithubFlow::Password, Some((user, token_hash))) => {
+                let verified = sqlx::query(
+                    "UPDATE sessions s SET github_password_verified_id = $1,
+                                           github_password_verified_until = NOW() + INTERVAL '10 minutes'
+                     FROM users u
+                     WHERE s.user_id = u.id AND u.id = $2 AND u.github_id = $1
+                       AND s.token_hash = $3 AND s.expires_at > NOW()",
+                )
+                .bind(gh_user.id)
+                .bind(user.id)
+                .bind(token_hash)
+                .execute(&state.db)
+                .await?;
+                if verified.rows_affected() == 0 {
+                    return Err(AppError::forbidden("请使用当前账号已绑定的 GitHub 完成验证"));
+                }
+                tracing::info!(event = "github_password_verified");
+                Ok(redirect_with_query("/settings", "auth_ok", "GitHub 验证成功，请设置新密码"))
+            }
+            (GithubFlow::Login, None) => github_login(state, jar, settings, gh_user).await,
+            _ => Err(AppError::forbidden("GitHub 授权状态已变更")),
+        }
+    }.await;
+    match result {
+        Ok(response) => response,
+        Err(err) => {
+            tracing::warn!(event = "github_oauth_failed", flow = flow.name());
+            failure(&err.to_string())
+        }
     }
+}
 
-    let callback_url = if settings.github_callback_url.trim().is_empty() {
-        derive_callback_url(req)
-    } else {
-        settings.github_callback_url.trim().to_owned()
-    };
-
+async fn github_identity(
+    state: &AppState,
+    settings: &SiteSettingsRow,
+    callback_url: &str,
+    code: &str,
+    verifier: &str,
+) -> AppResult<GithubUserResp> {
     let token_resp = state
         .http
         .post("https://github.com/login/oauth/access_token")
@@ -505,7 +692,8 @@ pub async fn github_callback(
             ("client_id", settings.github_client_id.trim()),
             ("client_secret", settings.github_client_secret.trim()),
             ("code", code.trim()),
-            ("redirect_uri", callback_url.as_str()),
+            ("redirect_uri", callback_url),
+            ("code_verifier", verifier),
         ])
         .send()
         .await
@@ -521,15 +709,7 @@ pub async fn github_callback(
         })?;
 
     let Some(access_token) = token_resp.access_token.filter(|t| !t.is_empty()) else {
-        let msg = token_resp
-            .error_description
-            .or(token_resp.error)
-            .unwrap_or_else(|| "Client ID / Secret 配置可能有误".to_owned());
-        return Ok(redirect_with_query(
-            "/",
-            "auth_error",
-            &format!("GitHub 登录失败：{msg}"),
-        ));
+        return Err(AppError::bad_request("GitHub 授权失败，请重试"));
     };
 
     let gh_user = state
@@ -577,56 +757,29 @@ pub async fn github_callback(
             .iter()
             .any(|o| o.login.eq_ignore_ascii_case(allowed_org));
         if !is_member {
-            return Ok(redirect_with_query(
-                "/",
-                "auth_error",
-                &format!("当前站点仅允许 GitHub 组织 {allowed_org} 的成员登录"),
-            ));
+            return Err(AppError::forbidden(format!(
+                "当前站点仅允许 GitHub 组织 {allowed_org} 的成员登录"
+            )));
         }
     }
+    Ok(gh_user)
+}
 
-    // Bind GitHub to currently signed-in account
-    if let Some(current) = current_user_opt(state, jar).await? {
-        let owner_of_gh: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM users WHERE github_id = $1")
-                .bind(gh_user.id)
-                .fetch_optional(&state.db)
-                .await?;
-        if let Some(other_id) = owner_of_gh
-            && other_id != current.id
-        {
-            return Ok(redirect_with_query(
-                &format!("/u/{}", current.username),
-                "auth_error",
-                "该 GitHub 账号已绑定到其他用户",
-            ));
-        }
-        sqlx::query("UPDATE users SET github_id = $1, github_login = $2 WHERE id = $3")
-            .bind(gh_user.id)
-            .bind(&gh_user.login)
-            .bind(current.id)
-            .execute(&state.db)
-            .await?;
-        return Ok(redirect_with_query(
-            &format!("/u/{}", current.username),
-            "auth_ok",
-            &format!("已绑定 GitHub 账号 @{}", gh_user.login),
-        ));
-    }
-
-    // Existing GitHub-bound account -> sign in
-    if let Some(existing_id) =
-        sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE github_id = $1")
-            .bind(gh_user.id)
-            .fetch_optional(&state.db)
-            .await?
+async fn github_login(
+    state: &AppState,
+    jar: &CookieJar,
+    settings: SiteSettingsRow,
+    gh_user: GithubUserResp,
+) -> AppResult<Response> {
+    if let Some(user_id) = sqlx::query_scalar::<_, Uuid>(
+        "UPDATE users SET github_login = $1 WHERE github_id = $2 RETURNING id",
+    )
+    .bind(&gh_user.login)
+    .bind(gh_user.id)
+    .fetch_optional(&state.db)
+    .await?
     {
-        sqlx::query("UPDATE users SET github_login = $1 WHERE id = $2")
-            .bind(&gh_user.login)
-            .bind(existing_id)
-            .execute(&state.db)
-            .await?;
-        create_session(state, jar, existing_id).await?;
+        create_session(state, jar, user_id).await?;
         return Ok(redirect_to("/"));
     }
 
@@ -658,19 +811,17 @@ pub async fn github_callback(
         .chars()
         .take(280)
         .collect();
-    let pw_hash = hash_password(Uuid::new_v4().to_string()).await?;
     let user_id = Uuid::new_v4();
     let avatar_hue = (rand::random::<u16>() % 360) as i16;
     let is_admin = should_bootstrap_admin(state).await?;
 
     sqlx::query(
-        "INSERT INTO users (id, username, display_name, password_hash, bio, avatar_hue, is_admin, github_id, github_login)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "INSERT INTO users (id, username, display_name, bio, avatar_hue, is_admin, github_id, github_login)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(user_id)
     .bind(&username)
     .bind(&display_name)
-    .bind(&pw_hash)
     .bind(&bio)
     .bind(avatar_hue)
     .bind(is_admin)
@@ -687,15 +838,35 @@ pub async fn github_callback(
 pub async fn unlink_github(
     Data(state): Data<&AppState>,
     jar: &CookieJar,
+    Json(req): Json<ConfirmPasswordReq>,
 ) -> AppResult<Json<UserPublic>> {
     let user = require_user(state, jar).await?;
+    let token_hash = session_hash(jar)?;
+    let hash = confirm_password(state, user.id, req.password).await?;
+
+    let mut tx = state.db.begin().await?;
     let updated = sqlx::query_as::<_, UserPublic>(
-        "UPDATE users SET github_id = NULL, github_login = NULL WHERE id = $1
-         RETURNING id, username, display_name, bio, avatar_hue, is_admin, github_login, created_at",
+        "UPDATE users SET github_id = NULL, github_login = NULL
+         WHERE id = $1 AND password_hash = $2 AND EXISTS (
+           SELECT 1 FROM sessions WHERE token_hash = $3 AND user_id = $1 AND expires_at > NOW()
+         )
+         RETURNING id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at",
     )
     .bind(user.id)
-    .fetch_one(&state.db)
+    .bind(hash)
+    .bind(token_hash)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::conflict("账号状态已变更，请重试"))?;
+    sqlx::query(
+        "UPDATE sessions SET github_password_verified_id = NULL, github_password_verified_until = NULL
+         WHERE user_id = $1 AND github_password_verified_id IS NOT NULL",
+    )
+    .bind(user.id)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
+    tracing::info!(event = "github_unlinked");
     Ok(Json(updated))
 }
 

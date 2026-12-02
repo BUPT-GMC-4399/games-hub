@@ -7,9 +7,11 @@ publish = false
 [dependencies]
 anyhow = "1"
 argon2 = "0.5"
+base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 hex = "0.4"
 mime_guess = "2"
+png = "0.18"
 poem = { version = "3.1", features = ["cookie", "multipart"] }
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json", "http2"] }

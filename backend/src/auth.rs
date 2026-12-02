@@ -5,6 +5,7 @@ use argon2::{
 use chrono::{DateTime, Duration, Utc};
 use poem::{
     handler,
+    http::StatusCode,
     web::{
         Data, Json,
         cookie::{Cookie, CookieJar, SameSite},
@@ -13,7 +14,7 @@ use poem::{
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::FromRow;
+use sqlx::{FromRow, PgExecutor};
 use uuid::Uuid;
 
 use crate::{
@@ -31,6 +32,7 @@ pub struct UserPublic {
     pub display_name: String,
     pub bio: String,
     pub avatar_hue: i16,
+    pub avatar_version: Option<Uuid>,
     pub is_admin: bool,
     pub github_login: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -105,11 +107,11 @@ fn hash_token(token: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-pub(crate) async fn create_session(
+async fn new_session<'e>(
     state: &AppState,
-    jar: &CookieJar,
+    db: impl PgExecutor<'e>,
     user_id: Uuid,
-) -> AppResult<()> {
+) -> AppResult<Cookie> {
     let mut raw = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut raw);
     let token = hex::encode(raw);
@@ -120,7 +122,7 @@ pub(crate) async fn create_session(
         .bind(&token_hash)
         .bind(user_id)
         .bind(expires_at)
-        .execute(&state.db)
+        .execute(db)
         .await?;
 
     let mut cookie = Cookie::new_with_str(SESSION_COOKIE, token);
@@ -133,8 +135,32 @@ pub(crate) async fn create_session(
     if state.cfg.cookie_secure {
         cookie.set_secure(true);
     }
-    jar.add(cookie);
+    Ok(cookie)
+}
+
+pub(crate) async fn create_session(
+    state: &AppState,
+    jar: &CookieJar,
+    user_id: Uuid,
+) -> AppResult<()> {
+    jar.add(new_session(state, &state.db, user_id).await?);
     Ok(())
+}
+
+pub(crate) fn session_hash(jar: &CookieJar) -> AppResult<String> {
+    jar.get(SESSION_COOKIE)
+        .map(|cookie| hash_token(cookie.value_str()))
+        .ok_or_else(|| AppError::unauthorized("请先登录"))
+}
+
+fn clear_session_cookie(state: &AppState, jar: &CookieJar) {
+    let mut cookie = Cookie::new_with_str(SESSION_COOKIE, "");
+    cookie.set_http_only(true);
+    cookie.set_same_site(SameSite::Lax);
+    cookie.set_path("/api");
+    cookie.set_max_age(std::time::Duration::from_secs(0));
+    cookie.set_secure(state.cfg.cookie_secure);
+    jar.add(cookie);
 }
 
 /// First real registered user becomes admin automatically when no admin exists yet.
@@ -174,7 +200,7 @@ pub async fn current_user_opt(state: &AppState, jar: &CookieJar) -> AppResult<Op
     };
     let token_hash = hash_token(cookie.value_str());
     let user = sqlx::query_as::<_, UserPublic>(
-        "SELECT u.id, u.username, u.display_name, u.bio, u.avatar_hue, u.is_admin, u.github_login, u.created_at
+        "SELECT u.id, u.username, u.display_name, u.bio, u.avatar_hue, u.avatar_version, u.is_admin, u.github_login, u.created_at
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = $1 AND s.expires_at > NOW()",
@@ -227,7 +253,7 @@ pub async fn register(
     let user = sqlx::query_as::<_, UserPublic>(
         "INSERT INTO users (id, username, display_name, password_hash, avatar_hue, is_admin)
          VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id, username, display_name, bio, avatar_hue, is_admin, github_login, created_at",
+         RETURNING id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at",
     )
     .bind(user_id)
     .bind(&username)
@@ -261,63 +287,56 @@ pub async fn login(
 
     #[derive(FromRow)]
     struct LoginRow {
-        id: Uuid,
-        username: String,
-        display_name: String,
-        bio: String,
-        avatar_hue: i16,
-        is_admin: bool,
-        github_login: Option<String>,
-        created_at: DateTime<Utc>,
-        password_hash: String,
+        #[sqlx(flatten)]
+        user: UserPublic,
+        password_hash: Option<String>,
     }
 
     let row = sqlx::query_as::<_, LoginRow>(
-        "SELECT id, username, display_name, bio, avatar_hue, is_admin, github_login, created_at, password_hash
+        "SELECT id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at, password_hash
          FROM users WHERE username = $1",
     )
     .bind(&username)
     .fetch_optional(&state.db)
     .await?;
 
-    let Some(row) = row else {
-        return Err(AppError::unauthorized("invalid username or password"));
+    let invalid = || AppError::unauthorized("invalid username or password");
+    let Some(LoginRow {
+        user,
+        password_hash: Some(hash),
+    }) = row
+    else {
+        return Err(invalid());
     };
-
-    if !verify_password(req.password, row.password_hash).await? {
-        return Err(AppError::unauthorized("invalid username or password"));
+    if !verify_password(req.password, hash.clone()).await? {
+        return Err(invalid());
     }
 
-    create_session(state, jar, row.id).await?;
-    Ok(Json(MeResp {
-        user: Some(UserPublic {
-            id: row.id,
-            username: row.username,
-            display_name: row.display_name,
-            bio: row.bio,
-            avatar_hue: row.avatar_hue,
-            is_admin: row.is_admin,
-            github_login: row.github_login,
-            created_at: row.created_at,
-        }),
-    }))
+    // Serialize session creation with password changes so an old password cannot open a new session.
+    let mut tx = state.db.begin().await?;
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM users WHERE id = $1 AND password_hash = $2 FOR NO KEY UPDATE",
+    )
+    .bind(user.id)
+    .bind(hash)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(invalid)?;
+    let cookie = new_session(state, &mut *tx, user.id).await?;
+    tx.commit().await?;
+    jar.add(cookie);
+    Ok(Json(MeResp { user: Some(user) }))
 }
 
 #[handler]
 pub async fn logout(Data(state): Data<&AppState>, jar: &CookieJar) -> AppResult<Json<MeResp>> {
-    if let Some(cookie) = jar.get(SESSION_COOKIE) {
-        let token_hash = hash_token(cookie.value_str());
+    if let Ok(token_hash) = session_hash(jar) {
         sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
-            .bind(&token_hash)
+            .bind(token_hash)
             .execute(&state.db)
             .await?;
     }
-    let mut cleared = Cookie::new_with_str(SESSION_COOKIE, "");
-    cleared.set_http_only(true);
-    cleared.set_same_site(SameSite::Lax);
-    cleared.set_path("/api");
-    cleared.set_max_age(std::time::Duration::from_secs(0));
-    jar.add(cleared);
+    clear_session_cookie(state, jar);
     Ok(Json(MeResp { user: None }))
 }
 
@@ -338,31 +357,29 @@ pub async fn update_me(
         Some(v) => {
             let trimmed = v.trim();
             if trimmed.is_empty() || trimmed.chars().count() > 40 {
-                return Err(AppError::bad_request("display name must be 1-40 chars"));
+                return Err(AppError::bad_request("昵称须为 1–40 个字符"));
             }
-            trimmed.to_owned()
+            Some(trimmed.to_owned())
         }
-        None => user.display_name,
+        None => None,
     };
     let bio = match req.bio {
         Some(v) => {
             let trimmed = v.trim();
             if trimmed.chars().count() > 280 {
-                return Err(AppError::bad_request("bio is too long (max 280)"));
+                return Err(AppError::bad_request("个人简介最多 280 个字符"));
             }
-            trimmed.to_owned()
+            Some(trimmed.to_owned())
         }
-        None => user.bio,
+        None => None,
     };
-    let avatar_hue = req
-        .avatar_hue
-        .map(|h| h.rem_euclid(360))
-        .unwrap_or(user.avatar_hue);
+    let avatar_hue = req.avatar_hue.map(|h| h.rem_euclid(360));
 
     let updated = sqlx::query_as::<_, UserPublic>(
-        "UPDATE users SET display_name = $1, bio = $2, avatar_hue = $3
+        "UPDATE users SET display_name = COALESCE($1, display_name),
+                          bio = COALESCE($2, bio), avatar_hue = COALESCE($3, avatar_hue)
          WHERE id = $4
-         RETURNING id, username, display_name, bio, avatar_hue, is_admin, github_login, created_at",
+         RETURNING id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at",
     )
     .bind(&display_name)
     .bind(&bio)
@@ -374,6 +391,116 @@ pub async fn update_me(
     Ok(Json(MeResp {
         user: Some(updated),
     }))
+}
+
+#[derive(FromRow)]
+struct PasswordCredentials {
+    user_id: Uuid,
+    password_hash: Option<String>,
+    github_verified: bool,
+}
+
+async fn password_credentials(
+    state: &AppState,
+    token_hash: &str,
+) -> AppResult<PasswordCredentials> {
+    sqlx::query_as::<_, PasswordCredentials>(
+        "SELECT u.id AS user_id, u.password_hash,
+                COALESCE(s.github_password_verified_id = u.github_id
+                         AND s.github_password_verified_until > NOW(), FALSE) AS github_verified
+         FROM users u JOIN sessions s ON s.user_id = u.id
+         WHERE s.token_hash = $1 AND s.expires_at > NOW()",
+    )
+    .bind(token_hash)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::unauthorized("请先登录"))
+}
+
+#[derive(Serialize)]
+pub struct PasswordStatus {
+    has_password: bool,
+    github_verified: bool,
+}
+
+#[handler]
+pub async fn password_status(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+) -> AppResult<Json<PasswordStatus>> {
+    let credentials = password_credentials(state, &session_hash(jar)?).await?;
+    Ok(Json(PasswordStatus {
+        has_password: credentials.password_hash.is_some(),
+        github_verified: credentials.github_verified,
+    }))
+}
+
+pub(crate) async fn verify_current_password(password: String, hash: &str) -> AppResult<()> {
+    if password.is_empty()
+        || password.len() > 128
+        || !verify_password(password, hash.to_owned()).await?
+    {
+        return Err(AppError::bad_request("当前密码不正确"));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct ChangePasswordReq {
+    current_password: Option<String>,
+    new_password: String,
+}
+
+#[handler]
+pub async fn change_password(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    Json(req): Json<ChangePasswordReq>,
+) -> AppResult<StatusCode> {
+    if !(6..=128).contains(&req.new_password.len()) {
+        return Err(AppError::bad_request("新密码须为 6–128 字节"));
+    }
+    let token_hash = session_hash(jar)?;
+    let credentials = password_credentials(state, &token_hash).await?;
+    let using_github = req.current_password.is_none();
+    if let Some(password) = req.current_password {
+        let hash = credentials
+            .password_hash
+            .as_deref()
+            .ok_or_else(|| AppError::bad_request("请先通过 GitHub 验证身份"))?;
+        verify_current_password(password, hash).await?;
+    } else if !credentials.github_verified {
+        return Err(AppError::forbidden("请先通过 GitHub 验证身份"));
+    }
+    let new_hash = hash_password(req.new_password).await?;
+    let mut tx = state.db.begin().await?;
+    let updated = sqlx::query(
+        "UPDATE users u SET password_hash = $1
+         WHERE u.id = $2 AND u.password_hash IS NOT DISTINCT FROM $3 AND EXISTS (
+           SELECT 1 FROM sessions s WHERE s.user_id = u.id AND s.token_hash = $4
+             AND s.expires_at > NOW() AND (NOT $5 OR (
+               s.github_password_verified_id = u.github_id AND s.github_password_verified_until > NOW()
+             ))
+         )",
+    )
+    .bind(new_hash)
+    .bind(credentials.user_id)
+    .bind(credentials.password_hash)
+    .bind(token_hash)
+    .bind(using_github)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::conflict("账号验证已失效，请重新验证"));
+    }
+    sqlx::query("DELETE FROM sessions WHERE user_id = $1")
+        .bind(credentials.user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    clear_session_cookie(state, jar);
+    tracing::info!(event = "password_changed", using_github);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

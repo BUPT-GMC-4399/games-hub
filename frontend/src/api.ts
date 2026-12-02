@@ -4,9 +4,19 @@ export interface UserPublic {
   display_name: string;
   bio: string;
   avatar_hue: number;
+  avatar_version: string | null;
   is_admin: boolean;
   github_login: string | null;
   created_at: string;
+}
+
+export interface PasswordStatus {
+  has_password: boolean;
+  github_verified: boolean;
+}
+
+export function avatarUrl(id: string, version: string | null): string | undefined {
+  return version ? `/api/avatars/${id}?v=${version}` : undefined;
 }
 
 export interface PublicAuthConfig {
@@ -58,6 +68,7 @@ export interface GameCardItem {
   author_username: string;
   author_display_name: string;
   author_avatar_hue: number;
+  author_avatar_version: string | null;
   play_url: string;
   cover_url: string | null;
 }
@@ -78,6 +89,7 @@ export interface CommentItem {
   username: string;
   display_name: string;
   avatar_hue: number;
+  avatar_version: string | null;
 }
 
 export interface ProfileData {
@@ -159,7 +171,33 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
-  unlinkGithub: () => request<UserPublic>('/api/auth/github/unlink', { method: 'POST' }),
+  uploadAvatar: (png: Blob) =>
+    request<UserPublic>('/api/auth/avatar', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/png' },
+      body: png,
+    }),
+  removeAvatar: () => request<UserPublic>('/api/auth/avatar', { method: 'DELETE' }),
+  passwordStatus: () => request<PasswordStatus>('/api/auth/password'),
+  changePassword: (payload: { current_password?: string; new_password: string }) =>
+    request<void>('/api/auth/password', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  linkGithub: (password: string) =>
+    request<{ url: string }>('/api/auth/github/link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    }),
+  unlinkGithub: (password: string) =>
+    request<UserPublic>('/api/auth/github/unlink', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    }),
+  dashboard: () => request<GameCardItem[]>('/api/dashboard'),
   getAdminSettings: () => request<AdminSettings>('/api/admin/settings'),
   updateAdminSettings: (payload: UpdateAdminSettingsReq) =>
     request<AdminSettings>('/api/admin/settings', {

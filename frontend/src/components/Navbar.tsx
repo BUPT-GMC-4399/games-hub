@@ -1,5 +1,6 @@
-import { Gamepad2, LogIn, LogOut, Plus, Search, Shield } from 'lucide-react';
-import type { UserPublic } from '../api';
+import { useRef } from 'react';
+import { ChevronDown, Gamepad2, LayoutDashboard, LogIn, Plus, Search, Settings, Shield, UserRound } from 'lucide-react';
+import { avatarUrl, type UserPublic } from '../api';
 
 interface NavbarProps {
   user: UserPublic | null;
@@ -8,16 +9,17 @@ interface NavbarProps {
   onNavigate: (path: string) => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onOpenUpload: () => void;
-  onLogout: () => void;
 }
 
 export function Avatar({
   name,
   hue,
+  src,
   size = 'sm',
 }: {
   name: string;
   hue: number;
+  src?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg';
 }) {
   const sizeCls =
@@ -28,16 +30,25 @@ export function Avatar({
         : size === 'md'
           ? 'h-10 w-10 text-sm'
           : 'h-16 w-16 text-xl';
-  const letter = (name.trim()[0] || '?').toUpperCase();
+  const letter = (Array.from(name.trim())[0] || '?').toUpperCase();
   return (
     <span
       aria-hidden="true"
-      className={`${sizeCls} inline-flex shrink-0 items-center justify-center rounded-full font-heading font-bold text-white shadow-inner ring-1 ring-white/15`}
+      className={`${sizeCls} relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-heading font-bold text-white shadow-inner ring-1 ring-white/15`}
       style={{
         background: `linear-gradient(135deg, hsl(${hue}, 78%, 54%), hsl(${(hue + 48) % 360}, 82%, 48%))`,
       }}
     >
       {letter}
+      {src && (
+        <img
+          key={src}
+          src={src}
+          alt=""
+          className="absolute inset-0 h-full w-full bg-[#151428] object-cover"
+          onError={(e) => { e.currentTarget.hidden = true; }}
+        />
+      )}
     </span>
   );
 }
@@ -49,8 +60,14 @@ export function Navbar({
   onNavigate,
   onOpenAuth,
   onOpenUpload,
-  onLogout,
 }: NavbarProps) {
+  const accountMenu = useRef<HTMLDetailsElement>(null);
+  const menuItem = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 text-left text-sm text-slate-200 hover:bg-violet-400/15 focus-visible:outline-2 focus-visible:outline-violet-400';
+  function openAccountPage(path: string) {
+    if (accountMenu.current) accountMenu.current.open = false;
+    onNavigate(path);
+  }
+
   return (
     <header className="sticky top-0 z-40 border-b border-violet-300/12 bg-[#0B0B19]/82 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6">
@@ -97,6 +114,7 @@ export function Navbar({
           <button
             type="button"
             onClick={() => (user ? onOpenUpload() : onOpenAuth('login'))}
+            aria-label="上传作品"
             className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-rose-500 px-3.5 text-sm font-semibold text-white shadow-md shadow-violet-700/25 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
@@ -104,37 +122,44 @@ export function Navbar({
           </button>
 
           {user ? (
-            <>
-              {user.is_admin && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('/admin')}
-                  title="管理员配置"
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-                >
-                  <Shield className="h-4 w-4" aria-hidden="true" />
-                  <span className="hidden md:inline">管理配置</span>
+            <details
+              ref={accountMenu}
+              className="relative"
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.currentTarget.open = false;
+                  e.currentTarget.querySelector('summary')?.focus();
+                }
+              }}
+            >
+              <summary
+                aria-label="账号菜单"
+                className="flex h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-violet-300/15 bg-[#16152B] px-2.5 text-sm font-medium text-slate-100 hover:bg-[#1E1C35] focus-visible:outline-2 focus-visible:outline-violet-400 [&::-webkit-details-marker]:hidden"
+              >
+                <Avatar name={user.display_name} hue={user.avatar_hue} src={avatarUrl(user.id, user.avatar_version)} />
+                <span className="hidden max-w-28 truncate md:inline">{user.display_name}</span>
+                <ChevronDown className="h-4 w-4 text-slate-400" aria-hidden="true" />
+              </summary>
+              <div className="absolute right-0 top-full mt-2 w-52 rounded-xl border border-violet-300/20 bg-[#17162C] p-1.5 shadow-xl">
+                <button type="button" className={menuItem} onClick={() => openAccountPage('/dashboard')}>
+                  <LayoutDashboard className="h-4 w-4" aria-hidden="true" /> 我的 Dashboard
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onNavigate(`/u/${user.username}`)}
-                className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-violet-300/15 bg-[#16152B] px-2.5 text-sm font-medium text-slate-100 transition hover:border-violet-400/45 hover:bg-[#1E1C35] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-                title={`@${user.username}`}
-              >
-                <Avatar name={user.display_name} hue={user.avatar_hue} size="xs" />
-                <span className="hidden max-w-[100px] truncate md:inline">{user.display_name}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onLogout}
-                aria-label="退出登录"
-                title="退出登录"
-                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-violet-300/15 bg-[#16152B] text-slate-300 transition hover:border-rose-400/40 hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-              >
-                <LogOut className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </>
+                <button type="button" className={menuItem} onClick={() => openAccountPage('/settings')}>
+                  <Settings className="h-4 w-4" aria-hidden="true" /> 个人配置
+                </button>
+                <button type="button" className={menuItem} onClick={() => openAccountPage(`/u/${user.username}`)}>
+                  <UserRound className="h-4 w-4" aria-hidden="true" /> 公开主页
+                </button>
+                {user.is_admin && (
+                  <button type="button" className={menuItem} onClick={() => openAccountPage('/admin')}>
+                    <Shield className="h-4 w-4" aria-hidden="true" /> 管理员配置
+                  </button>
+                )}
+              </div>
+            </details>
           ) : (
             <button
               type="button"
