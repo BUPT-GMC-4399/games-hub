@@ -1,41 +1,134 @@
-# Games Hub
+# Games Hub · 网页游戏共建站
 
-Web 端游戏作品共建集成站，支持用户注册登录、上传单文件 HTML 或多文件 ZIP 工程（Three.js / Canvas / Godot / Unity WebGL 等）即传即玩，并提供点赞、评论、创作者关注与个人主页等社区功能。
+[![CI](https://github.com/BUPT-GMC-4399/games-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/BUPT-GMC-4399/games-hub/actions/workflows/ci.yml)
+[![在线体验](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-games.luty.tech-7C3AED)](https://games.luty.tech)
+
+**Games Hub** 是一个面向网页端独立游戏创作者的共建集成与试玩社区。创作者注册后可直接上传单文件 HTML 或多文件 ZIP 工程（支持 Canvas、Three.js、Phaser、Godot、Unity WebGL 等），即传即生成隔离沙盒试玩页，并提供点赞、评论、关注与创作者主页等社区互动功能。
+
+在线访问：**[https://games.luty.tech](https://games.luty.tech)**
+
+## 功能特性
+
+- **多格式即传即玩**：支持单文件 `.html` / `.htm`（最大 20 MiB）与多文件 `.zip` 工程包（最大 60 MiB），上传时自动校验并剥离单层顶层目录、定位 `index.html`，支持自定义封面或自动生成街机风 SVG 封面。
+- **沙盒安全试玩**：所有第三方作品均在禁用 `allow-same-origin` 的隔离 `<iframe>` 沙盒中运行，配合重开、影院宽屏与全屏模式，兼顾游玩体验与主站账号安全。
+- **创作者社区**：内置 Argon2id 密码哈希与 HttpOnly Cookie 会话认证，支持作品点赞、评论互动（含作者评论管理）、创作者关注、「我的关注」订阅流及个人主页资料编辑。
+- **开箱内置示例**：首次空库启动自动初始化 2 款可立即试玩的单 HTML 小游戏（《霓虹漂移》与《轨道节拍》）。
 
 ## 技术栈
 
-- **后端**：Rust · Poem 3 · SQLx · PostgreSQL 16 · Argon2id
-- **前端**：React 19 · TypeScript · Vite · Tailwind CSS v4 · Lucide Icons
-- **部署**：Docker (`FROM scratch` 静态 musl 二进制) · Traefik v3 HTTPS · GitHub Actions Tag 自动发布
+| 层级 | 技术选型 |
+| :--- | :--- |
+| **后端接口** | Rust（2024 版）· Poem 3 · SQLx 0.8 · Tokio · Argon2id |
+| **数据库** | PostgreSQL 16（`postgres:16-alpine`），启动时自动执行内置 SQL 迁移 |
+| **前端界面** | React 19 · TypeScript · Vite 6 · Tailwind CSS v4 · Lucide 图标库 |
+| **构建与部署** | `x86_64-unknown-linux-musl` 静态二进制 · `FROM scratch` 极简镜像 · Docker Compose · Traefik v3 HTTPS |
 
-## 核心功能
+## 项目结构
 
-- **多格式游戏上传**：支持单 `.html`/`.htm`（≤20MB）与多文件 `.zip` 工程包（≤60MB，自动防护 Zip Slip、自动剥离单层顶层目录并定位 `index.html`），支持自定义封面或自动生成街机封面。
-- **沙盒安全试玩**：所有作品通过独立隔离 `sandbox` iframe 加载（无 `allow-same-origin`，保护用户 Cookie/登录态），支持重开、影院宽屏与全屏游玩。
-- **社区与社交**：账号注册/登录、作品点赞、评论互动（支持作者管理评论）、创作者关注与「我的关注」订阅流、创作者主页与资料编辑。
-- **内置开箱示例**：首次空库启动自动初始化 2 款可立即试玩的单 HTML 小游戏。
-
-## 本地开发
-
-```bash
-# 1. 启动本地 PostgreSQL
-docker compose up -d
-
-# 2. 启动 Rust 后端
-cd backend
-DATABASE_URL=postgres://games_hub:games_hub_dev_password@127.0.0.1:5432/games_hub cargo run
-
-# 3. 启动 Vite 前端（已配置 API / 静态资源代理）
-cd frontend
-npm install
-npm run dev
+```text
+games-hub/
+├── backend/                     # Rust + Poem 3 后端服务
+│   ├── migrations/              # PostgreSQL 数据库迁移脚本
+│   └── src/                     # 认证、游戏上传/沙盒分发、社交、内置示例与服务入口
+├── frontend/                    # React + TypeScript + Vite 前端应用
+│   └── src/
+│       ├── api.ts               # 强类型接口客户端与领域模型
+│       ├── components/          # 导航栏、游戏卡片、登录与上传弹窗
+│       └── pages/               # 广场探索、沙盒试玩、创作者主页
+├── deploy/                      # 生产环境极简镜像配置、服务编排文件与部署脚本
+├── .github/workflows/           # 合并请求持续集成门禁（ci.yml）与标签自动发布（release-deploy.yml）
+└── docker-compose.yml           # 本地开发用 PostgreSQL 编排文件
 ```
 
-## 打 Tag 自动部署到 `luty-server`
+## 快速开始
 
-推送 `v*` 标签即可触发 `.github/workflows/release-deploy.yml`：自动完成测试、编译静态 Linux musl 二进制、构建前端并推送至服务器部署。
+### 前置依赖
 
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
+- **Rust** `1.97.1`（含 `cargo`）
+- **Node.js** `22`（含 `npm`）
+- **Docker** 与 **Docker Compose**（用于启动本地 PostgreSQL 16）
+
+### 本地运行
+
+1. **克隆仓库并启动本地数据库**
+
+   ```bash
+   git clone https://github.com/BUPT-GMC-4399/games-hub.git
+   cd games-hub
+   docker compose up -d
+   ```
+
+2. **启动 Rust 后端**（默认监听 `http://127.0.0.1:8080`，首次启动自动执行迁移并写入示例作品）
+
+   Linux / macOS：
+
+   ```bash
+   cd backend
+   DATABASE_URL="postgres://games_hub:games_hub_dev_password@127.0.0.1:5432/games_hub" cargo run
+   ```
+
+   Windows PowerShell：
+
+   ```powershell
+   cd backend
+   $env:DATABASE_URL = "postgres://games_hub:games_hub_dev_password@127.0.0.1:5432/games_hub"
+   cargo run
+   ```
+
+3. **启动 Vite 前端开发服务**（监听 `http://127.0.0.1:5173`，已内置 `/api`、`/play-files`、`/covers` 反向代理）
+
+   ```bash
+   cd frontend
+   npm ci
+   npm run dev
+   ```
+
+> [!TIP]
+> 生产模式下后端直接托管 `frontend/dist` 静态产物并处理单页应用（SPA）回退路由，无需额外部署独立 Nginx。
+
+### 环境变量
+
+| 变量 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | *必填* | PostgreSQL 数据库连接字符串 |
+| `PORT` | `8080` | HTTP 服务监听端口 |
+| `DATA_DIR` | `./data` | 游戏解压产物（`games/`）与封面图（`covers/`）存储目录 |
+| `FRONTEND_DIR` | `../frontend/dist` | 前端构建产物目录 |
+| `COOKIE_SECURE` | `false` | 是否为会话 Cookie 启用 `Secure` 属性（生产 HTTPS 下为 `true`） |
+| `RUST_LOG` | `info` | `tracing` 日志输出级别 |
+
+## 安全与沙盒边界
+
+> [!IMPORTANT]
+> Games Hub 托管来自社区用户的任意 HTML/JS 作品，以下安全边界为硬性约束：
+
+- **沙盒隔离**：游戏试玩容器使用 `sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"`，**禁用 `allow-same-origin`**，防止第三方脚本访问主站 DOM 或携带用户 Cookie 调用 `/api/*`；`/play-files/*` 响应头携带 `Access-Control-Allow-Origin: *`，保证沙盒内相对资源、ES 模块与 WASM 正常加载。
+- **会话隔离**：会话令牌以 SHA-256 摘要入库，Cookie 固定设置为 `HttpOnly; SameSite=Lax; Path=/api`。
+- **上传防护**：流式限制单文件与字段体积（单 HTML ≤ 20 MiB、ZIP ≤ 60 MiB、解压总计 ≤ 120 MiB、文件数 ≤ 1000、封面图 ≤ 5 MiB），解包时拒绝路径穿越（Zip Slip）与符号链接。
+
+## 核心接口概览
+
+| 分组 | 接口 | 说明 |
+| :--- | :--- | :--- |
+| 健康检查 | `GET /api/health` | 检查服务与 PostgreSQL 连通性 |
+| 账号认证 | `POST /api/auth/{register,login,logout}` · `GET / PATCH /api/auth/me` | 注册、登录、登出、当前用户与资料更新 |
+| 作品管理 | `GET / POST /api/games` · `GET / PATCH / DELETE /api/games/:slug` · `POST /api/games/:slug/play` | 筛选列表、上传/更新/删除作品与游玩计数 |
+| 社交互动 | `POST /api/games/:slug/like` · `GET / POST /api/games/:slug/comments` · `DELETE /api/comments/:id` | 点赞、评论与评论管理 |
+| 创作者主页 | `GET /api/users/:username` · `POST /api/users/:username/follow` | 主页统计、作品集与关注切换 |
+| 静态分发 | `GET /play-files/:id/*path` · `GET /covers/:file` | 沙盒游戏静态资源与封面图分发 |
+
+## 发布与部署
+
+生产环境采用基于 `v*` 版本标签的自动化发布流程（详见 [`.github/workflows/release-deploy.yml`](.github/workflows/release-deploy.yml)）：
+
+1. 在 `main` 分支最新提交上打语义化版本标签并推送：
+
+   ```bash
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+2. GitHub Actions 自动校验标签位于 `origin/main` 分支历史中，依次执行后端测试与前端构建、编译静态 `x86_64-unknown-linux-musl` 二进制并打包发布产物、创建 GitHub 发行版，随后推送至目标服务器执行受限原子部署与健康检查。
+
+> [!NOTE]
+> 生产容器基于 `FROM scratch` 镜像与预置 `postgres:16-alpine` 运行，并通过 Traefik v3 自动签发与续期 Let's Encrypt HTTPS 证书。
