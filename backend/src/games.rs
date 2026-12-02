@@ -9,10 +9,11 @@ use chrono::{DateTime, Utc};
 use poem::{
     Response, handler,
     http::{HeaderValue, StatusCode, header},
-    web::{Data, Json, Multipart, Path as PathParam, Query, cookie::CookieJar},
+    web::{Data, Field, Json, Multipart, Path as PathParam, Query, cookie::CookieJar},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Postgres, QueryBuilder};
+use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 use zip::ZipArchive;
 
@@ -628,6 +629,22 @@ struct ParsedGameForm {
     cover_file: Option<(String, Vec<u8>)>,
 }
 
+async fn read_bounded_field(field: Field, max_bytes: usize) -> AppResult<Vec<u8>> {
+    let mut reader = field.into_async_read().take((max_bytes + 1) as u64);
+    let mut buf = Vec::new();
+    reader
+        .read_to_end(&mut buf)
+        .await
+        .map_err(|_| AppError::bad_request("failed to read uploaded file"))?;
+    if buf.len() > max_bytes {
+        return Err(AppError::bad_request(format!(
+            "uploaded file exceeds {}MB limit",
+            max_bytes / (1024 * 1024)
+        )));
+    }
+    Ok(buf)
+}
+
 async fn parse_game_multipart(mut multipart: Multipart) -> AppResult<ParsedGameForm> {
     let mut form = ParsedGameForm {
         title: None,
@@ -653,20 +670,14 @@ async fn parse_game_multipart(mut multipart: Multipart) -> AppResult<ParsedGameF
             "tags" => form.tags = Some(field.text().await.unwrap_or_default()),
             "game_file" => {
                 let filename = field.file_name().unwrap_or("index.html").to_owned();
-                let bytes = field
-                    .bytes()
-                    .await
-                    .map_err(|_| AppError::bad_request("failed to read game file"))?;
+                let bytes = read_bounded_field(field, MAX_ZIP_BYTES).await?;
                 if !bytes.is_empty() {
                     form.game_file = Some((filename, bytes));
                 }
             }
             "cover_file" => {
                 let filename = field.file_name().unwrap_or("cover.png").to_owned();
-                let bytes = field
-                    .bytes()
-                    .await
-                    .map_err(|_| AppError::bad_request("failed to read cover file"))?;
+                let bytes = read_bounded_field(field, MAX_COVER_BYTES).await?;
                 if !bytes.is_empty() {
                     form.cover_file = Some((filename, bytes));
                 }

@@ -12,7 +12,7 @@ use poem::{
     EndpointExt, Request, Response, Route, Server, delete, get, handler,
     http::{StatusCode, header},
     listener::TcpListener,
-    middleware::{CookieJarManager, SizeLimit, Tracing},
+    middleware::{CookieJarManager, Tracing},
     post,
     web::{Data, Json},
 };
@@ -192,7 +192,6 @@ async fn main() -> Result<()> {
         .at("/covers/:file", get(games::serve_cover))
         .at("/", get(serve_spa))
         .at("/*path", get(serve_spa))
-        .with(SizeLimit::new(70 * 1024 * 1024))
         .with(CookieJarManager::new())
         .with(Tracing)
         .data(state);
