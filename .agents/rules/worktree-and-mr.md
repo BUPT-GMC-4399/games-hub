@@ -4,7 +4,8 @@
 
 ## 1. 新需求自动创建工作树
 
-- 承接新需求、功能迭代或缺陷修复时，**禁止直接在 `main` 分支修改代码**，应自动基于最新 `main` 创建新分支与对应工作树。
+- 承接新需求、功能迭代或缺陷修复时，**禁止直接在 `main` 分支修改代码**。
+- 创建工作树前**必须先执行 `git fetch origin main` 同步远端**，并严格**基于远端 `origin/main` 最新提交**创建新分支与对应工作树，**禁止基于可能过期的本地 `main` 分支创建**。
 - 所有工作树统一放在仓库根目录的 `.worktrees/` 下（已被 `.gitignore` 忽略）。
 
 ## 2. 命名规范
@@ -31,7 +32,7 @@
 创建与构建命令示例（在仓库根目录执行，PowerShell）：
 
 ```powershell
-# 1. 基于最新 main 创建工作树与分支
+# 1. 先同步远端，再基于远端 origin/main 最新提交创建工作树与分支
 git fetch origin main
 git worktree add -b feat/<worktree-name> .worktrees/<worktree-name> origin/main
 
@@ -59,15 +60,27 @@ Pop-Location
 ## 4. 提交与 MR（Pull Request）推送规范
 
 - **禁止直接向 `main` 推送提交**；所有需求实现必须经由 MR / PR 合并进 `main`。
-- 在工作树内完成验证后，检查 `git status` 确认不包含 `targets/`、`.env` 或临时产物，再提交并推送需求分支、创建 MR：
+- **PR / MR 标题须使用“常规 Git 提交前缀 + 中文说明”**：格式为 `<type>(<scope>): <中文简明说明>` 或 `<type>: <中文简明说明>`，前缀遵循常规约定式提交（如 `feat`、`fix`、`docs`、`refactor`、`chore` 等），描述正文使用简洁明确的中文：
+  - 示例：`feat(auth): 新增 GitHub OAuth 快捷登录`
+  - 示例：`docs(agents): 补充发版版本与工作树提交流程规范`
+- **推送前必须先在本地执行 Rebase**：当用户提出“推送”、“push”、“提上去”、“提交到远端 / 网上”、“创建 PR / MR”等代表向远端提交的行为时，在执行 `git push` 之前，**必须先执行 `git fetch origin main` 并在当前工作树分支执行一次本地 `git rebase origin/main`**，确保提交基于远端最新 `origin/main` 线性演进。
+  - 若 rebase 出现冲突，先解决冲突并重新运行受影响模块的本地验证，确认无误后再推送。
+  - 首次推送使用 `git push -u origin <branch>`；若分支此前已推送过远端，rebase 后使用 `git push --force-with-lease`（禁止裸 `--force`）。
+- 在工作树内完成验证后，检查 `git status` 确认不包含 `targets/`、`.env` 或临时产物，再提交、本地 rebase、推送需求分支并创建 MR：
 
 ```powershell
 Push-Location .worktrees/<worktree-name>
 git status --short
 git add <files>
-git commit -m "<type>(<scope>): <concise summary>"
+git commit -m "<type>(<scope>): <中文简明说明>"
+
+# 推送前先同步远端 main 并在本地执行一次 rebase
+git fetch origin main
+git rebase origin/main
+
+# 首次推送用 -u；若远端已有该分支且因 rebase 改写历史，改用 --force-with-lease
 git push -u origin feat/<worktree-name>
-gh pr create --base main --head feat/<worktree-name> --fill
+gh pr create --base main --head feat/<worktree-name> --title "<type>(<scope>): <中文简明说明>" --body "<变更说明>"
 Pop-Location
 ```
 

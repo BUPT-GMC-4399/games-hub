@@ -9,11 +9,12 @@
 - `frontend/`：React 19 + TypeScript + Vite + Tailwind CSS v4 前端。
 - `deploy/`：生产 `FROM scratch` 镜像、Docker Compose 与远程部署脚本；`.github/workflows/release-deploy.yml` 为 `v*` Tag 发布流水线。
 - `.agents/`：项目级 Agent 目录，存放可复用 Skill（`.agents/skills/<name>/SKILL.md`）与项目级提示词/规则（`.agents/rules/*.md`）。
-  - [worktree-and-mr.md](.agents/rules/worktree-and-mr.md)：**新需求开发与提交流程**（自动在 `.worktrees/<name>/` 创建精炼命名的独立工作树、隔离 `targets/frontend` 与 `targets/backend` 编译产物，并统一走 MR/PR 合入 `main`）。
+  - [worktree-and-mr.md](.agents/rules/worktree-and-mr.md)：**新需求开发与提交流程**（基于远端 `origin/main` 最新自动在 `.worktrees/<name>/` 创建精炼命名的独立工作树、隔离 `targets/frontend` 与 `targets/backend` 编译产物、推送前先本地 `rebase origin/main`，并以“常规提交前缀 + 中文说明”创建 MR/PR 合入 `main`）。
+  - [release-versioning.md](.agents/rules/release-versioning.md)：**发版 Tag 与版本递增规范**（要求 `vx.x.x` 三段纯数字格式，推荐从 `v0.0.1` 依次递增，并基于远端 `origin/main` 发布）。
 
 ## 修改边界与安全红线
 
-- 新需求与功能迭代必须按 [worktree-and-mr.md](.agents/rules/worktree-and-mr.md) 自动创建独立工作树实现，禁止直接在 `main` 开发与直推 `main`，完成后走 MR/PR 合并。
+- 新需求与功能迭代必须按 [worktree-and-mr.md](.agents/rules/worktree-and-mr.md) 基于远端 `origin/main` 最新自动创建独立工作树实现，禁止直接在 `main` 开发与直推 `main`；收到推送/提交远端指令时先在本地 `rebase origin/main`，创建 PR/MR 标题须采用“常规 Git 提交前缀 + 中文说明”。
 - 修改前先检查工作区已有改动，保留与当前任务无关的修改。
 - 修改 HTTP 接口、请求/响应结构或上传限制时，同步更新 `frontend/src/api.ts` 与相关页面调用方。
 - 保持沙盒与上传安全边界，不得放宽：
@@ -21,7 +22,7 @@
   - ZIP 解包必须保留路径穿越（Zip Slip）、符号链接、文件数量与解压体积上限校验。
   - 会话 Cookie 必须保持 `HttpOnly` 与 `/api` 路径隔离。
 - 测试与示例只使用合成数据；不得提交 `.env`、私钥、数据库导出或本地 `data/` 上传产物。
-- 未经用户明确要求，不要执行 `git push`、打 `v*` tag 或部署远端服务器。
+- 未经用户明确要求，不要执行 `git push`、打 `v*` tag 或部署远端服务器；发版打标须遵循 [release-versioning.md](.agents/rules/release-versioning.md) 的 `vx.x.x` 规范（推荐从 `v0.0.1` 递增）。
 
 ## 验证命令
 
