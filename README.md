@@ -14,6 +14,14 @@
 - **创作者社区**：内置 Argon2id 密码哈希与 HttpOnly Cookie 会话认证，支持作品点赞、评论互动（含作者评论管理）、创作者关注、「我的关注」订阅流及个人主页资料编辑。
 - **开箱内置示例**：首次空库启动自动初始化 2 款可立即试玩的单 HTML 小游戏（《霓虹漂移》与《轨道节拍》）。
 
+## 参与贡献
+
+欢迎提交合并请求。完整的分支、提交信息与检查命令见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+- `main` 已受保护，禁止直接推送，所有改动需通过 PR 并等待 `CI Gate` 通过。
+- 非 Org Owner 的新成员需要 maintainer 将其加入 `developers` team，才能获得仓库 Write 权限。
+- `v*` 标签仅 `maintainers` team 可创建、更新和删除；生产部署需 `production` 环境审批。
+
 ## 技术栈
 
 | 层级 | 技术选型 |
@@ -121,6 +129,9 @@ games-hub/
 
 生产环境采用基于 `v*` 版本标签的自动化发布流程（详见 [`.github/workflows/release-deploy.yml`](.github/workflows/release-deploy.yml)）：
 
+> [!IMPORTANT]
+> `v*` 标签仅 `maintainers` 团队成员可创建、更新和删除；普通贡献者合入 `main` 即可，无需打标签。
+
 1. 在 `main` 分支最新提交上打语义化版本标签并推送：
 
    ```bash
@@ -130,5 +141,10 @@ games-hub/
 
 2. GitHub Actions 自动校验标签位于 `origin/main` 分支历史中，依次执行后端测试与前端构建、编译静态 `x86_64-unknown-linux-musl` 二进制并打包发布产物、创建 GitHub 发行版，随后推送至目标服务器执行受限原子部署与健康检查。
 
+3. 部署 job 会等待 `production` environment 审批（`maintainers` team），审批通过后才执行服务器部署与健康检查。
+
 > [!NOTE]
 > 生产容器基于 `FROM scratch` 镜像与预置 `postgres:16-alpine` 运行，并通过 Traefik v3 自动签发与续期 Let's Encrypt HTTPS 证书。
+
+> [!TIP]
+> 回滚：在 Actions 手动运行 `Release & Deploy Games Hub`，选择历史 `v*` 标签作为运行 ref，并审批 `production` 环境。

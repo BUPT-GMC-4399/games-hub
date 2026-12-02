@@ -57,6 +57,12 @@ cd frontend && npm ci --no-audit --no-fund
    - 破坏性变更：`feat(backend)!: 调整游戏上传接口响应结构`
 4. **每次合并请求聚焦单一关注点。** 保持改动范围清晰；若修改后端 HTTP 接口或上传限制，请同步更新前端调用方，并严格遵守 [`AGENTS.md`](AGENTS.md) 中的沙盒与上传安全边界。
 
+### 权限与审批
+
+- 非 Org Owner 的新成员需要 maintainer 将其加入 `developers` team，才能在本仓库创建分支并推送。
+- `main` Ruleset 要求通过 PR 且 `CI Gate` 必须通过；当前未强制人工 approve，CI 通过后作者可以自行合并。
+- `main` 禁止 force push 与删除；`v*` 标签仅 `maintainers` team 可创建、更新和删除。
+
 ## 代码风格与质量门禁
 
 本仓库未配置本地 Git 提交钩子；格式与静态检查由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在合并请求阶段统一执行：
@@ -70,4 +76,11 @@ cd frontend && npm ci --no-audit --no-fund
 
 ## 发布流程
 
-版本发布由 [`.github/workflows/release-deploy.yml`](.github/workflows/release-deploy.yml) 自动化完成：维护者在 `main` 分支已合入的提交上推送 `v*` 标签，即可自动触发校验、静态二进制构建、创建 GitHub 发行版与生产部署。普通贡献者只需提交合并请求并合入 `main`，无需手动打标签或执行发布。
+版本发布由 [`.github/workflows/release-deploy.yml`](.github/workflows/release-deploy.yml) 自动化完成：
+
+1. 维护者在 `main` 分支已合入的提交上创建并推送 `v*` 标签；`v*` 标签仅 `maintainers` team 可创建、更新和删除。
+2. 流水线校验标签位于 `origin/main` 历史中，执行后端测试与前端构建，编译静态二进制并创建 GitHub 发行版。
+3. 部署 job 需等待 `production` environment 审批（`maintainers` team），审批通过后执行受限原子部署与健康检查。
+4. 回滚时，在 Actions 手动运行 `Release & Deploy Games Hub`，选择历史 `v*` 标签作为运行 ref，并审批 `production` 环境。
+
+普通贡献者只需提交合并请求并合入 `main`，无需手动打标签或执行发布。
