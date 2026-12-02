@@ -177,7 +177,7 @@ jobs:
           done
           ssh-keygen -F "$DEPLOY_HOST" -f ~/.ssh/known_hosts >/dev/null
 
-      - name: Upload deployment files & payload to luty-server
+      - name: Upload release payload to luty-server
         env:
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
@@ -189,9 +189,6 @@ jobs:
           for attempt in 1 2 3 4 5; do
             if scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
                  -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
-                 deploy/compose.server.yaml \
-                 deploy/Dockerfile.release \
-                 deploy/server-deploy.sh \
                  "payload/games-hub-release-${VERSION_TAG}.tar.gz" \
                  "${DEPLOY_USER}@${DEPLOY_HOST}:~/games-hub/"; then
               break
@@ -204,7 +201,6 @@ jobs:
         env:
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
-          APP_DOMAIN: ${{ vars.APP_DOMAIN || 'games.luty.tech' }}
           VERSION_TAG: ${{ needs.build.outputs.version_tag }}
         run: |
           set -euo pipefail
@@ -213,7 +209,7 @@ jobs:
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
               -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
               "${DEPLOY_USER}@${DEPLOY_HOST}" \
-              "sed -i 's/\r$//' ~/games-hub/server-deploy.sh && chmod +x ~/games-hub/server-deploy.sh && ~/games-hub/server-deploy.sh '${VERSION_TAG}' ~/games-hub/games-hub-release-${VERSION_TAG}.tar.gz '${APP_DOMAIN}'" || rc=$?
+              "sudo -n /usr/local/sbin/gmc-games-hub-deploy deploy '${VERSION_TAG}' ~/games-hub/games-hub-release-${VERSION_TAG}.tar.gz" || rc=$?
             if [ "$rc" -eq 0 ]; then
               break
             fi
