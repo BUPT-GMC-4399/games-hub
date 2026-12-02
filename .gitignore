@@ -1,4 +1,6 @@
 # Games Hub
+.worktrees/
+targets/
 target/
 backend/target/
 frontend/node_modules/
@@ -8,5 +10,7 @@ frontend/dist/
 data/
 *.tar.zst
 *.tar.gz
+__pycache__/
+*.pyc
 .DS_Store
 Thumbs.db
