@@ -84,6 +84,7 @@ gh pr create --base main --head feat/<worktree-name> --title "<type>(<scope>): <
 Pop-Location
 ```
 
+- **自动派发场景**：当用户明确发出「自动派发」特殊指令时，除遵循上述提交、本地 `rebase` 与 PR 标题规范外，还须按 [auto-dispatch.md](auto-dispatch.md) 自动完成 PR 推送、等待检查与可合并判断、自动合并，以及无法合并时的 `rebase` 解冲突与重试闭环。
 - MR 合入 `main` 后，及时清理对应工作树与已合并分支：
 
 ```powershell

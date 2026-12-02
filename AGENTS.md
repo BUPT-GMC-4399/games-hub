@@ -10,7 +10,12 @@
 - `deploy/`：生产 `FROM scratch` 镜像、Docker Compose 与远程部署脚本；`.github/workflows/release-deploy.yml` 为 `v*` Tag 发布流水线。
 - `.agents/`：项目级 Agent 目录，存放可复用 Skill（`.agents/skills/<name>/SKILL.md`）与项目级提示词/规则（`.agents/rules/*.md`）。
   - [worktree-and-mr.md](.agents/rules/worktree-and-mr.md)：**新需求开发与提交流程**（基于远端 `origin/main` 最新自动在 `.worktrees/<name>/` 创建精炼命名的独立工作树、隔离 `targets/frontend` 与 `targets/backend` 编译产物、推送前先本地 `rebase origin/main`，并以“常规提交前缀 + 中文说明”创建 MR/PR 合入 `main`）。
+  - [auto-dispatch.md](.agents/rules/auto-dispatch.md)：**特殊指令「自动派发」规范**（触发后在任务完成并通过本地验证时自动推送 PR，等待检查通过并在可合并时自动合并；若无法合并则自动 `rebase origin/main` 处理冲突、重跑验证、重新推送并重试合并）。
   - [release-versioning.md](.agents/rules/release-versioning.md)：**发版 Tag 与版本递增规范**（要求 `vx.x.x` 三段纯数字格式，推荐从 `v0.0.1` 依次递增，并基于远端 `origin/main` 发布）。
+
+## 特殊指令
+
+- **自动派发**：当用户指令中明确包含「自动派发」时，严格遵循 [auto-dispatch.md](.agents/rules/auto-dispatch.md)——在独立工作树完成任务与本地验证后，自动推送分支并创建 PR，在 PR 完成检查且满足可合并条件时自动合入 `main`；若无法合并（如冲突或分支落后），须自动执行 `git fetch origin main` 与 `git rebase origin/main` 处理冲突、重跑受影响模块本地验证、使用 `--force-with-lease` 重新推送并再次尝试合并。该指令仍禁止直推 `main`、绕过 CI/分支保护、打 `v*` Tag 或部署远端服务器。
 
 ## 修改边界与安全红线
 
@@ -22,7 +27,7 @@
   - ZIP 解包必须保留路径穿越（Zip Slip）、符号链接、文件数量与解压体积上限校验。
   - 会话 Cookie 必须保持 `HttpOnly` 与 `/api` 路径隔离。
 - 测试与示例只使用合成数据；不得提交 `.env`、私钥、数据库导出或本地 `data/` 上传产物。
-- 未经用户明确要求，不要执行 `git push`、打 `v*` tag 或部署远端服务器；发版打标须遵循 [release-versioning.md](.agents/rules/release-versioning.md) 的 `vx.x.x` 规范（推荐从 `v0.0.1` 递增）。
+- 除明确触发「自动派发」特殊指令（按 [auto-dispatch.md](.agents/rules/auto-dispatch.md) 自动推送并合并 PR）外，未经用户明确要求，不要执行 `git push`、合并 PR、打 `v*` tag 或部署远端服务器；发版打标须遵循 [release-versioning.md](.agents/rules/release-versioning.md) 的 `vx.x.x` 规范（推荐从 `v0.0.1` 递增）。
 
 ## 验证命令
 
