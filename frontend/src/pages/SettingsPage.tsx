@@ -196,7 +196,7 @@ export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPa
   return (
     <main className="mx-auto max-w-3xl space-y-4 px-4 pb-16 pt-6 sm:px-6">
       <button type="button" className={button} onClick={() => onNavigate('/dashboard')}>
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> 我的 Dashboard
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> 我的看板
       </button>
       <h1 className="font-heading text-2xl font-bold text-white sm:text-3xl">个人配置</h1>
       <ProfileSettings user={user} onUserUpdated={onUserUpdated} />

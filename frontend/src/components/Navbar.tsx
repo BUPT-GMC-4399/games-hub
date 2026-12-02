@@ -145,7 +145,7 @@ export function Navbar({
               </summary>
               <div className="absolute right-0 top-full mt-2 w-52 rounded-xl border border-violet-300/20 bg-[#17162C] p-1.5 shadow-xl">
                 <button type="button" className={menuItem} onClick={() => openAccountPage('/dashboard')}>
-                  <LayoutDashboard className="h-4 w-4" aria-hidden="true" /> 我的 Dashboard
+                  <LayoutDashboard className="h-4 w-4" aria-hidden="true" /> 我的看板
                 </button>
                 <button type="button" className={menuItem} onClick={() => openAccountPage('/manage/games')}>
                   <FolderOpen className="h-4 w-4" aria-hidden="true" /> 我的作品
