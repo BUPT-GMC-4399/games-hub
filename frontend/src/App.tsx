@@ -156,6 +156,7 @@ export function App() {
 
       {route.page === 'play' && (
         <PlayPage
+          key={route.slug}
           slug={route.slug}
           user={user}
           refreshKey={refreshKey}
