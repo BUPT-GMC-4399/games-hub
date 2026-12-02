@@ -48,6 +48,7 @@ services:
       DATA_DIR: /data
       FRONTEND_DIR: /dist
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      MCP_ALLOWED_HOST: ${APP_DOMAIN}
       ADMIN_USERNAMES: ${ADMIN_USERNAMES:-}
       RUST_LOG: ${RUST_LOG:-info}
     healthcheck:

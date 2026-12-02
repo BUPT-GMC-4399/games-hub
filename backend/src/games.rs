@@ -12,7 +12,7 @@ use poem::{
     web::{Data, Field, Json, Multipart, Path as PathParam, Query, cookie::CookieJar},
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
+use sqlx::{FromRow, PgConnection, PgPool, Postgres, QueryBuilder};
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 use zip::ZipArchive;
@@ -153,7 +153,7 @@ pub struct MyGameCard {
     cover_url: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ListGamesQuery {
     pub q: Option<String>,
     pub kind: Option<String>,
@@ -478,16 +478,24 @@ pub async fn list_games(
     jar: &CookieJar,
     Query(query): Query<ListGamesQuery>,
 ) -> AppResult<Json<GamesListResp>> {
-    let viewer = current_user_opt(state, jar).await?;
-    let viewer_id = viewer.as_ref().map(|u| u.id);
+    let viewer_id = current_user_opt(state, jar).await?.map(|user| user.id);
+    query_games(&state.db, query, viewer_id).await.map(Json)
+}
+
+/// Lists published games using the catalogue filters and optional viewer context.
+pub(crate) async fn query_games(
+    db: &PgPool,
+    query: ListGamesQuery,
+    viewer_id: Option<Uuid>,
+) -> AppResult<GamesListResp> {
     let limit = query.limit.unwrap_or(24).clamp(1, 60);
     let offset = query.offset.unwrap_or(0).max(0);
 
     if query.following == Some(true) && viewer_id.is_none() {
-        return Ok(Json(GamesListResp {
+        return Ok(GamesListResp {
             items: Vec::new(),
             total: 0,
-        }));
+        });
     }
 
     let push_filters = |qb: &mut QueryBuilder<'_, Postgres>| {
@@ -544,7 +552,7 @@ pub async fn list_games(
         "SELECT COUNT(*) FROM games g JOIN users u ON u.id = g.author_id",
     );
     push_filters(&mut count_qb);
-    let total: i64 = count_qb.build_query_scalar().fetch_one(&state.db).await?;
+    let total: i64 = count_qb.build_query_scalar().fetch_one(db).await?;
 
     let mut qb = QueryBuilder::<Postgres>::new(
         "SELECT
@@ -583,11 +591,11 @@ pub async fn list_games(
         .push(" OFFSET ")
         .push_bind(offset);
 
-    let rows: Vec<GameItem> = qb.build_query_as().fetch_all(&state.db).await?;
-    Ok(Json(GamesListResp {
+    let rows: Vec<GameItem> = qb.build_query_as().fetch_all(db).await?;
+    Ok(GamesListResp {
         items: rows.into_iter().map(GameCardResp::from).collect(),
         total,
-    }))
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -674,15 +682,25 @@ pub async fn get_game(
     PathParam(slug): PathParam<String>,
 ) -> AppResult<Json<GameDetail>> {
     let viewer_id = current_user_opt(state, jar).await?.map(|u| u.id);
-    let mut conn = state.db.acquire().await?;
-    let game = fetch_game_detail(
+    fetch_public_game(&state.db, &slug, viewer_id)
+        .await
+        .map(Json)
+}
+
+/// Loads published game details using the same visibility rules as the public catalogue.
+pub(crate) async fn fetch_public_game(
+    db: &PgPool,
+    slug: &str,
+    viewer_id: Option<Uuid>,
+) -> AppResult<GameDetail> {
+    let mut conn = db.acquire().await?;
+    fetch_game_detail(
         &mut conn,
-        GameKey::Slug(&slug),
+        GameKey::Slug(slug),
         viewer_id,
         GameAccess::Public,
     )
-    .await?;
-    Ok(Json(game))
+    .await
 }
 
 #[handler]
