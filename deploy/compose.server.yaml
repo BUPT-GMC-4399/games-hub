@@ -50,7 +50,7 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       RUST_LOG: ${RUST_LOG:-info}
     healthcheck:
-      test: ["/games-hub", "--healthcheck"]
+      test: ["CMD", "/games-hub", "--healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 6
