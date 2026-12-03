@@ -8,7 +8,7 @@
 - `backend/`：Rust + Poem 3 API、PostgreSQL 迁移（`migrations/`）与单元测试（`src/`）。
 - `frontend/`：React 19 + TypeScript + Vite + Tailwind CSS v4 前端。
 - `deploy/`：生产 `FROM scratch` 镜像、Docker Compose 与远程部署脚本；`.github/workflows/release-deploy.yml` 为 `v*` Tag 发布流水线。
-- `.agents/`：项目级 Agent 目录，存放可复用 Skill（`.agents/skills/<name>/SKILL.md`）与项目级提示词/规则（`.agents/rules/*.md`）。
+- [.agents/](.agents/README.md)：项目规则位于 `.agents/rules/`，发布 Skill 通过 `.agents/skills` 子模块获取。
   - [worktree-and-mr.md](.agents/rules/worktree-and-mr.md)：**新需求开发与提交流程**（基于远端 `origin/main` 最新自动在 `.worktrees/<name>/` 创建精炼命名的独立工作树、隔离 `targets/frontend` 与 `targets/backend` 编译产物、推送前先本地 `rebase origin/main`，并以“常规提交前缀 + 中文说明”创建 MR/PR 合入 `main`）。
   - [auto-dispatch.md](.agents/rules/auto-dispatch.md)：**特殊指令「自动派发」规范**（触发后在任务完成并通过本地验证时自动推送 PR，等待检查通过并在可合并时自动合并；若无法合并则自动 `rebase origin/main` 处理冲突、重跑验证、重新推送并重试合并）。
   - [release-versioning.md](.agents/rules/release-versioning.md)：**发版 Tag 与版本递增规范**（要求 `vx.x.x` 三段纯数字格式，推荐从 `v0.0.1` 依次递增，并基于远端 `origin/main` 发布）。
