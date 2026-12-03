@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Gamepad2, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { api, type PublicAuthConfig, type UserPublic } from '../api';
+import gamesHubIcon from '../assets/games-hub-icon.png';
 
 interface AuthModalProps {
   initialMode: 'login' | 'register';
@@ -86,9 +87,7 @@ export function AuthModal({ initialMode, authConfig, onClose, onSuccess }: AuthM
         </button>
 
         <div className="mb-5 flex items-center gap-3 pr-10">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-rose-500 text-white">
-            <Gamepad2 className="h-5 w-5" aria-hidden="true" />
-          </span>
+          <img src={gamesHubIcon} alt="" width={40} height={40} className="shrink-0" />
           <div>
             <h2 id="auth-modal-title" className="font-heading text-lg font-bold text-slate-50">
               {mode === 'login' ? '欢迎回到 Games Hub' : '加入网页游戏创作者社区'}
