@@ -1,0 +1,111 @@
+import { defineConfig } from 'vitepress';
+
+export default defineConfig({
+  base: '/docs/',
+  lang: 'zh-CN',
+  title: 'Games Hub 文档',
+  titleTemplate: ':title · Games Hub 文档',
+  description:
+    'Games Hub 网页游戏共建与试玩社区官方文档：作品上传规范、试玩沙盒边界、房间联机协议、MCP 只读服务与自托管部署。',
+  cleanUrls: true,
+  appearance: 'dark',
+
+  head: [
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/docs/logo.svg' }],
+    ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
+    ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
+    [
+      'link',
+      {
+        rel: 'stylesheet',
+        href: 'https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=JetBrains+Mono:wght@500;600&family=Space+Grotesk:wght@500;600;700&display=swap',
+      },
+    ],
+  ],
+
+  themeConfig: {
+    logo: '/logo.svg',
+    siteTitle: 'GAMES HUB',
+
+    nav: [
+      { text: '入门指南', link: '/guide/getting-started', activeMatch: '^/guide/' },
+      { text: '游戏联机', link: '/multiplayer/', activeMatch: '^/multiplayer/' },
+      { text: 'MCP 接入', link: '/mcp/', activeMatch: '^/mcp/' },
+      { text: '接口与部署', link: '/reference/api', activeMatch: '^/reference/' },
+    ],
+
+    sidebar: [
+      {
+        text: '创作者指南',
+        items: [
+          { text: '快速上手', link: '/guide/getting-started' },
+          { text: '作品上传与打包规范', link: '/guide/uploading-games' },
+          { text: '引擎导出与适配建议', link: '/guide/engines-and-export' },
+          { text: '试玩沙盒与安全边界', link: '/guide/sandbox-and-security' },
+        ],
+      },
+      {
+        text: '扩展能力',
+        items: [
+          { text: '游戏房间联机协议', link: '/multiplayer/' },
+          { text: 'MCP 只读服务接入', link: '/mcp/' },
+        ],
+      },
+      {
+        text: '接口与自托管',
+        items: [
+          { text: 'HTTP API 速查', link: '/reference/api' },
+          { text: '本地开发与部署', link: '/reference/deployment' },
+        ],
+      },
+    ],
+
+    socialLinks: [
+      { icon: 'github', link: 'https://github.com/BUPT-GMC-4399/games-hub' },
+    ],
+
+    search: {
+      provider: 'local',
+      options: {
+        translations: {
+          button: {
+            buttonText: '搜索文档',
+            buttonAriaLabel: '搜索文档',
+          },
+          modal: {
+            displayDetails: '显示详情',
+            resetButtonTitle: '清除查询',
+            backButtonTitle: '关闭搜索',
+            noResultsText: '未找到相关文档',
+            footer: {
+              selectText: '选择',
+              navigateText: '切换',
+              closeText: '关闭',
+            },
+          },
+        },
+      },
+    },
+
+    outline: {
+      level: [2, 3],
+      label: '本页目录',
+    },
+
+    docFooter: {
+      prev: '上一篇',
+      next: '下一篇',
+    },
+
+    sidebarMenuLabel: '文档目录',
+    returnToTopLabel: '回到顶部',
+    darkModeSwitchLabel: '外观主题',
+    lightModeSwitchTitle: '切换到浅色模式',
+    darkModeSwitchTitle: '切换到深色模式',
+
+    footer: {
+      message: 'Games Hub · 网页游戏共建与试玩社区纯静态文档站',
+      copyright: 'Rust · Poem · PostgreSQL · React · Vite',
+    },
+  },
+});

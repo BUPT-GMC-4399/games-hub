@@ -13,6 +13,7 @@ pub struct AppState {
 pub struct AppConfig {
     pub data_dir: PathBuf,
     pub frontend_dir: PathBuf,
+    pub docs_dir: PathBuf,
     pub cookie_secure: bool,
 }
 

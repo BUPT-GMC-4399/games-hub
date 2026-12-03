@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { ChevronDown, FolderOpen, Gamepad2, LayoutDashboard, LogIn, Plus, Search, Settings, Shield, UserRound } from 'lucide-react';
+import { BookOpen, ChevronDown, FolderOpen, Gamepad2, LayoutDashboard, LogIn, Plus, Search, Settings, Shield, UserRound } from 'lucide-react';
 import { avatarUrl, type UserPublic } from '../api';
 
 interface NavbarProps {
@@ -111,6 +111,15 @@ export function Navbar({
         </form>
 
         <div className="flex shrink-0 items-center gap-2">
+          <a
+            href="/docs/"
+            aria-label="文档中心"
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-violet-300/15 bg-[#141326] px-3 text-sm font-medium text-slate-200 transition hover:border-violet-400/50 hover:bg-[#1E1C35] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+          >
+            <BookOpen className="h-4 w-4 text-violet-300" aria-hidden="true" />
+            <span className="hidden md:inline">文档</span>
+          </a>
+
           <button
             type="button"
             onClick={() => (user ? onOpenUpload() : onOpenAuth('login'))}

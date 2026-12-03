@@ -5,7 +5,7 @@
 
 **Games Hub** 是一个面向网页端独立游戏创作者的共建集成与试玩社区。创作者注册后可直接上传单文件 HTML 或多文件 ZIP 工程（支持 Canvas、Three.js、Phaser、Godot、Unity WebGL 等），即传即生成隔离沙盒试玩页，并提供点赞、评论、关注与创作者主页等社区互动功能。
 
-在线访问：**[https://games.luty.tech](https://games.luty.tech)**
+在线访问：**[https://games.luty.tech](https://games.luty.tech)** · 文档中心：**[https://games.luty.tech/docs/](https://games.luty.tech/docs/)**
 
 ## 功能特性
 
@@ -29,6 +29,7 @@
 | **后端接口** | Rust（2024 版）· Poem 3 · SQLx 0.8 · Tokio · Argon2id |
 | **数据库** | PostgreSQL 16（`postgres:16-alpine`），启动时自动执行内置 SQL 迁移 |
 | **前端界面** | React 19 · TypeScript · Vite 6 · Tailwind CSS v4 · Lucide 图标库 |
+| **文档站点** | VitePress 纯静态文档（构建后并入 `dist/docs`，随主站一体化部署于 `/docs/`） |
 | **构建与部署** | `x86_64-unknown-linux-musl` 静态二进制 · `FROM scratch` 极简镜像 · Docker Compose · Traefik v3 HTTPS |
 
 ## 项目结构
@@ -43,6 +44,7 @@ games-hub/
 │       ├── api.ts               # 强类型接口客户端与领域模型
 │       ├── components/          # 导航栏、游戏卡片、登录与上传弹窗
 │       └── pages/               # 广场探索、沙盒试玩、创作者主页
+├── docs/                        # VitePress 纯静态文档站（随主站部署于 /docs/）
 ├── deploy/                      # 生产环境极简镜像配置、服务编排文件与部署脚本
 ├── .github/workflows/           # 合并请求持续集成门禁（ci.yml）与标签自动发布（release-deploy.yml）
 └── docker-compose.yml           # 本地开发用 PostgreSQL 编排文件
@@ -92,7 +94,7 @@ games-hub/
    ```
 
 > [!TIP]
-> 生产模式下后端直接托管 `frontend/dist` 静态产物并处理单页应用（SPA）回退路由，无需额外部署独立 Nginx。
+> 生产模式下后端直接托管 `frontend/dist` 与 `dist/docs` 静态产物，无需额外部署独立 Nginx。本地预览或构建文档可在 `docs/` 下执行 `npm ci && npm run dev` 或 `npm run build`。
 
 ### 环境变量
 
@@ -102,6 +104,7 @@ games-hub/
 | `PORT` | `8080` | HTTP 服务监听端口 |
 | `DATA_DIR` | `./data` | 游戏解压产物（`games/`）与封面图（`covers/`）存储目录 |
 | `FRONTEND_DIR` | `../frontend/dist` | 前端构建产物目录 |
+| `DOCS_DIR` | `<FRONTEND_DIR>/docs` | 可选覆盖纯静态文档产物目录（生产默认位于 `/dist/docs`） |
 | `COOKIE_SECURE` | `false` | 是否为会话 Cookie 启用 `Secure` 属性（生产 HTTPS 下为 `true`） |
 | `MCP_ALLOWED_HOST` | *未设置* | 额外允许接入 `/mcp` 的主机名，例如 `games.example.com`。本地回环地址始终允许，生产 Compose 使用 `APP_DOMAIN`。 |
 | `RUST_LOG` | `info` | `tracing` 日志输出级别 |

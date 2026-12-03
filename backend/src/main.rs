@@ -9,7 +9,13 @@ mod seed;
 mod social;
 mod state;
 
-use std::{env, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    env,
+    ffi::OsString,
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context, Result};
 use poem::{
@@ -18,7 +24,7 @@ use poem::{
     listener::TcpListener,
     middleware::CookieJarManager,
     patch, post, put,
-    web::{Data, Json},
+    web::{Data, Json, Path as PathParam},
 };
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
@@ -39,6 +45,122 @@ async fn health(Data(state): Data<&AppState>) -> (StatusCode, Json<serde_json::V
             Json(json!({ "status": "db_unavailable" })),
         ),
     }
+}
+
+fn sanitize_docs_rel_path(raw: &str) -> Option<PathBuf> {
+    if raw.contains('\\') || raw.contains('\0') {
+        return None;
+    }
+    let trimmed = raw.trim_start_matches('/').trim_end_matches('/');
+    let mut clean = PathBuf::new();
+    for component in Path::new(trimmed).components() {
+        match component {
+            Component::Normal(seg) => clean.push(seg),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(clean)
+}
+
+fn content_type_for_static(path: &Path) -> String {
+    let mime = mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_owned();
+    if mime == "text/html" {
+        "text/html; charset=utf-8".to_owned()
+    } else if mime == "application/javascript" || mime == "text/javascript" {
+        "text/javascript; charset=utf-8".to_owned()
+    } else if mime == "text/css" {
+        "text/css; charset=utf-8".to_owned()
+    } else {
+        mime
+    }
+}
+
+fn docs_cache_control(rel: &Path, candidate: &Path) -> &'static str {
+    let is_hashed_asset = matches!(
+        rel.components().next(),
+        Some(Component::Normal(first)) if first == "assets"
+    );
+    if is_hashed_asset {
+        "public, max-age=31536000, immutable"
+    } else if candidate.extension().and_then(|e| e.to_str()) == Some("html") {
+        "no-cache"
+    } else {
+        "public, max-age=300"
+    }
+}
+
+async fn serve_docs_from(docs_dir: &Path, raw_rel: &str) -> Response {
+    if let Some(clean_rel) = sanitize_docs_rel_path(raw_rel) {
+        let mut candidates = Vec::with_capacity(3);
+        if clean_rel.as_os_str().is_empty() {
+            candidates.push(docs_dir.join("index.html"));
+        } else {
+            let direct = docs_dir.join(&clean_rel);
+            candidates.push(direct.clone());
+            candidates.push(direct.join("index.html"));
+            if clean_rel.extension().and_then(|e| e.to_str()) != Some("html") {
+                let mut html_name = OsString::from(direct.as_os_str());
+                html_name.push(".html");
+                candidates.push(PathBuf::from(html_name));
+            }
+        }
+
+        for candidate in candidates {
+            if candidate.is_file()
+                && let Ok(bytes) = tokio::fs::read(&candidate).await
+            {
+                return Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, content_type_for_static(&candidate))
+                    .header(
+                        header::CACHE_CONTROL,
+                        docs_cache_control(&clean_rel, &candidate),
+                    )
+                    .body(bytes);
+            }
+        }
+    }
+
+    let not_found_page = docs_dir.join("404.html");
+    if not_found_page.is_file()
+        && let Ok(bytes) = tokio::fs::read(&not_found_page).await
+    {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .body(bytes);
+    }
+
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .body("docs not built yet")
+}
+
+#[handler]
+async fn redirect_docs() -> Response {
+    Response::builder()
+        .status(StatusCode::PERMANENT_REDIRECT)
+        .header(header::LOCATION, "/docs/")
+        .finish()
+}
+
+#[handler]
+async fn serve_docs_root(Data(state): Data<&AppState>) -> Response {
+    serve_docs_from(&state.cfg.docs_dir, "").await
+}
+
+#[handler]
+async fn serve_docs_path(
+    Data(state): Data<&AppState>,
+    PathParam(path): PathParam<String>,
+) -> Response {
+    serve_docs_from(&state.cfg.docs_dir, &path).await
 }
 
 #[handler]
@@ -144,6 +266,9 @@ async fn main() -> Result<()> {
     let data_dir = PathBuf::from(env::var("DATA_DIR").unwrap_or_else(|_| "./data".into()));
     let frontend_dir =
         PathBuf::from(env::var("FRONTEND_DIR").unwrap_or_else(|_| "../frontend/dist".into()));
+    let docs_dir = env::var("DOCS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| frontend_dir.join("docs"));
     let cookie_secure = env::var("COOKIE_SECURE")
         .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
         .unwrap_or(false);
@@ -169,6 +294,7 @@ async fn main() -> Result<()> {
         cfg: Arc::new(AppConfig {
             data_dir,
             frontend_dir,
+            docs_dir,
             cookie_secure,
         }),
     };
@@ -231,6 +357,9 @@ async fn main() -> Result<()> {
         .at("/api/users/:username/follow", post(social::toggle_follow))
         .at("/play-files/:id/*path", get(games::serve_play_file))
         .at("/covers/:file", get(games::serve_cover))
+        .at("/docs", get(redirect_docs))
+        .at("/docs/", get(serve_docs_root))
+        .at("/docs/*path", get(serve_docs_path))
         .at("/", get(serve_spa))
         .at("/*path", get(serve_spa))
         .with(CookieJarManager::new())
@@ -268,4 +397,128 @@ async fn main() -> Result<()> {
         )
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use poem::http::Uri;
+
+    fn docs_test_app(docs_dir: PathBuf) -> impl Endpoint<Output = Response> {
+        #[handler]
+        async fn test_docs_root(Data(dir): Data<&PathBuf>) -> Response {
+            serve_docs_from(dir, "").await
+        }
+
+        #[handler]
+        async fn test_docs_path(
+            Data(dir): Data<&PathBuf>,
+            PathParam(path): PathParam<String>,
+        ) -> Response {
+            serve_docs_from(dir, &path).await
+        }
+
+        #[handler]
+        async fn test_spa_fallback() -> &'static str {
+            "spa-fallback"
+        }
+
+        Route::new()
+            .at("/docs", get(redirect_docs))
+            .at("/docs/", get(test_docs_root))
+            .at("/docs/*path", get(test_docs_path))
+            .at("/*path", get(test_spa_fallback))
+            .data(docs_dir)
+    }
+
+    async fn get_path(app: &impl Endpoint<Output = Response>, path: &str) -> (Response, String) {
+        let req = Request::builder()
+            .uri(path.parse::<Uri>().expect("valid uri"))
+            .finish();
+        let mut resp = app.get_response(req).await;
+        let body = resp.take_body().into_string().await.expect("read body");
+        (resp, body)
+    }
+
+    #[tokio::test]
+    async fn docs_routes_serve_static_pages_clean_urls_assets_and_404() {
+        let tmp = tempfile::tempdir().expect("create tempdir");
+        let root = tmp.path();
+        let docs = root.join("docs");
+        std::fs::create_dir_all(docs.join("guide")).unwrap();
+        std::fs::create_dir_all(docs.join("multiplayer")).unwrap();
+        std::fs::create_dir_all(docs.join("assets/chunks")).unwrap();
+        std::fs::write(root.join("secret.txt"), "top-secret").unwrap();
+        std::fs::write(docs.join("index.html"), "<h1>Docs Home</h1>").unwrap();
+        std::fs::write(docs.join("404.html"), "<h1>Docs 404</h1>").unwrap();
+        std::fs::write(docs.join("guide/uploading-games.html"), "<h1>Upload</h1>").unwrap();
+        std::fs::write(docs.join("multiplayer/index.html"), "<h1>Multiplayer</h1>").unwrap();
+        std::fs::write(
+            docs.join("assets/chunks/@localSearch.js"),
+            "export default 1;",
+        )
+        .unwrap();
+
+        let app = docs_test_app(docs);
+
+        // /docs redirects to /docs/
+        let (resp, _) = get_path(&app, "/docs").await;
+        assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(
+            resp.header(header::LOCATION),
+            Some("/docs/"),
+            "/docs should redirect to /docs/"
+        );
+
+        // /docs/ serves docs/index.html
+        let (resp, body) = get_path(&app, "/docs/").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.header(header::CONTENT_TYPE),
+            Some("text/html; charset=utf-8")
+        );
+        assert_eq!(resp.header(header::CACHE_CONTROL), Some("no-cache"));
+        assert_eq!(body, "<h1>Docs Home</h1>");
+
+        // Clean URL resolves .html file
+        let (resp, body) = get_path(&app, "/docs/guide/uploading-games").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(body, "<h1>Upload</h1>");
+
+        // Directory routes resolve index.html with or without trailing slash
+        let (resp, body) = get_path(&app, "/docs/multiplayer/").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(body, "<h1>Multiplayer</h1>");
+        let (resp, body) = get_path(&app, "/docs/multiplayer").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(body, "<h1>Multiplayer</h1>");
+
+        // Hashed assets get immutable cache header and decoded @ filename
+        let (resp, body) = get_path(&app, "/docs/assets/chunks/%40localSearch.js").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.header(header::CONTENT_TYPE),
+            Some("text/javascript; charset=utf-8")
+        );
+        assert_eq!(
+            resp.header(header::CACHE_CONTROL),
+            Some("public, max-age=31536000, immutable")
+        );
+        assert_eq!(body, "export default 1;");
+
+        // Missing doc page returns 404 with docs 404.html (not SPA fallback)
+        let (resp, body) = get_path(&app, "/docs/no-such-page").await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body, "<h1>Docs 404</h1>");
+
+        // Path traversal is rejected and never reads outside docs dir
+        let (resp, body) = get_path(&app, "/docs/..%2Fsecret.txt").await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body, "<h1>Docs 404</h1>");
+
+        // Non-docs route still hits SPA fallback
+        let (resp, body) = get_path(&app, "/play/neon-drift").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(body, "spa-fallback");
+    }
 }
