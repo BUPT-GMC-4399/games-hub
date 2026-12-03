@@ -1,0 +1,3 @@
+[submodule "games-hub-skills"]
+	path = .agents/skills
+	url = https://github.com/BUPT-GMC-4399/games-hub-skills.git
