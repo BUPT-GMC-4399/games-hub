@@ -1,6 +1,7 @@
 import { useRef } from 'react';
-import { BookOpen, ChevronDown, FolderOpen, Gamepad2, LayoutDashboard, LogIn, Plus, Search, Settings, Shield, UserRound } from 'lucide-react';
+import { BookOpen, ChevronDown, FolderOpen, LayoutDashboard, LogIn, Plus, Search, Settings, Shield, UserRound } from 'lucide-react';
 import { avatarUrl, type UserPublic } from '../api';
+import gamesHubIcon from '../assets/games-hub-icon.png';
 
 interface NavbarProps {
   user: UserPublic | null;
@@ -77,9 +78,13 @@ export function Navbar({
           onClick={() => onNavigate('/')}
           className="group flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl px-1.5 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
         >
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-rose-500 text-white shadow-lg shadow-violet-600/25 transition-transform duration-200 group-hover:scale-105">
-            <Gamepad2 className="h-5 w-5" aria-hidden="true" />
-          </span>
+          <img
+            src={gamesHubIcon}
+            alt=""
+            width={36}
+            height={36}
+            className="transition-transform duration-200 group-hover:scale-105 motion-reduce:transition-none"
+          />
           <span className="hidden min-[360px]:block">
             <span className="block font-heading text-base font-bold leading-none tracking-tight text-slate-50">
               GAMES HUB
