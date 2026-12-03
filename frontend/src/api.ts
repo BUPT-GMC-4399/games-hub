@@ -49,6 +49,27 @@ export interface UpdateAdminSettingsReq {
 
 export type GameStatus = 'draft' | 'published';
 
+export interface GithubGameRepository {
+  full_name: string;
+  available: boolean;
+}
+
+export interface GithubReleaseAsset {
+  id: number;
+  name: string;
+  size: number;
+}
+
+interface GameBundleVersion {
+  asset_name: string | null;
+  retired_at: string | null;
+}
+
+export interface GameBundleVersions {
+  current: GameBundleVersion | null;
+  previous: GameBundleVersion | null;
+}
+
 export interface GameCardItem {
   id: string;
   slug: string;
@@ -304,6 +325,27 @@ export const api = {
   getGame: (slug: string) => request<GameDetail>(`/api/games/${encodeURIComponent(slug)}`),
   listMyGames: () => request<ManagedGameCard[]>('/api/my-games'),
   getMyGame: (id: string) => request<ManagedGame>(`/api/my-games/${encodeURIComponent(id)}`),
+  githubGameRepository: () => request<GithubGameRepository | null>('/api/github/game-repository'),
+  bindGithubGameRepository: (repository: string) =>
+    request<GithubGameRepository>('/api/github/game-repository', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repository }),
+    }),
+  unbindGithubGameRepository: () =>
+    request<void>('/api/github/game-repository', { method: 'DELETE' }),
+  githubReleaseAssets: (tag: string) =>
+    request<GithubReleaseAsset[]>(`/api/github/game-repository/assets?tag=${encodeURIComponent(tag)}`),
+  gameBundleVersions: (id: string) =>
+    request<GameBundleVersions>(`/api/my-games/${encodeURIComponent(id)}/github-release`),
+  importGithubRelease: (id: string, asset_id: number) =>
+    request<void>(`/api/my-games/${encodeURIComponent(id)}/github-release`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_id }),
+    }),
+  rollbackGameBundle: (id: string) =>
+    request<void>(`/api/my-games/${encodeURIComponent(id)}/rollback`, { method: 'POST' }),
   uploadGame: (formData: FormData, onProgress: (progress: GameSaveProgress) => void) =>
     sendGameForm('/api/games', 'POST', formData, onProgress),
   updateMyGame: (id: string, formData: FormData, onProgress: (progress: GameSaveProgress) => void) =>

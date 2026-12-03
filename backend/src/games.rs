@@ -269,10 +269,10 @@ fn should_skip_archive_path(path: &Path) -> bool {
 }
 
 #[derive(Debug)]
-struct StoredBundle {
-    kind: String,
-    entry_file: String,
-    file_size_bytes: i64,
+pub(crate) struct StoredBundle {
+    pub kind: String,
+    pub entry_file: String,
+    pub file_size_bytes: i64,
 }
 
 fn game_extension(filename: &str) -> String {
@@ -283,7 +283,7 @@ fn game_extension(filename: &str) -> String {
         .to_ascii_lowercase()
 }
 
-enum GameUpload {
+pub(crate) enum GameUpload {
     Html(Vec<u8>),
     GzipHtml(Vec<u8>),
     Zip { file: fs::File, bytes: u64 },
@@ -300,7 +300,7 @@ impl GameUpload {
 }
 
 /// Validates and stores an uploaded game bundle into `dest_dir`.
-fn store_game_bundle(upload: GameUpload, dest_dir: &Path) -> AppResult<StoredBundle> {
+pub(crate) fn store_game_bundle(upload: GameUpload, dest_dir: &Path) -> AppResult<StoredBundle> {
     let parent = dest_dir
         .parent()
         .ok_or_else(|| AppError::internal("invalid game destination dir"))?;
@@ -1062,6 +1062,23 @@ async fn save_game(
     }
 
     let id = previous.map_or_else(Uuid::new_v4, |game| game.id);
+    let next_bundle = form.game_file.as_ref().map(|_| Uuid::new_v4());
+    let mut kept_previous = false;
+    if let Some(previous_bundle) = previous_bundle {
+        if let Some(next_bundle) = next_bundle {
+            kept_previous = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM game_bundle_versions WHERE game_id = $1)",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if kept_previous {
+                crate::github_games::retire_current(&mut tx, id, next_bundle).await?;
+            }
+        } else if status == GameStatus::Published {
+            crate::github_games::ensure_publishable(&mut tx, previous_bundle, author_id).await?;
+        }
+    }
     let remove_cover = form.remove_cover;
     let file_state = state.clone();
     let (new_bundle, new_cover) = tokio::task::spawn_blocking(move || {
@@ -1071,8 +1088,8 @@ async fn save_game(
             .transpose()?;
         let bundle = form
             .game_file
-            .map(|upload| {
-                let bundle_id = Uuid::new_v4();
+            .zip(next_bundle)
+            .map(|(upload, bundle_id)| {
                 let dest = file_state.games_dir().join(bundle_id.to_string());
                 store_game_bundle(upload, &dest).map(|bundle| (bundle_id, bundle))
             })
@@ -1157,7 +1174,7 @@ async fn save_game(
     };
     tx.commit().await?;
 
-    let retired_bundle = previous_bundle.filter(|id| Some(*id) != bundle_id);
+    let retired_bundle = previous_bundle.filter(|id| !kept_previous && Some(*id) != bundle_id);
     let retired_cover = previous_cover.filter(|file| Some(*file) != cover_file);
     cleanup_game_files(state, retired_bundle, retired_cover).await;
     tracing::info!(event = "game_saved", game_id = %id, ?status, bundle_replaced = new_bundle.is_some(), elapsed_ms = started.elapsed().as_millis());
@@ -1279,6 +1296,12 @@ pub async fn serve_play_file(
     Ok(Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type)
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "sandbox allow-scripts allow-pointer-lock allow-forms allow-downloads",
+            ),
+        )
         // Sandbox iframe has opaque origin (no allow-same-origin); allow game assets to load via CORS.
         .header(
             header::ACCESS_CONTROL_ALLOW_ORIGIN,
