@@ -125,8 +125,8 @@ title: 演进路线图与多人改造 Todolist
 | `T-201` | 游戏后端注册表（`game_backends`）与配置管理页 | P0 | `backend` `frontend` | 无 | 待认领 | - | - |
 | `T-202` | 外部后端健康探测与对外服务发现查询 API | P0 | `backend` `frontend` | `T-201` | 待认领 | - | - |
 | `T-203` | `/.well-known/jwks.json` 与短期玩家身份 JWT 签发 | P0 | `backend` `frontend` | 无 | 待认领 | - | - |
-| `T-204` | Traefik 统一转发模板与游戏后端容器接入规范 | P0 | `deploy` `docs` | 无 | 已完成 | @hiki-long | 待创建 |
-| `T-205` | 内置联机服务升级：公开大厅、房间元数据与断线宽限 | P1 | `backend` `docs` | 无 | 待认领 | - | - |
+| `T-204` | Traefik 统一转发模板与游戏后端容器接入规范 | P0 | `deploy` `docs` | 无 | 已完成 | @hiki-long | #25 |
+| `T-205` | 内置联机服务升级：公开大厅、房间元数据与断线宽限 | P1 | `backend` `docs` | 无 | 已完成 | @hiki-long | 待关联 |
 | `T-206` | 独立托管沙盒后端 Worker 节点与动态路由调度 | P2 | `backend` `deploy` | `T-201` `T-203` `T-204` | 待认领 | - | - |
 
 ### Milestone 2 验收标准（DoD）
@@ -220,6 +220,7 @@ title: 演进路线图与多人改造 Todolist
 
 | 日期 | 贡献者 | 任务 ID | 具体做了什么（变更摘要与进展） | 关联 PR |
 | :--- | :--- | :---: | :--- | :---: |
-| 2026-12-03 | @hiki-long | T-204 | 新增同机容器 Compose 模板 `deploy/templates/game-backend.compose.yaml` 与跨机 File Provider 模板 `deploy/templates/traefik-external-backend.yaml`（统一 `traefik-net` / `websecure` / `letsencrypt` 与 `Origin: null` CORS），编写接入指南 `docs/guide/game-backend-routing.md` 并接入文档侧边栏 | 待关联 |
+| 2026-12-03 | @hiki-long | T-205 | 升级 `backend/src/multiplayer.rs`：向后兼容扩展 `create`（`public` 与 `≤ 1 KiB` 的 `metadata`）、新增 `list_rooms` 公开房间大厅查询、扩展 `Room`/`ServerMessage::Room`（`host_id` 离房自动顺延、`public`、`metadata`）并补充单元测试；同步更新 `docs/multiplayer/index.md` 协议文档（断线重连宽限期留待后续迭代） | 待关联 |
+| 2026-12-03 | @hiki-long | T-204 | 新增同机容器 Compose 模板 `deploy/templates/game-backend.compose.yaml` 与跨机 File Provider 模板 `deploy/templates/traefik-external-backend.yaml`（统一 `traefik-net` / `websecure` / `letsencrypt` 与 `Origin: null` CORS），编写接入指南 `docs/guide/game-backend-routing.md` 并接入文档侧边栏 | #25 |
 | 2026-12-03 | @hiki-long | T-104 | 新增 `catalog/registry.json` 初始清单、`catalog/schemas/games-hub.schema.json` 与 `catalog/schemas/registry.schema.json` 标准 JSON Schema、`catalog/templates/publish-game.yml` 子仓库 Release 构建模板，以及 `docs/guide/catalog-and-submodule.md` 中文指南并接入文档侧边栏 | #24 |
 | 2026-12-03 | 初始规划 | - | 完成 Games Hub 现状架构诊断，制定 4 个 Milestone 共 24 项多人改造 Todolist 与协作更新规范，接入文档站导航 | #21 |

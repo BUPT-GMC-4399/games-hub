@@ -30,6 +30,7 @@ const MAX_PENDING_TICKETS: usize = 512;
 const MAX_TICKETS_PER_USER: usize = 4;
 const MAX_CONNECTIONS: usize = 256;
 const MAX_ROOMS: usize = 128;
+const MAX_ROOM_METADATA_BYTES: usize = 1024;
 const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 const MAX_MESSAGES_PER_SECOND: u32 = 60;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
@@ -159,11 +160,33 @@ pub async fn connect(
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ClientMessage {
-    Connect { ticket: Uuid },
-    Create { max_players: usize },
-    Join { code: String },
-    Send { payload: Value },
+    Connect {
+        ticket: Uuid,
+    },
+    Create {
+        max_players: usize,
+        #[serde(default)]
+        public: bool,
+        #[serde(default)]
+        metadata: Option<Value>,
+    },
+    ListRooms,
+    Join {
+        code: String,
+    },
+    Send {
+        payload: Value,
+    },
     Leave,
+}
+
+#[derive(Serialize)]
+struct PublicRoomInfo {
+    code: String,
+    member_count: usize,
+    max_players: usize,
+    host_id: Uuid,
+    metadata: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -174,8 +197,14 @@ enum ServerMessage {
     },
     Room {
         code: String,
+        host_id: Uuid,
+        public: bool,
         members: Vec<Uuid>,
         max_players: usize,
+        metadata: Option<Value>,
+    },
+    Rooms {
+        rooms: Vec<PublicRoomInfo>,
     },
     Message {
         from: Uuid,
@@ -198,7 +227,10 @@ struct Rooms(HashMap<String, Room>);
 
 struct Room {
     game_id: Uuid,
+    host_id: Uuid,
+    public: bool,
     max_players: usize,
+    metadata: Option<Value>,
     members: Vec<Uuid>,
     events: broadcast::Sender<String>,
 }
@@ -207,8 +239,11 @@ impl Room {
     fn state(&self, code: &str) -> ServerMessage {
         ServerMessage::Room {
             code: code.to_owned(),
+            host_id: self.host_id,
+            public: self.public,
             members: self.members.clone(),
             max_players: self.max_players,
+            metadata: self.metadata.clone(),
         }
     }
 }
@@ -228,12 +263,24 @@ impl Rooms {
     ) -> Result<Option<ServerMessage>, &'static str> {
         match command {
             ClientMessage::Connect { .. } => Err("already_connected"),
-            ClientMessage::Create { max_players } => {
+            ClientMessage::Create {
+                max_players,
+                public,
+                metadata,
+            } => {
                 if membership.is_some() {
                     return Err("already_in_room");
                 }
                 if !(2..=4).contains(&max_players) {
                     return Err("invalid_capacity");
+                }
+                if let Some(ref meta) = metadata {
+                    let Ok(serialized) = serde_json::to_string(meta) else {
+                        return Err("invalid_message");
+                    };
+                    if serialized.len() > MAX_ROOM_METADATA_BYTES {
+                        return Err("metadata_too_large");
+                    }
                 }
                 if self.0.len() >= MAX_ROOMS {
                     return Err("rooms_full");
@@ -250,7 +297,10 @@ impl Rooms {
                 let (events, receiver) = broadcast::channel(32);
                 let room = Room {
                     game_id,
+                    host_id: player_id,
+                    public,
                     max_players,
+                    metadata,
                     members: vec![player_id],
                     events,
                 };
@@ -261,6 +311,26 @@ impl Rooms {
                 });
                 self.0.insert(code, room);
                 Ok(Some(event))
+            }
+            ClientMessage::ListRooms => {
+                let mut rooms: Vec<PublicRoomInfo> = self
+                    .0
+                    .iter()
+                    .filter(|(_, room)| {
+                        room.game_id == game_id
+                            && room.public
+                            && room.members.len() < room.max_players
+                    })
+                    .map(|(code, room)| PublicRoomInfo {
+                        code: code.clone(),
+                        member_count: room.members.len(),
+                        max_players: room.max_players,
+                        host_id: room.host_id,
+                        metadata: room.metadata.clone(),
+                    })
+                    .collect();
+                rooms.sort_by(|a, b| a.code.cmp(&b.code));
+                Ok(Some(ServerMessage::Rooms { rooms }))
             }
             ClientMessage::Join { code } => {
                 if membership.is_some() {
@@ -314,6 +384,9 @@ impl Rooms {
         if room.members.is_empty() {
             self.0.remove(&code);
         } else {
+            if room.host_id == player_id {
+                room.host_id = room.members[0];
+            }
             let _ = room.events.send(room.state(&code).encode());
         }
     }
@@ -455,18 +528,32 @@ mod tests {
         let mut rooms = Rooms::default();
         let (game, host_id, guest_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let (mut host, mut guest, mut outsider) = (None, None, None);
-        let Some(ServerMessage::Room { code, members, .. }) = rooms
+        let Some(ServerMessage::Room {
+            code,
+            host_id: room_host,
+            public,
+            members,
+            metadata,
+            ..
+        }) = rooms
             .command(
                 game,
                 host_id,
                 &mut host,
-                ClientMessage::Create { max_players: 2 },
+                ClientMessage::Create {
+                    max_players: 2,
+                    public: false,
+                    metadata: None,
+                },
             )
             .unwrap()
         else {
             panic!("expected a room")
         };
+        assert_eq!(room_host, host_id);
+        assert!(!public);
         assert_eq!(members, [host_id]);
+        assert_eq!(metadata, None);
 
         let join = || ClientMessage::Join { code: code.clone() };
         assert!(matches!(
@@ -500,11 +587,250 @@ mod tests {
 
         rooms.leave(host_id, &mut host);
         let event = guest.as_mut().unwrap().events.try_recv().unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&event).unwrap()["members"],
-            json!([guest_id])
-        );
+        let event_json = serde_json::from_str::<Value>(&event).unwrap();
+        assert_eq!(event_json["members"], json!([guest_id]));
+        assert_eq!(event_json["host_id"], json!(guest_id));
         rooms.leave(guest_id, &mut guest);
         assert!(rooms.0.is_empty());
+    }
+
+    #[test]
+    fn legacy_create_defaults_to_private_without_metadata() {
+        let mut rooms = Rooms::default();
+        let (game, host_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut host = None;
+        let cmd: ClientMessage =
+            serde_json::from_str(r#"{"type":"create","max_players":3}"#).unwrap();
+
+        let Some(event) = rooms.command(game, host_id, &mut host, cmd).unwrap() else {
+            panic!("expected room response")
+        };
+        let encoded = serde_json::to_value(&event).unwrap();
+        assert_eq!(encoded["type"], "room");
+        assert_eq!(encoded["host_id"], json!(host_id));
+        assert_eq!(encoded["public"], false);
+        assert_eq!(encoded["max_players"], 3);
+        assert_eq!(encoded["members"], json!([host_id]));
+        assert_eq!(encoded["metadata"], Value::Null);
+    }
+
+    #[test]
+    fn list_rooms_filters_by_game_visibility_and_capacity() {
+        let mut rooms = Rooms::default();
+        let (game_a, game_b) = (Uuid::new_v4(), Uuid::new_v4());
+        let (host_a1, host_a2, host_a3, host_b) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let (mut m1, mut m2, mut m3, mut m4, mut guest) = (None, None, None, None, None);
+
+        // Public open room in game A with metadata
+        let meta = json!({"mode": "ranked", "map": "arena"});
+        let Some(ServerMessage::Room {
+            code: public_open_code,
+            ..
+        }) = rooms
+            .command(
+                game_a,
+                host_a1,
+                &mut m1,
+                ClientMessage::Create {
+                    max_players: 4,
+                    public: true,
+                    metadata: Some(meta.clone()),
+                },
+            )
+            .unwrap()
+        else {
+            panic!("expected room")
+        };
+
+        // Private room in game A (must not appear in list_rooms)
+        rooms
+            .command(
+                game_a,
+                host_a2,
+                &mut m2,
+                ClientMessage::Create {
+                    max_players: 2,
+                    public: false,
+                    metadata: Some(json!({"secret": true})),
+                },
+            )
+            .unwrap();
+
+        // Public room in game A that becomes full (must not appear once full)
+        let Some(ServerMessage::Room {
+            code: public_full_code,
+            ..
+        }) = rooms
+            .command(
+                game_a,
+                host_a3,
+                &mut m3,
+                ClientMessage::Create {
+                    max_players: 2,
+                    public: true,
+                    metadata: None,
+                },
+            )
+            .unwrap()
+        else {
+            panic!("expected room")
+        };
+        rooms
+            .command(
+                game_a,
+                Uuid::new_v4(),
+                &mut guest,
+                ClientMessage::Join {
+                    code: public_full_code,
+                },
+            )
+            .unwrap();
+
+        // Public room in game B (must not appear for game A)
+        rooms
+            .command(
+                game_b,
+                host_b,
+                &mut m4,
+                ClientMessage::Create {
+                    max_players: 4,
+                    public: true,
+                    metadata: Some(json!({"other": true})),
+                },
+            )
+            .unwrap();
+
+        let mut querier = None;
+        let list_cmd: ClientMessage = serde_json::from_str(r#"{"type":"list_rooms"}"#).unwrap();
+        let Some(response) = rooms
+            .command(game_a, Uuid::new_v4(), &mut querier, list_cmd)
+            .unwrap()
+        else {
+            panic!("expected rooms list")
+        };
+        assert!(querier.is_none());
+
+        let encoded = serde_json::to_value(&response).unwrap();
+        assert_eq!(
+            encoded,
+            json!({
+                "type": "rooms",
+                "rooms": [{
+                    "code": public_open_code,
+                    "member_count": 1,
+                    "max_players": 4,
+                    "host_id": host_a1,
+                    "metadata": meta,
+                }]
+            })
+        );
+    }
+
+    #[test]
+    fn create_rejects_oversized_metadata_and_accepts_within_limit() {
+        let mut rooms = Rooms::default();
+        let game = Uuid::new_v4();
+        let player = Uuid::new_v4();
+        let mut membership = None;
+
+        // JSON string `"aaaa..."` has 2 quote bytes + inner bytes.
+        let exact_fit = Value::String("a".repeat(MAX_ROOM_METADATA_BYTES - 2));
+        assert_eq!(
+            serde_json::to_string(&exact_fit).unwrap().len(),
+            MAX_ROOM_METADATA_BYTES
+        );
+        let too_large = Value::String("a".repeat(MAX_ROOM_METADATA_BYTES - 1));
+        assert_eq!(
+            serde_json::to_string(&too_large).unwrap().len(),
+            MAX_ROOM_METADATA_BYTES + 1
+        );
+
+        let err = rooms
+            .command(
+                game,
+                player,
+                &mut membership,
+                ClientMessage::Create {
+                    max_players: 2,
+                    public: true,
+                    metadata: Some(too_large),
+                },
+            )
+            .err()
+            .unwrap();
+        assert_eq!(err, "metadata_too_large");
+        assert!(membership.is_none());
+        assert!(rooms.0.is_empty());
+
+        let created = rooms.command(
+            game,
+            player,
+            &mut membership,
+            ClientMessage::Create {
+                max_players: 2,
+                public: true,
+                metadata: Some(exact_fit),
+            },
+        );
+        assert!(created.is_ok());
+        assert!(membership.is_some());
+    }
+
+    #[test]
+    fn host_transfers_in_join_order_only_when_host_leaves() {
+        let mut rooms = Rooms::default();
+        let game = Uuid::new_v4();
+        let (p1, p2, p3) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let (mut m1, mut m2, mut m3) = (None, None, None);
+
+        let Some(ServerMessage::Room { code, .. }) = rooms
+            .command(
+                game,
+                p1,
+                &mut m1,
+                ClientMessage::Create {
+                    max_players: 4,
+                    public: true,
+                    metadata: Some(json!({"title": "Match"})),
+                },
+            )
+            .unwrap()
+        else {
+            panic!("expected room")
+        };
+
+        rooms
+            .command(
+                game,
+                p2,
+                &mut m2,
+                ClientMessage::Join { code: code.clone() },
+            )
+            .unwrap();
+        rooms
+            .command(game, p3, &mut m3, ClientMessage::Join { code })
+            .unwrap();
+        // Drain join broadcasts
+        while m2.as_mut().unwrap().events.try_recv().is_ok() {}
+        while m3.as_mut().unwrap().events.try_recv().is_ok() {}
+
+        // Non-host p3 leaves: host_id stays p1
+        rooms.leave(p3, &mut m3);
+        let ev = serde_json::from_str::<Value>(&m2.as_mut().unwrap().events.try_recv().unwrap())
+            .unwrap();
+        assert_eq!(ev["host_id"], json!(p1));
+        assert_eq!(ev["members"], json!([p1, p2]));
+
+        // Host p1 leaves: host_id transfers to p2
+        rooms.leave(p1, &mut m1);
+        let ev = serde_json::from_str::<Value>(&m2.as_mut().unwrap().events.try_recv().unwrap())
+            .unwrap();
+        assert_eq!(ev["host_id"], json!(p2));
+        assert_eq!(ev["members"], json!([p2]));
     }
 }
