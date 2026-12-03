@@ -163,6 +163,73 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export const GAME_UPLOAD_LIMITS_MIB = { html: 40, zip: 80, cover: 5 } as const;
+
+export type GameSaveProgress =
+  | { stage: 'preparing' }
+  | { stage: 'uploading'; percent?: number }
+  | { stage: 'saving' };
+
+async function sendGameForm(
+  url: string,
+  method: 'POST' | 'PATCH',
+  form: FormData,
+  onProgress: (progress: GameSaveProgress) => void,
+): Promise<ManagedGame> {
+  const game = form.get('game_file');
+  const cover = form.get('cover_file');
+  const html = game instanceof File && /\.html?$/i.test(game.name);
+  const limit = html ? GAME_UPLOAD_LIMITS_MIB.html : GAME_UPLOAD_LIMITS_MIB.zip;
+  if (game instanceof File && game.size > limit * 1024 ** 2) {
+    throw new Error(`游戏文件不能超过 ${limit} MiB。`);
+  }
+  if (cover instanceof File && cover.size > GAME_UPLOAD_LIMITS_MIB.cover * 1024 ** 2) {
+    throw new Error(`封面图片不能超过 ${GAME_UPLOAD_LIMITS_MIB.cover} MiB。`);
+  }
+
+  if (html && game.size >= 256 * 1024 && typeof CompressionStream === 'function') {
+    onProgress({ stage: 'preparing' });
+    let compressed: Blob | undefined;
+    try {
+      compressed = await new Response(game.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+    } catch {
+      // File uploads also work when compression is unavailable or fails.
+    }
+    if (compressed && compressed.size <= game.size * 0.9) {
+      form.set('game_html_gzip', compressed, `${game.name}.gz`);
+      form.delete('game_file');
+    }
+  }
+
+  const hasFiles = game instanceof File || cover instanceof File;
+  onProgress(hasFiles ? { stage: 'uploading' } : { stage: 'saving' });
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    if (hasFiles) {
+      xhr.upload.onprogress = ({ lengthComputable, loaded, total }) => {
+        if (lengthComputable && total > 0) {
+          onProgress({ stage: 'uploading', percent: Math.floor(100 * loaded / total) });
+        }
+      };
+      xhr.upload.onload = () => onProgress({ stage: 'saving' });
+    }
+    xhr.open(method, url);
+    xhr.responseType = 'json';
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
+        resolve(xhr.response as ManagedGame);
+      } else if (xhr.status === 502 || xhr.status === 504) {
+        reject(new Error(`上传或保存时与服务器的连接中断 (${xhr.status})，请先检查「我的作品」再重试。`));
+      } else {
+        reject(new Error(xhr.response?.error || `保存失败 (${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('网络连接中断，请先检查「我的作品」再重试。'));
+    xhr.onabort = () => reject(new Error('已取消上传。'));
+    xhr.send(form);
+  });
+}
+
 export const api = {
   authConfig: () => request<PublicAuthConfig>('/api/auth/config'),
   me: () => request<{ user: UserPublic | null }>('/api/auth/me'),
@@ -237,13 +304,10 @@ export const api = {
   getGame: (slug: string) => request<GameDetail>(`/api/games/${encodeURIComponent(slug)}`),
   listMyGames: () => request<ManagedGameCard[]>('/api/my-games'),
   getMyGame: (id: string) => request<ManagedGame>(`/api/my-games/${encodeURIComponent(id)}`),
-  uploadGame: (formData: FormData) =>
-    request<ManagedGame>('/api/games', { method: 'POST', body: formData }),
-  updateMyGame: (id: string, formData: FormData) =>
-    request<ManagedGame>(`/api/my-games/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: formData,
-    }),
+  uploadGame: (formData: FormData, onProgress: (progress: GameSaveProgress) => void) =>
+    sendGameForm('/api/games', 'POST', formData, onProgress),
+  updateMyGame: (id: string, formData: FormData, onProgress: (progress: GameSaveProgress) => void) =>
+    sendGameForm(`/api/my-games/${encodeURIComponent(id)}`, 'PATCH', formData, onProgress),
   deleteMyGame: (id: string) =>
     request<void>(`/api/my-games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   deleteGame: (slug: string) =>
