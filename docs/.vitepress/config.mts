@@ -32,6 +32,7 @@ export default defineConfig({
       { text: '游戏联机', link: '/multiplayer/', activeMatch: '^/multiplayer/' },
       { text: 'MCP 接入', link: '/mcp/', activeMatch: '^/mcp/' },
       { text: '接口与部署', link: '/reference/api', activeMatch: '^/reference/' },
+      { text: '演进路线图', link: '/roadmap/', activeMatch: '^/roadmap/' },
     ],
 
     sidebar: [
@@ -56,6 +57,12 @@ export default defineConfig({
         items: [
           { text: 'HTTP API 速查', link: '/reference/api' },
           { text: '本地开发与部署', link: '/reference/deployment' },
+        ],
+      },
+      {
+        text: '社区共建',
+        items: [
+          { text: '演进路线图与多人 Todolist', link: '/roadmap/' },
         ],
       },
     ],

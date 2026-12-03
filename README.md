@@ -16,7 +16,7 @@
 
 ## 参与贡献
 
-欢迎提交合并请求。完整的分支、提交信息与检查命令见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+欢迎提交合并请求。完整的分支、提交信息与检查命令见 [CONTRIBUTING.md](CONTRIBUTING.md)；多人改造路线图、待认领任务列表与个人进展记录见 [docs/roadmap/index.md](docs/roadmap/index.md)（在线文档：`/docs/roadmap/`）。
 
 - `main` 已受保护，禁止直接推送，所有改动需通过 PR 并等待 `CI Gate` 通过。
 - 非 Org Owner 的新成员需要 maintainer 将其加入 `developers` team，才能获得仓库 Write 权限。
