@@ -1,0 +1,80 @@
+# HTTP API 速查
+
+Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `HttpOnly; SameSite=Lax; Path=/api` 会话 Cookie 维护。
+
+错误响应统一返回如下 JSON 结构：
+
+```json
+{ "error": "人类可读的错误说明" }
+```
+
+## 系统与健康检查
+
+| 方法 | 路径 | 登录 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/health` | 否 | 检查服务与 PostgreSQL 连通性，正常返回 `{"status":"ok"}` |
+| `POST` / `GET` | `/mcp` | 否 | 公开只读 MCP Streamable HTTP 端点（拒绝带 `Origin` 的浏览器请求） |
+
+## 账号认证与个人资料
+
+| 方法 | 路径 | 登录 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/auth/config` | 否 | 获取公开认证配置（GitHub OAuth 开关、注册开关、限制组织） |
+| `POST` | `/api/auth/register` | 否 | 用户名密码注册 |
+| `POST` | `/api/auth/login` | 否 | 用户名密码登录并签发会话 Cookie |
+| `POST` | `/api/auth/logout` | 否 | 销毁当前会话并清除 Cookie |
+| `GET` | `/api/auth/me` | 可选 | 获取当前登录用户（未登录返回 `{"user":null}`） |
+| `PATCH` | `/api/auth/me` | 是 | 更新昵称、简介与头像色调 |
+| `GET` | `/api/auth/password` | 是 | 查询当前账号是否已设置密码及 GitHub 验证状态 |
+| `PATCH` | `/api/auth/password` | 是 | 设置或修改密码（成功后会使旧会话失效） |
+| `PUT` / `DELETE` | `/api/auth/avatar` | 是 | 上传自定义 PNG 头像或恢复默认字母头像 |
+| `GET` | `/api/avatars/:id` | 否 | 获取用户自定义头像图片 |
+| `GET` | `/api/auth/github/start` | 否 | 发起 GitHub OAuth 登录或绑定跳转 |
+| `GET` | `/api/auth/github/callback` | 否 | GitHub OAuth 回调处理 |
+| `POST` | `/api/auth/github/link` | 是 | 确认将当前账号绑定到 GitHub |
+| `POST` | `/api/auth/github/unlink` | 是 | 解除 GitHub 账号绑定 |
+
+## 作品管理与试玩
+
+| 方法 | 路径 | 登录 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/games` | 可选 | 查询已发布作品列表（支持 `q`、`category`、`tag`、`sort`、`feed`、`limit`、`offset`） |
+| `POST` | `/api/games` | 是 | 上传并创建作品（`multipart/form-data`，支持草稿或直接发布） |
+| `GET` | `/api/games/:slug` | 可选 | 获取单个已发布作品详情 |
+| `PATCH` | `/api/games/:slug` | 是（作者） | 更新已发布作品信息或包体 |
+| `DELETE` | `/api/games/:slug` | 是（作者） | 永久删除作品 |
+| `POST` | `/api/games/:slug/play` | 否 | 记录一次试玩计数并返回最新 `play_count` |
+| `GET` | `/api/my-games` | 是 | 获取当前创作者的全部作品（含草稿与已发布） |
+| `GET` / `PATCH` / `DELETE` | `/api/my-games/:id` | 是（作者） | 按作品 UUID 查看、更新或删除自己的作品（含草稿） |
+| `GET` | `/api/my-games/:id/cover/:file` | 是（作者） | 获取自己草稿作品的私有封面图 |
+
+## 游戏联机
+
+| 方法 | 路径 | 登录 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/games/:slug/multiplayer-ticket` | 是 | 签发 30 秒一次性联机票据（须带同源请求头 `x-games-hub-multiplayer: 1`） |
+| `GET` | `/multiplayer/ws` | 票据鉴权 | 升级为 WebSocket 联机连接（须来自 `Origin: null` 沙盒 iframe） |
+
+## 社交互动、看板与管理
+
+| 方法 | 路径 | 登录 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/dashboard` | 是 | 获取创作者看板汇总指标与近期动态 |
+| `POST` | `/api/games/:slug/like` | 是 | 切换点赞状态 |
+| `GET` | `/api/games/:slug/comments` | 否 | 获取作品评论列表 |
+| `POST` | `/api/games/:slug/comments` | 是 | 发表作品评论 |
+| `DELETE` | `/api/comments/:id` | 是（评论者或作品作者） | 删除指定评论 |
+| `GET` | `/api/users/:username` | 可选 | 获取创作者公开主页统计、作品集与点赞列表 |
+| `POST` | `/api/users/:username/follow` | 是 | 切换关注创作者状态 |
+| `GET` / `PATCH` | `/api/admin/settings` | 管理员 | 读取或更新站点 GitHub OAuth 等配置 |
+| `GET` | `/api/admin/users` | 管理员 | 查看站点用户列表 |
+| `PATCH` | `/api/admin/users/:id/role` | 管理员 | 调整用户管理员角色 |
+
+## 静态资源与文档分发
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` | `/play-files/:id/*path` | 沙盒游戏解压后的静态资源（附带 `Access-Control-Allow-Origin: *`） |
+| `GET` | `/covers/:file` | 已发布作品的封面图 |
+| `GET` | `/docs` · `/docs/*path` | 纯静态文档站（`/docs` 自动重定向到 `/docs/`，支持干净路径与静态 404 页） |
+| `GET` | `/` · `/*path` | React 单页应用（SPA）静态资源与回退路由 |

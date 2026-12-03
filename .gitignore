@@ -5,6 +5,9 @@ target/
 backend/target/
 frontend/node_modules/
 frontend/dist/
+docs/node_modules/
+docs/.vitepress/cache/
+docs/.vitepress/dist/
 .env
 .env.local
 data/

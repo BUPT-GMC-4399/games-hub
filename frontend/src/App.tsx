@@ -256,7 +256,14 @@ export function App() {
       )}
 
       <footer className="border-t border-violet-300/10 py-6 text-center text-xs text-slate-500">
-        Games Hub · 网页游戏共建与试玩社区 · Rust · Poem · PostgreSQL · React · Vite
+        <span>Games Hub · 网页游戏共建与试玩社区 · Rust · Poem · PostgreSQL · React · Vite</span>
+        <span className="mx-2 text-slate-600" aria-hidden="true">·</span>
+        <a
+          href="/docs/"
+          className="text-violet-300/80 underline-offset-4 transition hover:text-violet-200 hover:underline"
+        >
+          文档中心
+        </a>
       </footer>
 
       {authMode && (

@@ -28,6 +28,7 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
+      docs: ${{ steps.filter.outputs.docs }}
       deploy: ${{ steps.filter.outputs.deploy }}
       ci: ${{ steps.filter.outputs.ci }}
     steps:
@@ -42,6 +43,8 @@ jobs:
               - 'backend/**'
             frontend:
               - 'frontend/**'
+            docs:
+              - 'docs/**'
             deploy:
               - 'deploy/**'
               - 'docker-compose.yml'
@@ -108,6 +111,31 @@ jobs:
       - name: Type-check and build
         run: npm run build
 
+  docs:
+    name: Docs (VitePress)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: changes
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.ci == 'true' }}
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build static docs
+        run: npm run build
+
   deploy_config:
     name: Deploy config
     runs-on: ubuntu-latest
@@ -134,7 +162,7 @@ jobs:
     name: CI Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, backend, frontend, deploy_config]
+    needs: [changes, backend, frontend, docs, deploy_config]
     if: always()
     steps:
       - name: Require all CI jobs to succeed
@@ -142,14 +170,16 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           BACKEND_RESULT: ${{ needs.backend.result }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
           DEPLOY_RESULT: ${{ needs.deploy_config.result }}
         run: |
           set -euo pipefail
           echo "changes=${CHANGES_RESULT}"
           echo "backend=${BACKEND_RESULT}"
           echo "frontend=${FRONTEND_RESULT}"
+          echo "docs=${DOCS_RESULT}"
           echo "deploy-config=${DEPLOY_RESULT}"
-          for result in "${CHANGES_RESULT}" "${BACKEND_RESULT}" "${FRONTEND_RESULT}" "${DEPLOY_RESULT}"; do
+          for result in "${CHANGES_RESULT}" "${BACKEND_RESULT}" "${FRONTEND_RESULT}" "${DOCS_RESULT}" "${DEPLOY_RESULT}"; do
             if [ "${result}" = "failure" ] || [ "${result}" = "cancelled" ]; then
               echo "::error::A required CI job did not succeed."
               exit 1
