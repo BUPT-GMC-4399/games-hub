@@ -9,7 +9,7 @@
 
 ## 功能特性
 
-- **多格式即传即玩**：支持单文件 `.html` / `.htm`（最大 20 MiB）与多文件 `.zip` 工程包（最大 60 MiB），上传时自动校验并剥离单层顶层目录、定位 `index.html`，支持自定义封面或自动生成街机风 SVG 封面。
+- **多格式即传即玩**：支持单文件 `.html` / `.htm`（最大 40 MiB）与多文件 `.zip` 工程包（最大 80 MiB），上传时自动校验并剥离单层顶层目录、定位 `index.html`，支持自定义封面或自动生成街机风 SVG 封面。
 - **沙盒安全试玩**：所有第三方作品均在禁用 `allow-same-origin` 的隔离 `<iframe>` 沙盒中运行，配合重开、影院宽屏与全屏模式，兼顾游玩体验与主站账号安全。
 - **创作者社区**：内置 Argon2id 密码哈希与 HttpOnly Cookie 会话认证，支持作品点赞、评论互动（含作者评论管理）、创作者关注、「我的关注」订阅流及个人主页资料编辑。
 - **开箱内置示例**：首次空库启动自动初始化 2 款可立即试玩的单 HTML 小游戏（《霓虹漂移》与《轨道节拍》）。
@@ -116,7 +116,7 @@ games-hub/
 
 - **沙盒隔离**：游戏试玩容器使用 `sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"`，**禁用 `allow-same-origin`**，防止第三方脚本访问主站 DOM 或携带用户 Cookie 调用 `/api/*`；`/play-files/*` 响应头携带 `Access-Control-Allow-Origin: *`，保证沙盒内相对资源、ES 模块与 WASM 正常加载。
 - **会话隔离**：会话令牌以 SHA-256 摘要入库，Cookie 固定设置为 `HttpOnly; SameSite=Lax; Path=/api`。
-- **上传防护**：流式限制单文件与字段体积（单 HTML ≤ 20 MiB、ZIP ≤ 60 MiB、解压总计 ≤ 120 MiB、文件数 ≤ 1000、封面图 ≤ 5 MiB），解包时拒绝路径穿越（Zip Slip）与符号链接。
+- **上传防护**：单 HTML ≤ 40 MiB、ZIP ≤ 80 MiB、解压总计 ≤ 120 MiB、文件数 ≤ 1000、封面图 ≤ 5 MiB。浏览器可无损压缩 HTML 后上传，服务器按原始 HTML 大小校验。ZIP 解包拒绝路径穿越（Zip Slip）与符号链接。
 
 ## 核心接口概览
 
@@ -182,6 +182,7 @@ Games Hub 提供公开、只读的 MCP 服务。启动后端后，在 MCP 客户
 
 > [!NOTE]
 > 生产容器基于 `FROM scratch` 镜像与预置 `postgres:16-alpine` 运行，并通过 Traefik v3 自动签发与续期 Let's Encrypt HTTPS 证书。
+> 部署时按允许的最慢上传速率估算整份请求的传输时间，给 Traefik HTTPS 入口的 `transport.respondingTimeouts.readTimeout` 留出余量。请求可能同时包含 80 MiB ZIP 和 5 MiB 封面。
 
 > [!TIP]
 > 回滚：在 Actions 手动运行 `Release & Deploy Games Hub`，选择历史 `v*` 标签作为运行 ref，并审批 `production` 环境。

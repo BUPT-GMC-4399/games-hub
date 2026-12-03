@@ -23,7 +23,7 @@ hero:
 
 features:
   - title: 多格式即传即玩
-    details: 支持单文件 .html / .htm（最大 20 MiB）与多文件 .zip 工程包（最大 60 MiB），自动剥离单层目录并定位入口页。
+    details: 支持单文件 .html / .htm（最大 40 MiB）与多文件 .zip 工程包（最大 80 MiB），自动剥离单层目录并定位入口页。
     link: /guide/uploading-games
     linkText: 查看上传规范
   - title: 主流引擎无缝导出

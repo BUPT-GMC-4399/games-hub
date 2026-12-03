@@ -5,6 +5,8 @@ import {
   CATEGORIES,
   formatBytes,
   formatRelativeTime,
+  GAME_UPLOAD_LIMITS_MIB,
+  type GameSaveProgress,
   type GameStatus,
   type ManagedGame,
   type ManagedGameCard,
@@ -188,6 +190,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
   const [removeCover, setRemoveCover] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<GameSaveProgress | null>(null);
   const [error, setError] = useState('');
   const titleInput = useRef<HTMLInputElement>(null);
   const gameInput = useRef<HTMLInputElement>(null);
@@ -212,6 +215,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const data = new FormData(event.currentTarget);
     for (const field of ['game_file', 'cover_file']) {
       const file = data.get(field);
@@ -222,11 +226,14 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
     setBusy(true);
     setError('');
     try {
-      const saved = game ? await api.updateMyGame(game.id, data) : await api.uploadGame(data);
+      const saved = game
+        ? await api.updateMyGame(game.id, data, setProgress)
+        : await api.uploadGame(data, setProgress);
       onSaved(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败');
     } finally {
+      setProgress(null);
       setBusy(false);
     }
   }
@@ -249,9 +256,12 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
   const submitLabel = status === 'draft'
     ? game?.status === 'published' ? '转为草稿' : '保存草稿'
     : game?.status === 'published' ? '保存更新' : '发布作品';
+  const progressLabel = progress?.stage === 'preparing' ? '正在压缩 HTML'
+    : progress?.stage === 'uploading' ? '正在上传文件' : '正在保存作品';
+  const uploadPercent = progress?.stage === 'uploading' ? progress.percent : undefined;
 
   return (
-    <form onSubmit={save} aria-busy={busy}>
+    <form onSubmit={save}>
       <fieldset disabled={busy} className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <section aria-labelledby="game-metadata" className={`${panelClass} space-y-5 p-4 sm:p-6`}>
           <h2 id="game-metadata" className="font-heading text-lg font-semibold text-white">作品资料</h2>
@@ -342,7 +352,9 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                 </span>
               )}
               <input ref={gameInput} type="file" name="game_file" accept=".html,.htm,.zip" required={status === 'published' && !game?.kind} aria-describedby="game-file-hint" className={fileClass} onChange={(e) => suggestTitle(e.target.files?.[0])} />
-              <span id="game-file-hint" className={hintClass}>选择或拖入文件。HTML 最大 20 MB，ZIP 最大 60 MB。</span>
+              <span id="game-file-hint" className={hintClass}>
+                选择或拖入文件。HTML 最大 {GAME_UPLOAD_LIMITS_MIB.html} MiB，ZIP 最大 {GAME_UPLOAD_LIMITS_MIB.zip} MiB。
+              </span>
             </label>
           </section>
 
@@ -369,7 +381,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                   setRemoveCover(false);
                 }}
               />
-              <span id="game-cover-hint" className={hintClass}>PNG、JPG、WebP 或 GIF，最大 5 MB。</span>
+              <span id="game-cover-hint" className={hintClass}>PNG、JPG、WebP 或 GIF，最大 {GAME_UPLOAD_LIMITS_MIB.cover} MiB。</span>
             </label>
             {(preview || removeCover) && (
               <button type="button" className={secondaryClass} onClick={() => {
@@ -384,6 +396,16 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
         </div>
 
         <div className="space-y-3 lg:col-span-2">
+          <p role="status" className="sr-only">{progress ? progressLabel : ''}</p>
+          {progress && (
+            <div className="space-y-2 rounded-xl border border-violet-300/20 bg-violet-400/10 px-4 py-3">
+              <div className="flex justify-between gap-2 text-sm font-medium text-violet-100">
+                <p aria-hidden="true">{progressLabel}</p>
+                {uploadPercent !== undefined && <span aria-hidden="true" className="tabular-nums">{uploadPercent}%</span>}
+              </div>
+              <progress aria-label={progressLabel} max={100} value={uploadPercent} className="block h-2 w-full accent-violet-500" />
+            </div>
+          )}
           {error && <p role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">{error}</p>}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {game && (
