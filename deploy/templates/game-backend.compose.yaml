@@ -1,0 +1,78 @@
+# Games Hub 同机游戏后端标准 Docker Compose 模板
+#
+# 使用方式：
+#   1. 复制本文件到目标游戏后端部署目录（可重命名为 compose.yaml），并在同目录准备 .env：
+#        APP_DOMAIN=games.luty.tech
+#        GAME_SLUG=my-game
+#        GAME_IMAGE=ghcr.io/your-org/my-game-server:v1.0.0
+#        GAME_PORT=8080
+#   2. 确保主站部署产生的外部网络 `traefik-net` 已存在，且 DNS 已将 `<slug>.srv.${APP_DOMAIN}` 指向本机。
+#   3. 启动服务（建议通过 -p 指定独立项目名，避免多个游戏互相覆盖）：
+#        docker compose -p game-my-game -f game-backend.compose.yaml --env-file .env up -d
+#
+# 安全与路由红线：
+#   - 严禁配置 `ports:` 将容器端口映射到宿主机！所有外部流量必须经由 `traefik-net` 由 Traefik 统一 443 转发，
+#     从根源避免多游戏端口冲突，并自动签发 Let's Encrypt HTTPS / WSS 证书。
+#   - 路由、服务与中间件名称均包含 `${GAME_SLUG}`，确保同机运行多个游戏后端时互不冲突。
+
+services:
+  game-backend:
+    image: ${GAME_IMAGE:?Set GAME_IMAGE in .env}
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - isolated
+      - traefik-net
+    # 严禁取消注释或新增 `ports:` 宿主机端口映射，统一由 Traefik 通过 traefik-net 内网转发
+    environment:
+      PORT: ${GAME_PORT:-8080}
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in .env}
+      GAME_SLUG: ${GAME_SLUG:?Set GAME_SLUG in .env}
+    healthcheck:
+      # 若容器镜像为 FROM scratch / distroless 且不含 wget，请改为二进制自带探针（如 ["/server", "--healthcheck"]）
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${GAME_PORT:-8080}/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    cpus: 0.5
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: traefik-net
+
+      # 按 <slug>.srv.${APP_DOMAIN} 自动签发 HTTPS / WSS 证书（与主站 websecure / letsencrypt 保持一致）
+      traefik.http.routers.game-${GAME_SLUG}.rule: Host(`${GAME_SLUG}.srv.${APP_DOMAIN}`)
+      traefik.http.routers.game-${GAME_SLUG}.entrypoints: websecure
+      traefik.http.routers.game-${GAME_SLUG}.tls.certresolver: letsencrypt
+      traefik.http.routers.game-${GAME_SLUG}.middlewares: game-${GAME_SLUG}-cors
+      traefik.http.services.game-${GAME_SLUG}.loadbalancer.server.port: "${GAME_PORT:-8080}"
+
+      # CORS 中间件：放行试玩沙盒 iframe（禁用 allow-same-origin 时浏览器发送 Origin: null）与主站域名
+      traefik.http.middlewares.game-${GAME_SLUG}-cors.headers.accessControlAllowOriginList: "null,https://${APP_DOMAIN}"
+      traefik.http.middlewares.game-${GAME_SLUG}-cors.headers.accessControlAllowMethods: "GET,POST,PUT,PATCH,DELETE,OPTIONS"
+      traefik.http.middlewares.game-${GAME_SLUG}-cors.headers.accessControlAllowHeaders: "Authorization,Content-Type,X-Requested-With"
+      traefik.http.middlewares.game-${GAME_SLUG}-cors.headers.accessControlExposeHeaders: "Content-Length,Content-Type"
+      traefik.http.middlewares.game-${GAME_SLUG}-cors.headers.accessControlMaxAge: "86400"
+      traefik.http.middlewares.game-${GAME_SLUG}-cors.headers.addVaryHeader: "true"
+
+networks:
+  # 游戏后端私有的内部隔离网络（例如挂载仅内网可见的 Redis / PostgreSQL sidecar）
+  isolated:
+    internal: true
+  # 主站 Traefik 所在的外部共享网络
+  traefik-net:
+    external: true
