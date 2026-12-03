@@ -9,10 +9,11 @@ use std::{
 use chrono::{DateTime, Utc};
 use flate2::read::MultiGzDecoder;
 use poem::{
-    Response, handler,
+    Request, Response, handler,
     http::{HeaderValue, StatusCode, header},
     web::{Data, Field, Json, Multipart, Path as PathParam, Query, cookie::CookieJar},
 };
+use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, QueryBuilder};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -22,6 +23,7 @@ use zip::ZipArchive;
 use crate::{
     auth::{current_user_opt, require_user},
     error::{AppError, AppResult},
+    mcp_tokens::bearer_owner,
     state::AppState,
 };
 
@@ -29,7 +31,7 @@ const MAX_HTML_BYTES: usize = 40 * 1024 * 1024;
 const MAX_ZIP_BYTES: usize = 80 * 1024 * 1024;
 const MAX_UNCOMPRESSED_BYTES: u64 = 120 * 1024 * 1024; // 120 MiB zip bomb guard
 const MAX_ZIP_FILES: usize = 1000;
-const MAX_COVER_BYTES: usize = 5 * 1024 * 1024; // 5 MiB cover image limit
+pub(crate) const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
 const MAX_SLUG_LEN: usize = 60;
 const COPY_BUFFER_BYTES: usize = 128 * 1024;
 
@@ -37,7 +39,7 @@ const ALLOWED_CATEGORIES: &[&str] = &[
     "arcade", "action", "puzzle", "strategy", "rpg", "3d", "rhythm", "casual", "other",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum GameStatus {
@@ -137,19 +139,21 @@ impl From<GameItem> for GameCardResp {
     }
 }
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Serialize, FromRow, JsonSchema)]
 struct MyGame {
+    #[schemars(with = "String")]
     id: Uuid,
     slug: String,
     title: String,
     status: GameStatus,
     kind: Option<String>,
+    #[schemars(with = "String")]
     updated_at: DateTime<Utc>,
     #[serde(skip)]
     cover_file: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct MyGameCard {
     #[serde(flatten)]
     game: MyGame,
@@ -655,7 +659,7 @@ pub(crate) async fn query_games(
 }
 
 #[derive(Clone, Copy)]
-enum GameKey<'a> {
+pub(crate) enum GameKey<'a> {
     Id(Uuid),
     Slug(&'a str),
 }
@@ -765,22 +769,24 @@ pub async fn list_my_games(
     jar: &CookieJar,
 ) -> AppResult<Json<Vec<MyGameCard>>> {
     let user = require_user(state, jar).await?;
+    fetch_my_games(&state.db, user.id).await.map(Json)
+}
+
+pub(crate) async fn fetch_my_games(db: &PgPool, owner: Uuid) -> AppResult<Vec<MyGameCard>> {
     let games = sqlx::query_as::<_, MyGame>(
         "SELECT id, slug, title, status, kind, updated_at, cover_file
          FROM games WHERE author_id = $1 ORDER BY updated_at DESC, id",
     )
-    .bind(user.id)
-    .fetch_all(&state.db)
+    .bind(owner)
+    .fetch_all(db)
     .await?;
-    Ok(Json(
-        games
-            .into_iter()
-            .map(|game| MyGameCard {
-                cover_url: cover_url(game.id, game.status, game.cover_file.as_deref()),
-                game,
-            })
-            .collect(),
-    ))
+    Ok(games
+        .into_iter()
+        .map(|game| MyGameCard {
+            cover_url: cover_url(game.id, game.status, game.cover_file.as_deref()),
+            game,
+        })
+        .collect())
 }
 
 #[handler]
@@ -790,24 +796,26 @@ pub async fn get_my_game(
     PathParam(id): PathParam<Uuid>,
 ) -> AppResult<Json<GameDetail>> {
     let user = require_user(state, jar).await?;
-    let mut conn = state.db.acquire().await?;
-    let game =
-        fetch_game_detail(&mut conn, GameKey::Id(id), Some(user.id), GameAccess::Owner).await?;
-    Ok(Json(game))
+    fetch_my_game(&state.db, user.id, id).await.map(Json)
+}
+
+pub(crate) async fn fetch_my_game(db: &PgPool, owner: Uuid, id: Uuid) -> AppResult<GameDetail> {
+    let mut conn = db.acquire().await?;
+    fetch_game_detail(&mut conn, GameKey::Id(id), Some(owner), GameAccess::Owner).await
 }
 
 #[derive(Default)]
-struct ParsedGameForm {
-    title: Option<String>,
-    slug: Option<String>,
-    status: Option<GameStatus>,
-    remove_cover: bool,
-    summary: Option<String>,
-    description: Option<String>,
-    category: Option<String>,
-    tags: Option<String>,
-    game_file: Option<GameUpload>,
-    cover_file: Option<(String, Vec<u8>)>,
+pub(crate) struct ParsedGameForm {
+    pub title: Option<String>,
+    pub slug: Option<String>,
+    pub status: Option<GameStatus>,
+    pub remove_cover: bool,
+    pub summary: Option<String>,
+    pub description: Option<String>,
+    pub category: Option<String>,
+    pub tags: Option<String>,
+    pub game_file: Option<GameUpload>,
+    pub cover_file: Option<(String, Vec<u8>)>,
 }
 
 fn upload_read_error(field: &'static str, received_bytes: u64, err: &io::Error) -> AppError {
@@ -951,11 +959,12 @@ async fn parse_game_multipart(
 pub async fn upload_game(
     Data(state): Data<&AppState>,
     jar: &CookieJar,
+    req: &Request,
     multipart: Multipart,
 ) -> AppResult<Json<GameDetail>> {
-    let user = require_user(state, jar).await?;
+    let author_id = game_write_owner(state, jar, req).await?;
     let form = parse_game_multipart(multipart, state).await?;
-    Ok(Json(save_game(state, user.id, None, form).await?))
+    Ok(Json(save_game(state, author_id, None, form).await?))
 }
 
 #[handler]
@@ -976,17 +985,25 @@ pub async fn update_game(
 pub async fn update_my_game(
     Data(state): Data<&AppState>,
     jar: &CookieJar,
+    req: &Request,
     PathParam(id): PathParam<Uuid>,
     multipart: Multipart,
 ) -> AppResult<Json<GameDetail>> {
-    let user = require_user(state, jar).await?;
+    let author_id = game_write_owner(state, jar, req).await?;
     let form = parse_game_multipart(multipart, state).await?;
     Ok(Json(
-        save_game(state, user.id, Some(GameKey::Id(id)), form).await?,
+        save_game(state, author_id, Some(GameKey::Id(id)), form).await?,
     ))
 }
 
-async fn save_game(
+async fn game_write_owner(state: &AppState, jar: &CookieJar, req: &Request) -> AppResult<Uuid> {
+    match bearer_owner(&state.db, req).await? {
+        Some(owner) => Ok(owner),
+        None => Ok(require_user(state, jar).await?.id),
+    }
+}
+
+pub(crate) async fn save_game(
     state: &AppState,
     author_id: Uuid,
     key: Option<GameKey<'_>>,

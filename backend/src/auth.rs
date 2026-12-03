@@ -101,7 +101,7 @@ async fn verify_password(password: String, hash: String) -> AppResult<bool> {
     .map_err(AppError::internal)?
 }
 
-fn hash_token(token: &str) -> String {
+pub(crate) fn hash_token(token: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(token.as_bytes());
     hex::encode(hasher.finalize())

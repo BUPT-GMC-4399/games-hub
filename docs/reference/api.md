@@ -13,7 +13,7 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | 方法 | 路径 | 登录 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | 否 | 检查服务与 PostgreSQL 连通性，正常返回 `{"status":"ok"}` |
-| `POST` / `GET` | `/mcp` | 否 | 公开只读 MCP Streamable HTTP 端点（拒绝带 `Origin` 的浏览器请求） |
+| `POST` / `GET` | `/mcp` | 可选 | 匿名查询公开作品，Bearer MCP 令牌可管理个人作品。拒绝带 `Origin` 的请求 |
 
 ## 账号认证与个人资料
 
@@ -28,6 +28,8 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `GET` | `/api/auth/password` | 是 | 查询当前账号是否已设置密码及 GitHub 验证状态 |
 | `PATCH` | `/api/auth/password` | 是 | 设置或修改密码（成功后会使旧会话失效） |
 | `PUT` / `DELETE` | `/api/auth/avatar` | 是 | 上传自定义 PNG 头像或恢复默认字母头像 |
+| `GET` / `POST` | `/api/auth/mcp-tokens` | 会话 Cookie | 列出或生成个人 MCP 令牌。生成时传 `name`，仅该次响应包含完整令牌 |
+| `DELETE` | `/api/auth/mcp-tokens/:id` | 会话 Cookie | 撤销自己的 MCP 令牌 |
 | `GET` | `/api/avatars/:id` | 否 | 获取用户自定义头像图片 |
 | `GET` | `/api/auth/github/start` | 否 | 发起 GitHub OAuth 登录或绑定跳转 |
 | `GET` | `/api/auth/github/callback` | 否 | GitHub OAuth 回调处理 |
@@ -39,13 +41,14 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | 方法 | 路径 | 登录 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/games` | 可选 | 查询已发布作品列表（支持 `q`、`category`、`tag`、`sort`、`feed`、`limit`、`offset`） |
-| `POST` | `/api/games` | 是 | 上传并创建作品（`multipart/form-data`，支持草稿或直接发布） |
+| `POST` | `/api/games` | 会话 Cookie 或 MCP 令牌 | 上传并创建作品（`multipart/form-data`，支持草稿或直接发布） |
 | `GET` | `/api/games/:slug` | 可选 | 获取单个已发布作品详情 |
 | `PATCH` | `/api/games/:slug` | 是（作者） | 更新已发布作品信息或包体 |
 | `DELETE` | `/api/games/:slug` | 是（作者） | 永久删除作品 |
 | `POST` | `/api/games/:slug/play` | 否 | 记录一次试玩计数并返回最新 `play_count` |
 | `GET` | `/api/my-games` | 是 | 获取当前创作者的全部作品（含草稿与已发布） |
-| `GET` / `PATCH` / `DELETE` | `/api/my-games/:id` | 是（作者） | 按作品 UUID 查看、更新或删除自己的作品（含草稿） |
+| `GET` / `DELETE` | `/api/my-games/:id` | 会话 Cookie（作者） | 按 UUID 查看或删除自己的作品（含草稿） |
+| `PATCH` | `/api/my-games/:id` | 会话 Cookie 或 MCP 令牌（作者） | 按 UUID 更新作品资料或包体（`multipart/form-data`） |
 | `GET` | `/api/my-games/:id/cover/:file` | 是（作者） | 获取自己草稿作品的私有封面图 |
 
 ## 游戏联机

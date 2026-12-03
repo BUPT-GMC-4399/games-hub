@@ -1,13 +1,13 @@
-# MCP 只读服务接入
+# MCP 服务接入
 
-Games Hub 内置了公开、只读的 **Model Context Protocol（MCP）** 服务，采用 **Streamable HTTP** 传输协议。你可以将其接入支持 MCP 的桌面端或 CLI AI 客户端，让助手直接检索站内已发布游戏并给出试玩链接。
+Games Hub 使用 **Streamable HTTP** 提供 MCP 服务。匿名客户端可以检索已发布作品和获取试玩链接。配置个人 MCP 令牌后，客户端还可以上传和编辑令牌所属账号的作品，包括草稿。
 
 ## 服务端点
 
-| 环境 | MCP URL | 鉴权要求 |
-| :--- | :--- | :--- |
-| 生产环境（示例） | `https://games.luty.tech/mcp` | 公开只读，无需登录 |
-| 本地后端直连 | `http://127.0.0.1:8080/mcp` | 公开只读，无需登录 |
+| 环境 | MCP URL |
+| :--- | :--- |
+| 生产环境（示例） | `https://games.luty.tech/mcp` |
+| 本地后端直连 | `http://127.0.0.1:8080/mcp` |
 
 ::: warning 安全访问约束
 - `/mcp` 端点会**拒绝携带 `Origin` 请求头的浏览器请求**，仅面向原生 MCP 客户端 / 命令行工具开放。
@@ -16,24 +16,27 @@ Games Hub 内置了公开、只读的 **Model Context Protocol（MCP）** 服务
 
 ## 客户端配置示例
 
-在支持 Streamable HTTP 的 MCP 客户端（如 Claude Code、Cursor、VS Code MCP 配置等）中填写远程 MCP 服务器地址即可：
+登录站点，进入「个人配置」的「MCP 令牌」区域。生成一个令牌并复制到客户端的 `Authorization` 请求头。完整令牌只在创建时展示，有效期 90 天，可在同一页面撤销。
 
 ```json
 {
   "mcpServers": {
     "games-hub": {
       "type": "streamable-http",
-      "url": "https://games.luty.tech/mcp"
+      "url": "https://games.luty.tech/mcp",
+      "headers": {
+        "Authorization": "Bearer <你的 MCP 令牌>"
+      }
     }
   }
 }
 ```
 
-本地调试后端时，将 `url` 替换为 `http://127.0.0.1:8080/mcp`。
+匿名访问可省略 `headers`。无效、过期或撤销的令牌会收到 HTTP `401`。本地调试时，将 `url` 替换为 `http://127.0.0.1:8080/mcp`。
 
-## 可用工具列表
+## 公开工具
 
-所有工具均声明 `read_only_hint = true`，仅查询已发布（`published`）的公开作品，不暴露草稿或用户私密数据。
+公开工具只查询已发布作品。
 
 ### `search_games`
 
@@ -98,9 +101,55 @@ Games Hub 内置了公开、只读的 **Model Context Protocol（MCP）** 服务
 }
 ```
 
-## 拼装完整试玩链接
+## 个人作品工具
 
-工具返回的 `play_page` 为相对路径（例如 `/play/neon-drift`）：
+| 工具 | 参数 | 用途 |
+| :--- | :--- | :--- |
+| `list_my_games` | 无 | 列出自己的草稿和已发布作品，返回作品 UUID |
+| `get_my_game` | `game_id` | 查询自己作品的标题、介绍、包体类型和当前发布状态 |
+| `upload_game` | `title` 及下表中的可选字段 | 新建作品。默认保存为草稿 |
+| `update_my_game` | `game_id`、`changes` | 修改传入的字段，可以替换包体、更新封面和变更发布状态 |
+
+`upload_game` 直接接收作品字段。`update_my_game` 在 `changes` 对象中接收相同字段，省略的字段保留原值。
+
+| 字段 | 用途 |
+| :--- | :--- |
+| `title`、`slug`、`summary`、`description`、`category`、`tags` | 设置作品信息，`tags` 为逗号分隔的字符串 |
+| `html` 或 `zip_base64` | 上传单 HTML 源码或标准 Base64 编码的 ZIP，二选一，原文件最大 16 MiB |
+| `cover` 或 `remove_cover` | `cover` 传入 `filename` 和标准 Base64 编码的 `content_base64`，最大 5 MiB。用 `remove_cover: true` 移除封面 |
+| `status` | `draft` 或 `published`。发布时作品必须有可运行的包体 |
+
+例如，给已有作品替换包体并发布时，调用 `update_my_game` 并传入以下参数。
+
+```json
+{
+  "game_id": "00000000-0000-0000-0000-000000000001",
+  "changes": {
+    "html": "<!doctype html><title>示例游戏</title><p>游戏入口</p>",
+    "status": "published"
+  }
+}
+```
+
+### 上传较大的文件
+
+MCP JSON 请求体最大 32 MiB。更大的文件可用相同令牌调用 HTTP Multipart 接口。原文件上限为 HTML 40 MiB、ZIP 80 MiB、封面 5 MiB，包体使用与网页上传相同的校验规则。
+
+```bash
+# 新建草稿并上传
+curl https://games.luty.tech/api/games \
+  -H "Authorization: Bearer $GAMES_HUB_MCP_TOKEN" \
+  -F 'title=示例作品' -F 'status=draft' -F 'game_file=@dist.zip'
+
+# 替换已有作品包体
+curl -X PATCH "https://games.luty.tech/api/my-games/$GAME_ID" \
+  -H "Authorization: Bearer $GAMES_HUB_MCP_TOKEN" \
+  -F 'game_file=@dist.zip'
+```
+
+## 拼装完整页面链接
+
+工具返回的 `manage_page` 和 `play_page` 都是相对路径。草稿的 `play_page` 为 `null`。
 
 - **生产环境**：与 MCP 地址的协议和域名拼接即可，例如 `https://games.luty.tech/play/neon-drift`。
 - **本地开发**：若前端运行在 Vite 开发服务器下，请拼接到 Vite 地址 `http://127.0.0.1:5173/play/neon-drift`。

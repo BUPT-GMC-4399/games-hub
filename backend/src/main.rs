@@ -4,6 +4,7 @@ mod error;
 mod games;
 mod github_games;
 mod mcp;
+mod mcp_tokens;
 mod multiplayer;
 mod oauth;
 mod seed;
@@ -310,7 +311,7 @@ async fn main() -> Result<()> {
     let app = Route::new()
         .at(
             "/mcp",
-            mcp::endpoint(state.db.clone(), env::var("MCP_ALLOWED_HOST").ok().as_deref()),
+            mcp::endpoint(state.clone(), env::var("MCP_ALLOWED_HOST").ok().as_deref()),
         )
         .at("/api/health", get(health))
         .at("/api/auth/config", get(oauth::public_auth_config))
@@ -320,6 +321,8 @@ async fn main() -> Result<()> {
         .at("/api/auth/me", get(auth::me).patch(auth::update_me))
         .at("/api/auth/password", get(auth::password_status).patch(auth::change_password))
         .at("/api/auth/avatar", put(avatar::upload).delete(avatar::remove))
+        .at("/api/auth/mcp-tokens", get(mcp_tokens::list).post(mcp_tokens::create))
+        .at("/api/auth/mcp-tokens/:id", delete(mcp_tokens::revoke))
         .at("/api/avatars/:id", get(avatar::get))
         .at("/api/dashboard", get(social::dashboard))
         .at("/api/auth/github/start", get(oauth::github_start))

@@ -186,6 +186,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const GAME_UPLOAD_LIMITS_MIB = { html: 40, zip: 80, cover: 5 } as const;
 
+export interface McpToken {
+  id: string;
+  name: string;
+  expires_at: string;
+}
+
 export type GameSaveProgress =
   | { stage: 'preparing' }
   | { stage: 'uploading'; percent?: number }
@@ -280,6 +286,15 @@ export const api = {
       body: png,
     }),
   removeAvatar: () => request<UserPublic>('/api/auth/avatar', { method: 'DELETE' }),
+  listMcpTokens: () => request<McpToken[]>('/api/auth/mcp-tokens'),
+  createMcpToken: (name: string) =>
+    request<{ info: McpToken; token: string }>('/api/auth/mcp-tokens', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }),
+  revokeMcpToken: (id: string) =>
+    request<void>(`/api/auth/mcp-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   passwordStatus: () => request<PasswordStatus>('/api/auth/password'),
   changePassword: (payload: { current_password?: string; new_password: string }) =>
     request<void>('/api/auth/password', {
