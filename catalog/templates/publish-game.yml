@@ -1,0 +1,217 @@
+# Games Hub 子仓库标准发布工作流模板
+# 请复制到游戏子仓库的 .github/workflows/publish-game.yml，并按需调整构建命令与产物目录。
+# 工作流职责：
+#   1. 校验子仓库根目录 games-hub.json 契约字段；
+#   2. 构建前端/游戏静态产物并校验入口文件与体积、文件数、符号链接安全边界；
+#   3. 打包标准 dist.zip 并计算 SHA-256（生成 dist.zip.sha256 与带制品校验信息的 games-hub.json）；
+#   4. 创建 GitHub Release 并上传资产，供 Games Hub 主站按需校验拉取解压落盘。
+
+name: Publish Game Bundle to Games Hub
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (defaults to current tag or dev-<sha>)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-game-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '22'
+  # 静态产物输出目录：前端构建工具项目通常为 dist；纯静态项目可改为 . 或 public
+  BUILD_DIR: 'dist'
+  # 打包体积上限（默认 60 MiB，兼容主站 GitHub Release 导入与 ZIP 80 MiB 限制）
+  MAX_ZIP_BYTES: '62914560'
+  MAX_ZIP_FILES: '1000'
+
+jobs:
+  build-and-release:
+    name: Build, verify & release dist.zip
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          short_sha="$(git rev-parse --short=7 HEAD)"
+          if [ -n "${INPUT_TAG}" ]; then
+            release_tag="${INPUT_TAG}"
+          elif [ "${REF_TYPE}" = "tag" ]; then
+            release_tag="${REF_NAME}"
+          else
+            release_tag="dev-${short_sha}"
+          fi
+          echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate games-hub.json manifest
+        id: manifest
+        run: |
+          set -euo pipefail
+          if [ ! -f games-hub.json ]; then
+            echo "::error::Missing games-hub.json at repository root."
+            exit 1
+          fi
+
+          jq -e '
+            (.slug | type == "string" and test("^[a-z0-9]+(-[a-z0-9]+)*$") and length <= 60) and
+            (.title | type == "string" and length >= 1 and length <= 80) and
+            (.version | type == "string" and length >= 5) and
+            (.entry | type == "string" and test("\\.(html|htm)$")) and
+            (.source_type | IN("git_submodule", "git_external", "upload"))
+          ' games-hub.json >/dev/null
+
+          slug="$(jq -r '.slug' games-hub.json)"
+          entry="$(jq -r '.entry' games-hub.json)"
+          version="$(jq -r '.version' games-hub.json)"
+
+          case "${entry}" in
+            /*|*..*)
+              echo "::error::Invalid entry path '${entry}': must be a safe relative path."
+              exit 1
+              ;;
+          esac
+
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ steps.meta.outputs.release_tag }}" != "v${version}" ]; then
+            echo "::warning::Tag '${{ steps.meta.outputs.release_tag }}' does not match games-hub.json version 'v${version}'."
+          fi
+
+          echo "slug=${slug}" >> "$GITHUB_OUTPUT"
+          echo "entry=${entry}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js (when package.json exists)
+        if: hashFiles('package.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+
+      - name: Build game assets
+        run: |
+          set -euo pipefail
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then
+              npm ci --no-audit --no-fund
+            else
+              npm install --no-audit --no-fund
+            fi
+            npm run build
+          else
+            echo "No package.json detected; skipping Node build and packaging '${BUILD_DIR}' directly."
+          fi
+
+      - name: Verify bundle boundaries and create dist.zip
+        id: package
+        env:
+          ENTRY_FILE: ${{ steps.manifest.outputs.entry }}
+        run: |
+          set -euo pipefail
+          if [ ! -d "${BUILD_DIR}" ]; then
+            echo "::error::Build directory '${BUILD_DIR}' not found."
+            exit 1
+          fi
+
+          if [ ! -f "${BUILD_DIR}/${ENTRY_FILE}" ]; then
+            echo "::error::Entry file '${ENTRY_FILE}' not found inside '${BUILD_DIR}/'."
+            exit 1
+          fi
+
+          if find "${BUILD_DIR}" -type l | grep -q .; then
+            echo "::error::Symlinks are forbidden inside game bundles."
+            exit 1
+          fi
+
+          file_count="$(find "${BUILD_DIR}" -type f ! -path '*/.git/*' ! -path '*/__MACOSX/*' | wc -l | tr -d ' ')"
+          if [ "${file_count}" -eq 0 ] || [ "${file_count}" -gt "${MAX_ZIP_FILES}" ]; then
+            echo "::error::File count (${file_count}) must be between 1 and ${MAX_ZIP_FILES}."
+            exit 1
+          fi
+
+          rm -rf /tmp/ghub-bundle
+          mkdir -p /tmp/ghub-bundle
+          (
+            cd "${BUILD_DIR}"
+            zip -r -9 /tmp/ghub-bundle/dist.zip . \
+              -x '*.git*' '.github/*' '__MACOSX/*' '*.DS_Store'
+          )
+
+          zip_size="$(wc -c < /tmp/ghub-bundle/dist.zip | tr -d ' ')"
+          if [ "${zip_size}" -le 0 ] || [ "${zip_size}" -gt "${MAX_ZIP_BYTES}" ]; then
+            echo "::error::dist.zip size (${zip_size} bytes) exceeds limit (${MAX_ZIP_BYTES} bytes)."
+            exit 1
+          fi
+
+          sha256="$(sha256sum /tmp/ghub-bundle/dist.zip | awk '{print $1}')"
+          printf '%s  dist.zip\n' "${sha256}" > /tmp/ghub-bundle/dist.zip.sha256
+
+          echo "zip_size=${zip_size}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${sha256}" >> "$GITHUB_OUTPUT"
+          echo "Packaged dist.zip (${zip_size} bytes, ${file_count} files), sha256=${sha256}"
+
+      - name: Render release-resolved games-hub.json asset
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+          ZIP_SIZE: ${{ steps.package.outputs.zip_size }}
+          GIT_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          artifact_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/dist.zip"
+          download_url="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
+
+          jq \
+            --arg artifact_url "${artifact_url}" \
+            --arg sha256 "${SHA256}" \
+            --arg download_url "${download_url}" \
+            --arg git_ref "${GIT_REF}" \
+            --argjson size "${ZIP_SIZE}" \
+            '. + {
+              artifact_url: $artifact_url,
+              sha256: $sha256,
+              artifact_size_bytes: $size,
+              download_url: $download_url,
+              git_ref: $git_ref
+            }' games-hub.json > /tmp/ghub-bundle/games-hub.json
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag' || inputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: "${{ steps.manifest.outputs.slug }} ${{ steps.meta.outputs.release_tag }}"
+          generate_release_notes: true
+          files: |
+            /tmp/ghub-bundle/dist.zip
+            /tmp/ghub-bundle/dist.zip.sha256
+            /tmp/ghub-bundle/games-hub.json
+
+      # 可选：待主站接入 T-105 Webhook / 同步接口后，可在此通知主站热更新单个游戏
+      # - name: Notify Games Hub sync endpoint
+      #   if: github.ref_type == 'tag' && vars.GAMES_HUB_SYNC_URL != ''
+      #   env:
+      #     SYNC_TOKEN: ${{ secrets.GAMES_HUB_SYNC_TOKEN }}
+      #   run: |
+      #     curl -fsS -X POST "${{ vars.GAMES_HUB_SYNC_URL }}/api/games/${{ steps.manifest.outputs.slug }}/sync" \
+      #       -H "Authorization: Bearer ${SYNC_TOKEN}" \
+      #       -H "Content-Type: application/json" \
+      #       -d "{\"tag\":\"${{ steps.meta.outputs.release_tag }}\",\"sha256\":\"${{ steps.package.outputs.sha256 }}\"}"

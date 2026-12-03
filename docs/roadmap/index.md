@@ -1,4 +1,4 @@
----
+﻿---
 title: 演进路线图与多人改造 Todolist
 ---
 
@@ -89,7 +89,7 @@ title: 演进路线图与多人改造 Todolist
 | `T-101` | 新增 `game_releases` 版本表与一键回滚能力 | P0 | `backend` `frontend` | 无 | 待认领 | - | - |
 | `T-102` | 旧 `bundle_id` 宽限期延迟回收与孤儿文件 GC | P0 | `backend` | `T-101` | 待认领 | - | - |
 | `T-103` | 区分 `source_type`（本地上传 vs Git 仓库）与下载链接展示 | P0 | `backend` `frontend` | `T-101` | 待认领 | - | - |
-| `T-104` | 建立 `catalog/` Submodule 清单规范与 `games-hub.json` 契约 | P0 | `docs` `deploy` | 无 | 待认领 | - | - |
+| `T-104` | 建立 `catalog/` Submodule 清单规范与 `games-hub.json` 契约 | P0 | `docs` `deploy` | 无 | 已完成 | @hiki-long | - |
 | `T-105` | 单游戏异步拉取 ZIP 同步引擎与 GitHub Webhook 热更新接口 | P0 | `backend` | `T-103` `T-104` | 待认领 | - | - |
 | `T-106` | 不可变静态资源强缓存（`immutable`）与传输优化 | P1 | `backend` | `T-101` | 待认领 | - | - |
 
@@ -220,4 +220,5 @@ title: 演进路线图与多人改造 Todolist
 
 | 日期 | 贡献者 | 任务 ID | 具体做了什么（变更摘要与进展） | 关联 PR |
 | :--- | :--- | :---: | :--- | :---: |
+| 2026-12-03 | @hiki-long | T-104 | 新增 `catalog/registry.json` 初始清单、`catalog/schemas/games-hub.schema.json` 与 `catalog/schemas/registry.schema.json` 标准 JSON Schema、`catalog/templates/publish-game.yml` 子仓库 Release 构建模板，以及 `docs/guide/catalog-and-submodule.md` 中文指南并接入文档侧边栏 | 待创建 |
 | 2026-12-03 | 初始规划 | - | 完成 Games Hub 现状架构诊断，制定 4 个 Milestone 共 24 项多人改造 Todolist 与协作更新规范，接入文档站导航 | 待创建 |
