@@ -2,6 +2,7 @@ mod auth;
 mod avatar;
 mod error;
 mod games;
+mod github_games;
 mod mcp;
 mod multiplayer;
 mod oauth;
@@ -294,6 +295,7 @@ async fn main() -> Result<()> {
     let state = AppState {
         db,
         http,
+        github_games: Arc::new(github_games::GithubGames::new()?),
         cfg: Arc::new(AppConfig {
             data_dir,
             frontend_dir,
@@ -303,6 +305,7 @@ async fn main() -> Result<()> {
     };
 
     seed::seed_if_empty(&state).await?;
+    tokio::spawn(github_games::maintain(state.clone()));
 
     let app = Route::new()
         .at(
@@ -334,6 +337,18 @@ async fn main() -> Result<()> {
             get(games::list_games).post(games::upload_game),
         )
         .at("/api/my-games", get(games::list_my_games))
+        .at(
+            "/api/github/game-repository",
+            get(github_games::get_repository)
+                .put(github_games::bind_repository)
+                .delete(github_games::unbind_repository),
+        )
+        .at("/api/github/game-repository/assets", get(github_games::release_assets))
+        .at(
+            "/api/my-games/:id/github-release",
+            get(github_games::versions).post(github_games::import_release),
+        )
+        .at("/api/my-games/:id/rollback", post(github_games::rollback))
         .at(
             "/api/my-games/:id",
             get(games::get_my_game)
