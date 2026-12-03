@@ -36,7 +36,7 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
           <h1 className="font-heading text-2xl font-bold text-white sm:text-3xl">我的看板</h1>
           <p className="mt-1 break-words text-sm text-slate-400">{user.display_name} · @{user.username}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
           <button type="button" onClick={() => onNavigate('/settings')} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-violet-300/20 bg-[#17162C] px-3 text-sm text-slate-200 hover:bg-[#211E3D]">
             <Settings className="h-4 w-4" aria-hidden="true" /> 个人配置
           </button>
@@ -60,10 +60,10 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
         <p role="status" className="mt-6 text-sm text-slate-300">正在加载作品…</p>
       ) : (
         <>
-          <dl className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <dl className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
             {stats.map(({ icon: Icon, label, value }) => (
-              <div key={label} className="rounded-2xl border border-violet-300/15 bg-[#151428] p-4">
-                <dt className="flex items-center gap-2 text-sm text-slate-300">
+              <div key={label} className="min-w-0 rounded-2xl border border-violet-300/15 bg-[#151428] p-3 sm:p-4">
+                <dt className="flex items-start gap-2 text-xs leading-5 text-slate-300 sm:text-sm">
                   <Icon className="h-4 w-4 shrink-0 text-violet-300" aria-hidden="true" /> {label}
                 </dt>
                 <dd className="mt-2 break-all font-mono-num text-2xl font-semibold text-white">{value.toLocaleString('zh-CN')}</dd>

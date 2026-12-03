@@ -16,7 +16,7 @@ const panelClass = 'rounded-2xl border border-violet-300/18 bg-[#151428]';
 const actionClass = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400 disabled:cursor-not-allowed disabled:opacity-50';
 const primaryClass = `${actionClass} bg-violet-600 text-white hover:bg-violet-700`;
 const secondaryClass = `${actionClass} border border-violet-300/25 bg-[#141326] text-slate-100 hover:border-violet-400/60`;
-const inputClass = 'min-h-11 w-full min-w-0 rounded-xl border border-violet-300/25 bg-[#0D0D1D] px-3 py-2 text-sm text-slate-100 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/35';
+const inputClass = 'min-h-11 w-full min-w-0 rounded-xl border border-violet-300/25 bg-[#0D0D1D] px-3 py-2 text-base text-slate-100 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/35 sm:text-sm';
 const labelClass = 'grid min-w-0 gap-1.5 text-sm font-medium text-slate-200';
 const hintClass = 'text-sm font-normal leading-relaxed text-slate-400';
 const fileClass = `${inputClass} cursor-pointer file:mr-3 file:rounded-md file:border-0 file:bg-violet-400/15 file:px-2.5 file:py-1 file:font-medium file:text-violet-200`;
@@ -47,7 +47,7 @@ export function GameManagementPage({
   gameKey, user, authReady, onNavigate, onOpenAuth, onSaved, onDeleted,
 }: GameManagementPageProps) {
   return (
-    <main className="mx-auto min-h-[65vh] max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+    <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
       {!authReady ? (
         <p role="status" className={hintClass}>正在加载…</p>
       ) : !user ? (
@@ -101,7 +101,7 @@ function MyGames({ onNavigate }: Pick<GameManagementPageProps, 'onNavigate'>) {
                 onClick={() => onNavigate(`${gamesPath}/${game.id}`)}
                 className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-3 text-left transition hover:bg-violet-400/10 focus-visible:outline-2 focus-visible:outline-violet-400 sm:gap-4 sm:p-4"
               >
-                <span className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-violet-400/10 text-violet-300 sm:h-14 sm:w-24">
+                <span className="hidden h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-violet-400/10 text-violet-300 min-[360px]:flex sm:h-14 sm:w-24">
                   {game.cover_url ? (
                     <img src={game.cover_url} alt="" loading="lazy" className="h-full w-full object-cover" />
                   ) : (
@@ -109,7 +109,7 @@ function MyGames({ onNavigate }: Pick<GameManagementPageProps, 'onNavigate'>) {
                   )}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold text-white">{game.title}</span>
+                  <span className="block line-clamp-2 font-semibold text-white">{game.title}</span>
                   <span className="mt-1 block truncate text-sm text-slate-400">/play/{game.slug}</span>
                 </span>
                 <GameStatusLabel status={game.status} />
@@ -303,7 +303,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
           </div>
         </section>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <section aria-labelledby="game-publish" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
             <h2 id="game-publish" className="font-heading text-lg font-semibold text-white">发布设置</h2>
             <label className={labelClass}>

@@ -26,6 +26,8 @@ export function ProfilePage({
   const [tab, setTab] = useState<'games' | 'liked'>('games');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [followError, setFollowError] = useState('');
+  const [followPending, setFollowPending] = useState(false);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -48,23 +50,33 @@ export function ProfilePage({
   }, [username, refreshKey]);
 
   async function handleFollow() {
-    if (!profile) return;
+    if (!profile || followPending) return;
     if (!viewer) {
       onOpenAuth('login');
       return;
     }
-    const res = await api.toggleFollow(profile.user.username);
-    setProfile({
-      ...profile,
-      is_following: res.following,
-      follower_count: res.follower_count,
-    });
+    setFollowPending(true);
+    setFollowError('');
+    try {
+      const res = await api.toggleFollow(profile.user.username);
+      setProfile((current) => current && ({
+        ...current,
+        is_following: res.following,
+        follower_count: res.follower_count,
+      }));
+    } catch {
+      setFollowError('更新关注失败，请重试');
+    } finally {
+      setFollowPending(false);
+    }
   }
 
   if (loading) {
     return (
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        <div className="h-44 animate-pulse rounded-3xl bg-[#151428]" />
+        <div role="status" className="h-44 animate-pulse rounded-3xl bg-[#151428]">
+          <span className="sr-only">正在加载创作者主页…</span>
+        </div>
       </main>
     );
   }
@@ -72,7 +84,7 @@ export function ProfilePage({
   if (error || !profile) {
     return (
       <main className="mx-auto max-w-3xl px-4 py-16 text-center">
-        <p className="text-rose-300">{error || '未找到该创作者'}</p>
+        <p role="alert" className="text-rose-300">{error || '未找到该创作者'}</p>
         <button
           type="button"
           onClick={() => onNavigate('/')}
@@ -99,11 +111,11 @@ export function ProfilePage({
         返回广场
       </button>
 
-      <section className="rounded-3xl border border-violet-300/18 bg-gradient-to-br from-[#171530] to-[#121124] p-6">
+      <section className="rounded-3xl border border-violet-300/18 bg-gradient-to-br from-[#171530] to-[#121124] p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-5">
-          <div className="flex items-start gap-4">
+          <div className="flex min-w-0 items-start gap-3 sm:gap-4">
             <Avatar name={profile.user.display_name} hue={profile.user.avatar_hue} src={avatarUrl(profile.user.id, profile.user.avatar_version)} size="lg" />
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="font-heading text-2xl font-bold text-white">
                   {profile.user.display_name}
@@ -152,7 +164,9 @@ export function ProfilePage({
               <button
                 type="button"
                 onClick={handleFollow}
-                className={`inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition ${
+                aria-pressed={profile.is_following}
+                disabled={followPending}
+                className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition disabled:opacity-60 ${
                   profile.is_following
                     ? 'border border-violet-300/25 bg-[#1D1B36] text-slate-200 hover:border-rose-400/50'
                     : 'bg-gradient-to-r from-violet-600 to-rose-500 text-white hover:brightness-110'
@@ -174,7 +188,8 @@ export function ProfilePage({
           </div>
         </div>
 
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
+        {followError && <p role="alert" className="mt-3 text-sm text-rose-300">{followError}</p>}
+        <dl className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-5 sm:gap-3">
           {[
             { label: '发布作品', value: profile.game_count, icon: Plus },
             { label: '累计游玩', value: profile.total_plays, icon: Play },
@@ -186,19 +201,20 @@ export function ProfilePage({
               key={stat.label}
               className="rounded-2xl border border-violet-300/12 bg-[#0F0F22]/80 px-4 py-3"
             >
-              <div className="text-[11px] text-slate-400">{stat.label}</div>
-              <div className="mt-1 font-heading text-xl font-bold text-white font-mono-num">
+              <dt className="text-xs text-slate-400">{stat.label}</dt>
+              <dd className="mt-1 font-heading text-xl font-bold text-white font-mono-num">
                 {stat.value}
-              </div>
+              </dd>
             </div>
           ))}
-        </div>
+        </dl>
       </section>
 
-      <div className="mt-6 flex items-center gap-2">
+      <div className="mt-6 flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => setTab('games')}
+          aria-pressed={tab === 'games'}
           className={`h-10 cursor-pointer rounded-xl px-4 text-sm font-semibold transition ${
             tab === 'games'
               ? 'bg-violet-600 text-white'
@@ -210,6 +226,7 @@ export function ProfilePage({
         <button
           type="button"
           onClick={() => setTab('liked')}
+          aria-pressed={tab === 'liked'}
           className={`h-10 cursor-pointer rounded-xl px-4 text-sm font-semibold transition ${
             tab === 'liked'
               ? 'bg-rose-500 text-white'

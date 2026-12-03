@@ -28,7 +28,7 @@ use poem::{
 };
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tracing_subscriber::EnvFilter;
 
 use crate::state::{AppConfig, AppState};
@@ -203,22 +203,25 @@ async fn serve_spa(Data(state): Data<&AppState>, req: &Request) -> Response {
 }
 
 async fn run_healthcheck(port: u16) -> Result<()> {
-    let mut stream = tokio::time::timeout(
-        Duration::from_secs(3),
-        tokio::net::TcpStream::connect(("127.0.0.1", port)),
-    )
-    .await
-    .context("healthcheck connect timeout")??;
-
     const REQ: &[u8] = b"GET /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-    stream.write_all(REQ).await?;
-    let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).await?;
-    let resp = String::from_utf8_lossy(&buf);
-    if resp.starts_with("HTTP/1.1 200") || resp.starts_with("HTTP/1.0 200") {
+    let status_line = tokio::time::timeout(Duration::from_secs(3), async {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+        stream.write_all(REQ).await?;
+        let mut line = String::new();
+        BufReader::new(stream)
+            .take(512)
+            .read_line(&mut line)
+            .await?;
+        Ok::<_, std::io::Error>(line)
+    })
+    .await
+    .context("healthcheck request timed out")??;
+
+    let mut fields = status_line.split_ascii_whitespace();
+    if matches!(fields.next(), Some("HTTP/1.1" | "HTTP/1.0")) && fields.next() == Some("200") {
         Ok(())
     } else {
-        anyhow::bail!("unhealthy response: {}", resp.lines().next().unwrap_or(""))
+        anyhow::bail!("unhealthy response: {}", status_line.trim_end())
     }
 }
 

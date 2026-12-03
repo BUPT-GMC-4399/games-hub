@@ -14,7 +14,7 @@ interface SettingsPageProps {
 }
 
 const panel = 'rounded-2xl border border-violet-300/15 bg-[#151428] p-4 sm:p-6';
-const field = 'mt-1.5 w-full rounded-xl border border-violet-300/20 bg-[#0D0D1D] px-3 py-2.5 text-sm text-slate-100 focus-visible:outline-2 focus-visible:outline-violet-400';
+const field = 'mt-1.5 min-h-11 w-full rounded-xl border border-violet-300/20 bg-[#0D0D1D] px-3 py-2.5 text-base text-slate-100 focus-visible:outline-2 focus-visible:outline-violet-400 sm:text-sm';
 const button = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-violet-300/25 bg-[#1D1B36] px-4 py-2 text-sm font-medium text-slate-100 hover:bg-[#272446] focus-visible:outline-2 focus-visible:outline-violet-400 disabled:cursor-not-allowed disabled:opacity-60';
 const primary = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-500 focus-visible:outline-2 focus-visible:outline-violet-300 disabled:cursor-not-allowed disabled:opacity-60';
 
@@ -82,13 +82,13 @@ function ProfileSettings({ user, onUserUpdated }: Pick<SettingsPageProps, 'user'
   return (
     <section className={panel} aria-labelledby="profile-settings">
       <h2 id="profile-settings" className="font-heading text-lg font-semibold text-white">头像与资料</h2>
-      <div className="my-5 flex flex-wrap items-center gap-4 border-b border-violet-300/12 pb-5">
+      <div className="my-5 flex flex-wrap items-center gap-3 border-b border-violet-300/12 pb-5 sm:gap-4">
         <Avatar name={user.display_name} hue={user.avatar_hue} src={avatarUrl(user.id, user.avatar_version)} size="lg" />
         <div className="min-w-0">
           <p className="break-words font-semibold text-white">{user.display_name}</p>
           <p className="text-sm text-slate-400">@{user.username}</p>
         </div>
-        <div className="flex flex-wrap gap-2 sm:ml-auto">
+        <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
           <label className={`${button} focus-within:outline-2 focus-within:outline-violet-400 ${busy ? 'pointer-events-none opacity-60' : ''}`}>
             <ImagePlus className="h-4 w-4" aria-hidden="true" />
             上传头像
@@ -231,6 +231,7 @@ export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPa
           {security && !security.has_password ? '设置密码' : '修改密码'}
         </h2>
         <p className="mt-2 text-sm text-slate-300">保存新密码后，所有设备需要重新登录。</p>
+        {!security && !securityError && <p role="status" className="mt-4 text-sm text-slate-300">正在加载密码状态…</p>}
         {security && (security.has_password || security.github_verified) && (
           <form onSubmit={changePassword} className="mt-4 space-y-4">
             {!security.github_verified && (

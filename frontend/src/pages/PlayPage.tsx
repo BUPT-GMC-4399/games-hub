@@ -50,6 +50,8 @@ export function PlayPage({
   const [iframeKey, setIframeKey] = useState(0);
   const [theater, setTheater] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [pendingAction, setPendingAction] = useState(false);
+  const [actionError, setActionError] = useState('');
   const stageRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const countedSlugRef = useRef<string | null>(null);
@@ -122,42 +124,58 @@ export function PlayPage({
   }, [slug, gameSlug, iframeKey]);
 
   async function handleLike() {
-    if (!game) return;
+    if (!game || pendingAction) return;
     if (!user) {
       onOpenAuth('login');
       return;
     }
+    setPendingAction(true);
+    setActionError('');
     try {
       const res = await api.toggleLike(game.slug);
-      setGame({ ...game, liked_by_me: res.liked, like_count: res.like_count });
+      setGame((current) => current && { ...current, liked_by_me: res.liked, like_count: res.like_count });
     } catch {
-      // ignore transient error
+      setActionError('更新点赞失败，请重试');
+    } finally {
+      setPendingAction(false);
     }
   }
 
   async function handleFollow() {
-    if (!game) return;
+    if (!game || pendingAction) return;
     if (!user) {
       onOpenAuth('login');
       return;
     }
+    setPendingAction(true);
+    setActionError('');
     try {
       const res = await api.toggleFollow(game.author_username);
-      setGame({
-        ...game,
+      setGame((current) => current && ({
+        ...current,
         author_followed_by_me: res.following,
         author_follower_count: res.follower_count,
-      });
+      }));
     } catch {
-      // ignore
+      setActionError('更新关注失败，请重试');
+    } finally {
+      setPendingAction(false);
     }
   }
 
   async function handleDeleteGame() {
-    if (!game) return;
+    if (!game || pendingAction) return;
     if (!window.confirm(`确定永久删除作品「${game.title}」吗？此操作不可撤销。`)) return;
-    await api.deleteGame(game.slug);
-    onNavigate('/');
+    setPendingAction(true);
+    setActionError('');
+    try {
+      await api.deleteGame(game.slug);
+      onNavigate('/');
+    } catch {
+      setActionError('删除作品失败，请重试');
+    } finally {
+      setPendingAction(false);
+    }
   }
 
   function handleFullscreen() {
@@ -182,7 +200,9 @@ export function PlayPage({
   if (!game && !error) {
     return (
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        <div className="aspect-video w-full animate-pulse rounded-2xl bg-[#151428]" />
+        <div role="status" className="aspect-video w-full animate-pulse rounded-2xl bg-[#151428]">
+          <span className="sr-only">正在加载游戏…</span>
+        </div>
       </main>
     );
   }
@@ -190,7 +210,7 @@ export function PlayPage({
   if (error || !game) {
     return (
       <main className="mx-auto max-w-3xl px-4 py-16 text-center">
-        <p className="text-rose-300">{error || '未找到该游戏作品'}</p>
+        <p role="alert" className="text-rose-300">{error || '未找到该游戏作品'}</p>
         <button
           type="button"
           onClick={() => onNavigate('/')}
@@ -208,7 +228,7 @@ export function PlayPage({
 
   return (
     <main className={`mx-auto px-4 pb-16 pt-5 sm:px-6 ${theater ? 'max-w-[1440px]' : 'max-w-6xl'}`}>
-      <div className="mb-3 flex items-center justify-between gap-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => onNavigate('/')}
@@ -218,7 +238,7 @@ export function PlayPage({
           返回广场
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setIframeKey((k) => k + 1)}
@@ -258,15 +278,16 @@ export function PlayPage({
           sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"
           allow="fullscreen; gamepad"
           className={`block w-full border-0 bg-black ${
-            theater ? 'h-[78vh]' : 'aspect-video min-h-[380px] max-h-[74vh]'
+            theater ? 'h-[78dvh]' : 'aspect-video min-h-[min(15rem,55dvh)] max-h-[74dvh] sm:min-h-[min(23.75rem,65dvh)]'
           }`}
         />
       </div>
 
       {/* Title, Actions, Creator & Comments */}
+      {actionError && <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{actionError}</p>}
       <div className="mt-6 grid gap-6 lg:grid-cols-12">
-        <div className="space-y-6 lg:col-span-8">
-          <div className="rounded-2xl border border-violet-300/14 bg-[#151428] p-5">
+        <div className="min-w-0 space-y-6 lg:col-span-8">
+          <div className="rounded-2xl border border-violet-300/14 bg-[#151428] p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -299,6 +320,9 @@ export function PlayPage({
                 <button
                   type="button"
                   onClick={handleLike}
+                  aria-label={`点赞 (${game.like_count})`}
+                  aria-pressed={game.liked_by_me}
+                  disabled={pendingAction}
                   className={`inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 text-sm font-semibold transition font-mono-num ${
                     game.liked_by_me
                       ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
@@ -348,6 +372,7 @@ export function PlayPage({
                     <button
                       type="button"
                       onClick={handleDeleteGame}
+                    disabled={pendingAction}
                       aria-label="删除作品"
                       className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
                     >
@@ -425,6 +450,8 @@ export function PlayPage({
                 <button
                   type="button"
                   onClick={handleFollow}
+                  aria-pressed={game.author_followed_by_me}
+                  disabled={pendingAction}
                   className={`inline-flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition ${
                     game.author_followed_by_me
                       ? 'border border-violet-300/25 bg-[#1D1B36] text-slate-200 hover:border-rose-400/50'

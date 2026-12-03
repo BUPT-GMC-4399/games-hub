@@ -20,7 +20,24 @@ body {
   font-family: var(--font-body);
   background-color: var(--color-background);
   color: var(--color-foreground);
-  overflow-x: clip;
+}
+
+.ambient-bg > main {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:where(button, a, input, textarea, select, summary):focus-visible {
+  outline: 2px solid var(--color-secondary);
+  outline-offset: 2px;
+}
+
+@media (min-width: 40rem) and (min-height: 32rem) {
+  html {
+    scroll-padding-top: 4.5rem;
+  }
 }
 
 h1, h2, h3, .font-heading {

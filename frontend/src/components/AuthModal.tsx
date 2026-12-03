@@ -24,16 +24,20 @@ export function AuthModal({ initialMode, authConfig, onClose, onSuccess }: AuthM
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
     inputRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    return () => dialog?.close();
+  }, []);
+
+  function dismiss() {
+    dialogRef.current?.close();
+    onClose();
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -49,7 +53,7 @@ export function AuthModal({ initialMode, authConfig, onClose, onSuccess }: AuthM
             })
           : await api.login({ username, password });
       onSuccess(resp.user);
-      onClose();
+      dismiss();
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败');
     } finally {
@@ -58,27 +62,31 @@ export function AuthModal({ initialMode, authConfig, onClose, onSuccess }: AuthM
   }
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
       aria-labelledby="auth-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-2xl border border-violet-400/25 bg-[#151428] text-slate-100 shadow-2xl shadow-black/60 backdrop:bg-black/75 backdrop:backdrop-blur-sm"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) dismiss();
+      }}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!busy && e.target === e.currentTarget) dismiss();
       }}
     >
-      <div className="relative w-full max-w-md rounded-2xl border border-violet-400/25 bg-[#151428] p-6 shadow-2xl shadow-black/60">
+      <div className="relative p-4 sm:p-6">
         <button
           type="button"
-          onClick={onClose}
+          onClick={dismiss}
+          disabled={busy}
           aria-label="关闭窗口"
           className="absolute right-4 top-4 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-slate-400 transition hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
 
-        <div className="mb-5 flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-rose-500 text-white">
+        <div className="mb-5 flex items-center gap-3 pr-10">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-rose-500 text-white">
             <Gamepad2 className="h-5 w-5" aria-hidden="true" />
           </span>
           <div>
@@ -118,11 +126,13 @@ export function AuthModal({ initialMode, authConfig, onClose, onSuccess }: AuthM
             <button
               key={m}
               type="button"
+              aria-pressed={mode === m}
+              disabled={busy}
               onClick={() => {
                 setMode(m);
                 setError(null);
               }}
-              className={`h-9 cursor-pointer rounded-lg text-sm font-semibold transition ${
+              className={`min-h-11 cursor-pointer rounded-lg text-sm font-semibold transition ${
                 mode === m
                   ? 'bg-violet-600 text-white shadow'
                   : 'text-slate-400 hover:text-slate-100'
@@ -202,6 +212,6 @@ export function AuthModal({ initialMode, authConfig, onClose, onSuccess }: AuthM
           </button>
         </form>
       </div>
-    </div>
+    </dialog>
   );
 }

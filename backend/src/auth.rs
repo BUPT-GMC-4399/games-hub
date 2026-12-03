@@ -14,7 +14,7 @@ use poem::{
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, PgExecutor};
+use sqlx::{FromRow, PgExecutor, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
@@ -107,7 +107,7 @@ fn hash_token(token: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-async fn new_session<'e>(
+pub(crate) async fn new_session<'e>(
     state: &AppState,
     db: impl PgExecutor<'e>,
     user_id: Uuid,
@@ -164,12 +164,20 @@ fn clear_session_cookie(state: &AppState, jar: &CookieJar) {
 }
 
 /// First real registered user becomes admin automatically when no admin exists yet.
-pub(crate) async fn should_bootstrap_admin(state: &AppState) -> AppResult<bool> {
+pub(crate) async fn should_bootstrap_admin(tx: &mut Transaction<'_, Postgres>) -> AppResult<bool> {
+    lock_admin_roles(tx).await?;
     let has_admin: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE is_admin = TRUE)")
-            .fetch_one(&state.db)
+            .fetch_one(&mut **tx)
             .await?;
     Ok(!has_admin)
+}
+
+pub(crate) async fn lock_admin_roles(tx: &mut Transaction<'_, Postgres>) -> AppResult<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(319285104)")
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 pub async fn promote_env_admins(db: &sqlx::PgPool, raw_list: &str) -> anyhow::Result<()> {
@@ -248,7 +256,8 @@ pub async fn register(
     let password_hash = hash_password(req.password).await?;
     let user_id = Uuid::new_v4();
     let avatar_hue = (rand::random::<u16>() % 360) as i16;
-    let is_admin = should_bootstrap_admin(state).await?;
+    let mut tx = state.db.begin().await?;
+    let is_admin = should_bootstrap_admin(&mut tx).await?;
 
     let user = sqlx::query_as::<_, UserPublic>(
         "INSERT INTO users (id, username, display_name, password_hash, avatar_hue, is_admin)
@@ -261,7 +270,7 @@ pub async fn register(
     .bind(&password_hash)
     .bind(avatar_hue)
     .bind(is_admin)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|e| match e {
         sqlx::Error::Database(ref db_err) if db_err.code().as_deref() == Some("23505") => {
@@ -270,7 +279,9 @@ pub async fn register(
         other => AppError::from(other),
     })?;
 
-    create_session(state, jar, user.id).await?;
+    let cookie = new_session(state, &mut *tx, user.id).await?;
+    tx.commit().await?;
+    jar.add(cookie);
     Ok(Json(MeResp { user: Some(user) }))
 }
 

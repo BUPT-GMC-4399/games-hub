@@ -65,37 +65,39 @@ pub async fn toggle_like(
     PathParam(slug): PathParam<String>,
 ) -> AppResult<Json<LikeToggleResp>> {
     let user = require_user(state, jar).await?;
-    let game_id: Uuid =
-        sqlx::query_scalar("SELECT id FROM games WHERE slug = $1 AND status = 'published'")
-            .bind(&slug)
-            .fetch_optional(&state.db)
-            .await?
-            .ok_or_else(|| AppError::not_found("game not found"))?;
+    let mut tx = state.db.begin().await?;
+    // Keep the toggle and its count ordered with other changes to this game.
+    let game_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM games WHERE slug = $1 AND status = 'published' FOR NO KEY UPDATE",
+    )
+    .bind(&slug)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("game not found"))?;
 
     let deleted = sqlx::query("DELETE FROM game_likes WHERE user_id = $1 AND game_id = $2")
         .bind(user.id)
         .bind(game_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
 
     let liked = if deleted > 0 {
         false
     } else {
-        sqlx::query(
-            "INSERT INTO game_likes (user_id, game_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        )
-        .bind(user.id)
-        .bind(game_id)
-        .execute(&state.db)
-        .await?;
+        sqlx::query("INSERT INTO game_likes (user_id, game_id) VALUES ($1, $2)")
+            .bind(user.id)
+            .bind(game_id)
+            .execute(&mut *tx)
+            .await?;
         true
     };
 
     let like_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM game_likes WHERE game_id = $1")
         .bind(game_id)
-        .fetch_one(&state.db)
+        .fetch_one(&mut *tx)
         .await?;
+    tx.commit().await?;
 
     Ok(Json(LikeToggleResp { liked, like_count }))
 }
@@ -216,11 +218,13 @@ pub async fn toggle_follow(
     PathParam(username): PathParam<String>,
 ) -> AppResult<Json<FollowToggleResp>> {
     let viewer = require_user(state, jar).await?;
-    let target_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username = $1")
-        .bind(username.trim().to_ascii_lowercase())
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("user not found"))?;
+    let mut tx = state.db.begin().await?;
+    let target_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM users WHERE username = $1 FOR NO KEY UPDATE")
+            .bind(username.trim().to_ascii_lowercase())
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::not_found("user not found"))?;
 
     if target_id == viewer.id {
         return Err(AppError::bad_request("you cannot follow yourself"));
@@ -229,28 +233,27 @@ pub async fn toggle_follow(
     let deleted = sqlx::query("DELETE FROM follows WHERE follower_id = $1 AND followee_id = $2")
         .bind(viewer.id)
         .bind(target_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
 
     let following = if deleted > 0 {
         false
     } else {
-        sqlx::query(
-            "INSERT INTO follows (follower_id, followee_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        )
-        .bind(viewer.id)
-        .bind(target_id)
-        .execute(&state.db)
-        .await?;
+        sqlx::query("INSERT INTO follows (follower_id, followee_id) VALUES ($1, $2)")
+            .bind(viewer.id)
+            .bind(target_id)
+            .execute(&mut *tx)
+            .await?;
         true
     };
 
     let follower_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM follows WHERE followee_id = $1")
             .bind(target_id)
-            .fetch_one(&state.db)
+            .fetch_one(&mut *tx)
             .await?;
+    tx.commit().await?;
 
     Ok(Json(FollowToggleResp {
         following,
