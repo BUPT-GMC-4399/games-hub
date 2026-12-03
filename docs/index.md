@@ -6,7 +6,7 @@ titleTemplate: false
 hero:
   name: Games Hub
   text: 网页游戏共建站文档
-  tagline: 单文件 HTML 与多文件 ZIP 即传即玩、隔离沙盒运行、内置房间联机协议与只读 MCP 服务。
+  tagline: 单文件 HTML 与多文件 ZIP 即传即玩、隔离沙盒运行、内置房间联机协议与 MCP 作品管理。
   image:
     src: /logo.svg
     alt: Games Hub 标志
@@ -38,8 +38,8 @@ features:
     details: 通过 MessageChannel 换取一次性联机票据，接入 WebSocket 房间广播，无需自建服务器即可实现 2–4 人联机。
     link: /multiplayer/
     linkText: 接入联机协议
-  - title: 公开只读 MCP 服务
-    details: 在任意支持 Streamable HTTP 的 AI 工具中直连 /mcp，搜索已发布作品并获取站内试玩入口。
+  - title: MCP 作品管理
+    details: 通过 /mcp 搜索公开作品并获取试玩入口，或用个人令牌上传和编辑自己的作品。
     link: /mcp/
     linkText: 配置 MCP 客户端
   - title: 一体化轻量部署

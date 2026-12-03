@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, ImagePlus, KeyRound, LogOut } from 'lucide-react';
-import { api, avatarUrl, type PasswordStatus, type PublicAuthConfig, type UserPublic } from '../api';
+import { api, avatarUrl, type McpToken, type PasswordStatus, type PublicAuthConfig, type UserPublic } from '../api';
 import { GitHubIcon } from '../components/AuthModal';
 import { Avatar } from '../components/Navbar';
 
@@ -133,6 +133,113 @@ function ProfileSettings({ user, onUserUpdated }: Pick<SettingsPageProps, 'user'
   );
 }
 
+function McpTokenSettings() {
+  const [tokens, setTokens] = useState<McpToken[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState('');
+  const [created, setCreated] = useState<{ info: McpToken; token: string } | null>(null);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void api.listMcpTokens().then((list) => {
+      if (active) setTokens(list);
+    }).catch((error: Error) => {
+      if (active) setFeedback({ text: error.message, error: true });
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await api.createMcpToken(name.trim());
+      setTokens((list) => [result.info, ...list]);
+      setCreated(result);
+      setName('');
+      setFeedback({ text: 'MCP 令牌已生成' });
+    } catch (error) {
+      setFeedback({ text: (error as Error).message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke(id: string) {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await api.revokeMcpToken(id);
+      setTokens((list) => list.filter((token) => token.id !== id));
+      setCreated((previous) => previous?.info.id === id ? null : previous);
+      setFeedback({ text: 'MCP 令牌已撤销' });
+    } catch (error) {
+      setFeedback({ text: (error as Error).message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyToken(token: string) {
+    try {
+      await navigator.clipboard.writeText(token);
+      setFeedback({ text: '令牌已复制' });
+    } catch {
+      setFeedback({ text: '无法访问剪贴板，请手动复制令牌。', error: true });
+    }
+  }
+
+  return (
+    <section className={`${panel} space-y-4`} aria-labelledby="mcp-token-settings">
+      <div>
+        <h2 id="mcp-token-settings" className="font-heading text-lg font-semibold text-white">MCP 令牌</h2>
+        <p className="mt-2 text-sm text-slate-300">授权 MCP 客户端上传和编辑你的作品。令牌有效期为 90 天，可随时撤销。</p>
+        <a className="mt-2 inline-flex min-h-11 items-center text-sm text-violet-300 underline underline-offset-4" href="/docs/mcp/">查看 MCP 接入说明</a>
+      </div>
+      <form onSubmit={create} className="flex flex-wrap items-end gap-3">
+        <label className="block w-full text-sm text-slate-200 sm:flex-1">
+          令牌名称
+          <input className={field} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required />
+        </label>
+        <button type="submit" className={primary} disabled={loading || busy || !name.trim() || !!created}>生成令牌</button>
+      </form>
+      {created && (
+        <div className="space-y-2 rounded-xl border border-violet-300/20 p-3">
+          <p id="mcp-token-help" className="text-sm text-slate-300">完整令牌仅显示一次，请保存到 MCP 客户端的配置中。</p>
+          <input className={field} aria-label="新生成的 MCP 令牌" aria-describedby="mcp-token-help" readOnly value={created.token} onFocus={(e) => e.currentTarget.select()} />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={button} onClick={() => void copyToken(created.token)}>复制令牌</button>
+            <button type="button" className={button} onClick={() => setCreated(null)}>关闭令牌显示</button>
+          </div>
+        </div>
+      )}
+      {loading && <p role="status" className="text-sm text-slate-300">正在加载 MCP 令牌…</p>}
+      {tokens.length > 0 && (
+        <ul className="divide-y divide-violet-300/15">
+          {tokens.map((token) => {
+            const expiry = new Date(token.expires_at);
+            return (
+              <li key={token.id} className="flex items-center justify-between gap-3 py-2">
+                <div className="min-w-0">
+                  <p className="wrap-anywhere text-sm font-medium text-white">{token.name}</p>
+                  <p className="text-sm text-slate-300">{expiry.getTime() <= Date.now() ? '已过期' : `${expiry.toLocaleDateString('zh-CN')} 到期`}</p>
+                </div>
+                <button type="button" className={`${button} shrink-0`} disabled={busy} aria-label={`撤销 ${token.name}`} onClick={() => void revoke(token.id)}>撤销</button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <Result feedback={feedback} />
+    </section>
+  );
+}
+
 export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPasswordChanged, onLogout }: SettingsPageProps) {
   const [security, setSecurity] = useState<PasswordStatus | null>(null);
   const [securityError, setSecurityError] = useState<Feedback | null>(null);
@@ -260,6 +367,7 @@ export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPa
         )}
         <div className="mt-2"><Result feedback={securityError} /></div>
       </section>
+      <McpTokenSettings key={user.id} />
       <button type="button" className={button} onClick={onLogout}>
         <LogOut className="h-4 w-4" aria-hidden="true" /> 退出登录
       </button>

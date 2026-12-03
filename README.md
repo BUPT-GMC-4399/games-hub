@@ -153,12 +153,14 @@ games-hub/
 
 ## MCP 接入
 
-Games Hub 提供公开、只读的 MCP 服务。启动后端后，在 MCP 客户端选择 **Streamable HTTP**，填写 `http://127.0.0.1:8080/mcp`。部署后使用 `https://<站点域名>/mcp`。原生客户端可直接连接，无需登录。端点会拒绝带 `Origin` 的浏览器请求。
+Games Hub 的 **Streamable HTTP** MCP 支持匿名检索公开作品。要上传或编辑个人作品，在「个人配置」生成 MCP 令牌，并在客户端设置 `Authorization: Bearer <令牌>`。本地使用 `http://127.0.0.1:8080/mcp`，部署后使用 `https://<站点域名>/mcp`。完整参数见 [MCP 接入文档](docs/mcp/index.md)。
 
 | 工具 | 参数 | 返回 |
 | :--- | :--- | :--- |
 | `search_games` | 可选 `q`（关键词）、`category`、`limit`（默认 24，最多 60）、`offset` | 已发布作品及匹配总数 |
 | `get_game` | `slug`（作品标识，由搜索返回） | 单个已发布作品的介绍、作者和试玩页路径 |
+| `list_my_games` / `get_my_game` | 令牌，查看详情时传 `game_id` | 自己的作品列表或详情，包含草稿 |
+| `upload_game` / `update_my_game` | 令牌和作品字段，编辑时传 `game_id` | 上传 HTML、ZIP 和封面，编辑作品资料或变更发布状态 |
 
 将返回的 `play_page`（如 `/play/neon-drift`）与 MCP URL 的协议和域名（含端口）组合，即可打开站内试玩页。本地开发时在 Vite 地址 `http://127.0.0.1:5173` 下打开该路径。
 

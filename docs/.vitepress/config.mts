@@ -6,7 +6,7 @@ export default defineConfig({
   title: 'Games Hub 文档',
   titleTemplate: ':title · Games Hub 文档',
   description:
-    'Games Hub 网页游戏共建与试玩社区官方文档：作品上传规范、试玩沙盒边界、房间联机协议、MCP 只读服务与自托管部署。',
+    'Games Hub 网页游戏共建与试玩社区官方文档：作品上传规范、试玩沙盒边界、房间联机协议、MCP 服务与自托管部署。',
   cleanUrls: true,
   appearance: 'dark',
 
@@ -49,7 +49,7 @@ export default defineConfig({
         text: '扩展能力',
         items: [
           { text: '游戏房间联机协议', link: '/multiplayer/' },
-          { text: 'MCP 只读服务接入', link: '/mcp/' },
+          { text: 'MCP 服务接入', link: '/mcp/' },
         ],
       },
       {
