@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use crate::{
     auth::{
-        UserPublic, create_session, require_admin, require_user, session_hash,
-        should_bootstrap_admin, verify_current_password,
+        UserPublic, create_session, lock_admin_roles, new_session, require_admin, require_user,
+        session_hash, should_bootstrap_admin, verify_current_password,
     },
     error::{AppError, AppResult},
     state::AppState,
@@ -351,9 +351,7 @@ pub async fn update_user_role(
     let admin = require_admin(state, jar).await?;
     let mut tx = state.db.begin().await?;
     // Serialize role updates so concurrent demotions cannot remove every administrator.
-    sqlx::query("SELECT pg_advisory_xact_lock(319285104)")
-        .execute(&mut *tx)
-        .await?;
+    lock_admin_roles(&mut tx).await?;
     let still_admin: bool = sqlx::query_scalar("SELECT is_admin FROM users WHERE id = $1")
         .bind(admin.id)
         .fetch_one(&mut *tx)
@@ -813,7 +811,8 @@ async fn github_login(
         .collect();
     let user_id = Uuid::new_v4();
     let avatar_hue = (rand::random::<u16>() % 360) as i16;
-    let is_admin = should_bootstrap_admin(state).await?;
+    let mut tx = state.db.begin().await?;
+    let is_admin = should_bootstrap_admin(&mut tx).await?;
 
     sqlx::query(
         "INSERT INTO users (id, username, display_name, bio, avatar_hue, is_admin, github_id, github_login)
@@ -827,10 +826,12 @@ async fn github_login(
     .bind(is_admin)
     .bind(gh_user.id)
     .bind(&gh_user.login)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
 
-    create_session(state, jar, user_id).await?;
+    let cookie = new_session(state, &mut *tx, user_id).await?;
+    tx.commit().await?;
+    jar.add(cookie);
     Ok(redirect_to("/"))
 }
 

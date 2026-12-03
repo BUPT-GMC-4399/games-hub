@@ -27,10 +27,18 @@ function parseRoute(pathname: string): Route {
   const manageMatch = /^\/manage\/games(?:\/(new|[0-9a-f-]{36}))?\/?$/.exec(pathname);
   if (manageMatch) return { page: 'manage', gameKey: manageMatch[1] };
   const playMatch = /^\/play\/([^/]+)\/?$/.exec(pathname);
-  if (playMatch) return { page: 'play', slug: decodeURIComponent(playMatch[1]) };
+  if (playMatch) return { page: 'play', slug: decodeRouteSegment(playMatch[1]) };
   const userMatch = /^\/u\/([^/]+)\/?$/.exec(pathname);
-  if (userMatch) return { page: 'profile', username: decodeURIComponent(userMatch[1]) };
+  if (userMatch) return { page: 'profile', username: decodeRouteSegment(userMatch[1]) };
   return { page: 'explore' };
+}
+
+function decodeRouteSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 const DEFAULT_AUTH_CONFIG: PublicAuthConfig = {
@@ -56,7 +64,7 @@ export function App() {
       else window.history.pushState(null, '', path);
     }
     setRoute(parseRoute(path));
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0 });
   }, []);
 
   const refreshAuthConfig = useCallback(() => {
@@ -95,7 +103,12 @@ export function App() {
   }, [refreshAuthConfig]);
 
   async function handleLogout() {
-    await api.logout().catch(() => {});
+    try {
+      await api.logout();
+    } catch {
+      setBanner({ kind: 'error', text: '退出登录失败，请重试' });
+      return;
+    }
     setUser(null);
     if (route.page === 'admin' || route.page === 'settings' || route.page === 'dashboard') navigate('/');
     setRefreshKey((k) => k + 1);
@@ -120,7 +133,7 @@ export function App() {
   }
 
   return (
-    <div className="ambient-bg min-h-screen">
+    <div className="ambient-bg flex min-h-dvh flex-col">
       <Navbar
         user={user}
         searchQuery={searchQuery}
@@ -185,6 +198,7 @@ export function App() {
 
       {route.page === 'profile' && (
         <ProfilePage
+          key={route.username}
           username={route.username}
           viewer={user}
           refreshKey={refreshKey}

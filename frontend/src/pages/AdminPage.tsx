@@ -239,13 +239,15 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
         ))}
       </nav>
       {loading ? (
-        <div className="mt-6 h-80 animate-pulse rounded-2xl bg-[#151428]" />
+        <div role="status" className="mt-6 h-80 animate-pulse rounded-2xl bg-[#151428]">
+          <span className="sr-only">正在加载站点配置…</span>
+        </div>
       ) : (
         <div className="mt-6 space-y-6">
           {error && !settings && <p role="alert" className="text-sm text-rose-300">{error}</p>}
           {tab === 'github' && settings && <form
             onSubmit={saveSettings}
-            className="space-y-5 rounded-2xl border border-violet-300/16 bg-[#151428] p-6"
+            className="space-y-5 rounded-2xl border border-violet-300/16 bg-[#151428] p-4 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 font-heading text-base font-semibold text-white">
@@ -328,8 +330,8 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
               </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="min-w-0">
                 <label htmlFor="gh-callback" className="mb-1.5 block text-xs font-medium text-slate-300">
                   Authorization Callback URL（留空自动推导）
                 </label>
@@ -340,7 +342,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
                     value={callbackUrl}
                     onChange={(e) => setCallbackUrl(e.target.value)}
                     placeholder={settings?.suggested_callback_url}
-                    className="h-10 flex-1 rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 text-xs text-slate-100 placeholder:text-slate-500 font-mono-num focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
+                    className="h-11 min-w-0 flex-1 rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 text-base text-slate-100 placeholder:text-slate-500 font-mono-num focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30 sm:text-xs"
                   />
                   <button
                     type="button"
@@ -405,7 +407,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
             </div>
           </form>}
 
-          {tab === 'users' && settings && <section className="rounded-2xl border border-violet-300/16 bg-[#151428] p-6">
+          {tab === 'users' && settings && <section className="rounded-2xl border border-violet-300/16 bg-[#151428] p-4 sm:p-6">
             <h2 className="flex items-center gap-2 font-heading text-base font-semibold text-white">
               <Users className="h-4 w-4 text-violet-300" aria-hidden="true" />
               成员与管理员权限
@@ -428,14 +430,14 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
             <ul className="mt-3 divide-y divide-violet-300/10">
               {visibleUsers.map((u) => (
                 <li key={u.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                  <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex w-full min-w-0 items-start gap-3 sm:w-auto sm:flex-1">
                     <Avatar name={u.display_name} hue={u.avatar_hue} src={avatarUrl(u.id, u.avatar_version)} size="sm" />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => onNavigate(`/u/${u.username}`)}
-                          className="cursor-pointer truncate text-sm font-semibold text-slate-100 hover:text-violet-300"
+                          className="min-w-0 cursor-pointer text-left text-sm font-semibold text-slate-100 hover:text-violet-300"
                         >
                           {u.display_name}
                         </button>

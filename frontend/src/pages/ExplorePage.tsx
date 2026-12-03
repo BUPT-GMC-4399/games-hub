@@ -52,6 +52,7 @@ export function ExplorePage({
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,10 +87,10 @@ export function ExplorePage({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [searchQuery, kind, category, activeTag, sort, followingOnly, refreshKey]);
+  }, [searchQuery, kind, category, activeTag, sort, followingOnly, refreshKey, retry]);
 
   const spotlight =
-    !searchQuery && !activeTag && kind === 'all' && category === 'all' && !followingOnly
+    !loading && !error && !searchQuery && !activeTag && kind === 'all' && category === 'all' && !followingOnly
       ? games[0]
       : null;
 
@@ -107,7 +108,7 @@ export function ExplorePage({
         />
 
         <div className="relative grid items-center gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-7">
+          <div className="min-w-0 lg:col-span-7">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/15 px-3 py-1 text-xs font-semibold text-violet-200">
               <Sparkles className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
               社区共建 · 打开浏览器即刻开玩
@@ -141,7 +142,7 @@ export function ExplorePage({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 lg:col-span-5">
+          <div className="hidden grid-cols-3 gap-3 sm:grid lg:col-span-5">
             <div className="rounded-2xl border border-violet-300/15 bg-[#0F0E22]/75 p-4 backdrop-blur">
               <FileCode2 className="h-5 w-5 text-emerald-400" aria-hidden="true" />
               <div className="mt-2 font-heading text-sm font-semibold text-slate-100">单 HTML</div>
@@ -172,6 +173,7 @@ export function ExplorePage({
                 <button
                   key={s.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => {
                     setFollowingOnly(false);
                     setSort(s.id);
@@ -189,6 +191,7 @@ export function ExplorePage({
             })}
             <button
               type="button"
+              aria-pressed={followingOnly}
               onClick={() => {
                 if (!user) {
                   onOpenAuth('login');
@@ -207,7 +210,7 @@ export function ExplorePage({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {[
               { id: 'all', label: '全部格式' },
               { id: 'single_html', label: '单 HTML' },
@@ -216,6 +219,7 @@ export function ExplorePage({
               <button
                 key={k.id}
                 type="button"
+                aria-pressed={kind === k.id}
                 onClick={() => setKind(k.id)}
                 className={`h-9 cursor-pointer rounded-xl border px-3 text-xs font-medium transition ${
                   kind === k.id
@@ -234,6 +238,7 @@ export function ExplorePage({
             <button
               key={c.id}
               type="button"
+              aria-pressed={category === c.id}
               onClick={() => setCategory(c.id)}
               className={`h-8 cursor-pointer rounded-full px-3.5 text-xs font-medium transition ${
                 category === c.id
@@ -256,23 +261,26 @@ export function ExplorePage({
             </button>
           )}
 
-          <span className="ml-auto text-xs text-slate-400 font-mono-num">共 {total} 款作品</span>
+          {!loading && !error && <span role="status" className="ml-auto text-xs text-slate-400 font-mono-num">共 {total} 款作品</span>}
         </div>
       </section>
 
       {/* Grid */}
       <section className="mt-6">
-        {error && (
+        {error ? (
           <div className="rounded-2xl border border-rose-500/35 bg-rose-500/10 p-6 text-center text-sm text-rose-200">
-            {error}
+            <p role="alert">{error}</p>
+            <button type="button" onClick={() => setRetry((n) => n + 1)} className="mt-3 min-h-11 cursor-pointer rounded-xl bg-violet-600 px-4 font-semibold text-white hover:bg-violet-500">
+              重试
+            </button>
           </div>
-        )}
-
-        {loading ? (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        ) : loading ? (
+          <div role="status" className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <span className="sr-only">正在加载作品…</span>
             {Array.from({ length: 8 }).map((_, i) => (
               <div
                 key={i}
+                aria-hidden="true"
                 className="h-72 animate-pulse rounded-2xl border border-violet-300/10 bg-[#151428]"
               />
             ))}
