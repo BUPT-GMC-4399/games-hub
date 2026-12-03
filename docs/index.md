@@ -49,6 +49,6 @@ features:
 ---
 
 <div class="gh-home-links">
-  <a class="gh-home-pill" href="/">打开 Games Hub 游戏广场 →</a>
-  <a class="gh-home-pill" href="/manage/games/new">上传你的第一款作品 →</a>
+  <a class="gh-home-pill" href="/" target="_self">打开 Games Hub 游戏广场 →</a>
+  <a class="gh-home-pill" href="/manage/games/new" target="_self">上传你的第一款作品 →</a>
 </div>
