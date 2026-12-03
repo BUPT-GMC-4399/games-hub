@@ -1,5 +1,5 @@
 <template>
-  <a href="/" class="gh-back-hub" title="返回 Games Hub 游戏广场">
+  <a href="/" target="_self" class="gh-back-hub" title="返回 Games Hub 游戏广场">
     <span>游戏广场</span>
     <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
       <path

@@ -24,12 +24,12 @@
 - **多文件工程**：构建生成静态产物目录（包含 `index.html` 与相对路径资源），将其压缩为 `.zip`（压缩包不超过 `80 MiB`）。
 
 ::: tip 先用内置或示例作品体验
-首次空库启动时，Games Hub 会自动初始化两款单 HTML 示例作品（《霓虹漂移》与《轨道节拍》）。仓库的 `examples/multiplayer-tic-tac-toe.html` 还提供了一个可直接上传体验的双人联机井字棋单文件示例。
+首次空库启动时，Games Hub 会自动初始化两款单 HTML 示例作品（《霓虹漂移》与《轨道节拍》）。仓库的 [`examples/multiplayer-tic-tac-toe.html`](https://github.com/BUPT-GMC-4399/games-hub/blob/main/examples/multiplayer-tic-tac-toe.html) 还提供了一个可直接上传体验的双人联机井字棋单文件示例。
 :::
 
 ### 3. 创建、预览与发布
 
-1. 点击顶部导航栏的 **上传作品**（或前往 `/manage/games/new`）。
+1. 点击顶部导航栏的 <a href="/manage/games/new" target="_self"><strong>上传作品</strong></a>。
 2. 填写作品标题、一句话简介、详细介绍、分类与标签。
 3. 上传游戏文件（`.html` / `.htm` 或 `.zip`）以及可选的封面图（未上传封面时系统会自动生成街机风 SVG 封面）。
 4. 选择 **保存草稿**（仅作者在「我的作品」中可见）或 **立即发布**（公开展示在游戏广场与 `/play/<slug>` 试玩页）。
@@ -38,10 +38,10 @@
 
 | 页面 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| 游戏广场 | `/` | 浏览、搜索与按分类/标签筛选全部已发布作品 |
+| 游戏广场 | <a href="/" target="_self"><code>/</code></a> | 浏览、搜索与按分类/标签筛选全部已发布作品 |
 | 作品试玩页 | `/play/<slug>` | 在沙盒中试玩作品，支持重开、影院宽屏、全屏、点赞与评论 |
-| 我的看板 | `/dashboard` | 查看创作者个人作品播放、点赞与互动统计 |
-| 我的作品 | `/manage/games` | 管理草稿与已发布作品，更新资料或替换游戏包体 |
-| 个人配置 | `/settings` | 修改昵称、简介、头像、密码与 GitHub 账号绑定 |
+| 我的看板 | <a href="/dashboard" target="_self"><code>/dashboard</code></a> | 查看创作者个人作品播放、点赞与互动统计 |
+| 我的作品 | <a href="/manage/games" target="_self"><code>/manage/games</code></a> | 管理草稿与已发布作品，更新资料或替换游戏包体 |
+| 个人配置 | <a href="/settings" target="_self"><code>/settings</code></a> | 修改昵称、简介、头像、密码与 GitHub 账号绑定 |
 | 公开主页 | `/u/<username>` | 展示创作者已发布作品、点赞收藏与关注数据 |
-| 文档中心 | `/docs/` | 本纯静态文档站，随主站同域部署 |
+| 文档中心 | [`/docs/`](/) | 本纯静态文档站，随主站同域部署 |

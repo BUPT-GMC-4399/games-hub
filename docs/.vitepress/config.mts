@@ -25,6 +25,7 @@ export default defineConfig({
 
   themeConfig: {
     logo: '/logo.svg',
+    logoLink: { link: '/', target: '_self' },
     siteTitle: 'GAMES HUB',
 
     nav: [
