@@ -1,0 +1,7 @@
+{
+  "$schema": "./schemas/registry.schema.json",
+  "$comment": "Games Hub 多游戏目录注册表初始文件。本地上传作品仅持久化在服务器 DATA_DIR，不入库此文件；团队共建或官方 Git 仓库游戏在此登记索引，实际部署产物通过各子仓库 CI 发布 dist.zip 到 Release，由主站按需校验拉取解压落盘。完整字段说明与示例见 catalog/schemas/registry.schema.json 与 docs/guide/catalog-and-submodule.md。",
+  "version": "1.0.0",
+  "updated_at": "2026-12-03T00:00:00Z",
+  "games": []
+}

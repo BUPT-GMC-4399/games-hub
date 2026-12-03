@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/BUPT-GMC-4399/games-hub/main/catalog/schemas/registry.schema.json",
+  "title": "Games Hub Catalog Registry (catalog/registry.json)",
+  "description": "Games Hub 主仓库多游戏目录注册表 Schema。仅登记通过 Git Submodule 或外部公开仓库接入的作品索引与版本锁信息，不收录本地上传作品。",
+  "type": "object",
+  "required": [
+    "version",
+    "games"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri-reference",
+      "description": "指向 registry.schema.json 的相对路径或 URI。"
+    },
+    "$comment": {
+      "type": "string",
+      "description": "供人类阅读的清单说明文本。"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+      "description": "注册表格式版本号（SemVer，当前为 1.0.0）。"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "最近一次修订注册表的 RFC 3339 时间戳。"
+    },
+    "games": {
+      "type": "array",
+      "description": "已接入主站目录的 Git 来源游戏索引列表，列表内 slug 必须全局唯一。",
+      "items": {
+        "type": "object",
+        "required": [
+          "slug",
+          "source_type",
+          "repo_url",
+          "manifest_path",
+          "enabled"
+        ],
+        "additionalProperties": false,
+        "dependentRequired": {
+          "artifact_url": [
+            "sha256"
+          ]
+        },
+        "properties": {
+          "slug": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "description": "作品唯一 slug，须与对应子仓库 games-hub.json 中的 slug 完全一致。"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "作品名称冗余展示字段，便于人工审阅清单。"
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "git_submodule",
+              "git_external"
+            ],
+            "description": "Git 来源类型：git_submodule（在 .gitmodules 中挂载源码索引）或 git_external（外部公开仓库引用）。"
+          },
+          "submodule_path": {
+            "type": "string",
+            "pattern": "^catalog/games/[a-z0-9]+(-[a-z0-9]+)*$",
+            "description": "当 source_type 为 git_submodule 时必填，须与 .gitmodules 的 path 保持一致（如 catalog/games/neon-drift）。"
+          },
+          "repo_url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "description": "子仓库 HTTPS 地址，须与 .gitmodules 的 url 一致。"
+          },
+          "default_branch": {
+            "type": "string",
+            "default": "main",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "子仓库默认主分支名称。"
+          },
+          "manifest_path": {
+            "type": "string",
+            "default": "games-hub.json",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^([A-Za-z0-9_]|[A-Za-z0-9_][A-Za-z0-9._-]*)(/([A-Za-z0-9_]|[A-Za-z0-9_][A-Za-z0-9._-]*))*\\.json$",
+            "description": "子仓库内 games-hub.json 清单的相对路径，默认 games-hub.json。"
+          },
+          "pinned_version": {
+            "type": "string",
+            "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+            "description": "当前锁定同步的语义化版本号。"
+          },
+          "pinned_tag": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "当前锁定同步的 Git Release Tag（如 v1.0.0）。"
+          },
+          "pinned_commit": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$",
+            "description": "可选的 40 位 Git Commit SHA 锁。"
+          },
+          "artifact_url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "description": "已校验的可拉取 dist.zip 资产地址（可由 CI 或同步脚本更新）。"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "与 artifact_url 匹配的 64 位小写 SHA-256 校验和。"
+          },
+          "download_url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "description": "公开展示的 Release 下载页链接。"
+          },
+          "sync_mode": {
+            "type": "string",
+            "enum": [
+              "webhook",
+              "manual",
+              "tag"
+            ],
+            "default": "webhook",
+            "description": "主站拉取触发策略：webhook（子仓库发版推送自动同步）、manual（管理员手动触发）、tag（按 Tag 轮询/拉取）。"
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "是否启用该作品同步；设为 false 可在不移除子模块的情况下暂停同步。"
+          },
+          "maintainers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^@[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$"
+            },
+            "description": "负责维护该子模块作品的 GitHub ID 列表（格式如 @hiki-long）。"
+          }
+        },
+        "if": {
+          "properties": {
+            "source_type": {
+              "const": "git_submodule"
+            }
+          },
+          "required": [
+            "source_type"
+          ]
+        },
+        "then": {
+          "required": [
+            "submodule_path"
+          ]
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "$schema": "./schemas/registry.schema.json",
+      "version": "1.0.0",
+      "updated_at": "2026-12-03T00:00:00Z",
+      "games": [
+        {
+          "slug": "neon-drift",
+          "title": "霓虹漂移",
+          "source_type": "git_submodule",
+          "submodule_path": "catalog/games/neon-drift",
+          "repo_url": "https://github.com/BUPT-GMC-4399/game-neon-drift",
+          "default_branch": "main",
+          "manifest_path": "games-hub.json",
+          "pinned_version": "1.0.0",
+          "pinned_tag": "v1.0.0",
+          "artifact_url": "https://github.com/BUPT-GMC-4399/game-neon-drift/releases/download/v1.0.0/dist.zip",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "download_url": "https://github.com/BUPT-GMC-4399/game-neon-drift/releases/tag/v1.0.0",
+          "sync_mode": "webhook",
+          "enabled": true,
+          "maintainers": [
+            "@hiki-long"
+          ]
+        }
+      ]
+    }
+  ]
+}

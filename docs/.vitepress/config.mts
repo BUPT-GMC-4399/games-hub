@@ -41,6 +41,7 @@ export default defineConfig({
         items: [
           { text: '快速上手', link: '/guide/getting-started' },
           { text: '作品上传与打包规范', link: '/guide/uploading-games' },
+          { text: '多游戏目录与 Submodule 接入', link: '/guide/catalog-and-submodule' },
           { text: '引擎导出与适配建议', link: '/guide/engines-and-export' },
           { text: '试玩沙盒与安全边界', link: '/guide/sandbox-and-security' },
         ],
