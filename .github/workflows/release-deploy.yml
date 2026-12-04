@@ -173,8 +173,25 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: Games Hub ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          prerelease: ${{ endsWith(github.ref_name, '_nightly') }}
+          make_latest: ${{ endsWith(github.ref_name, '_nightly') && 'false' || '' }}
           generate_release_notes: true
+
+      - name: Verify Nightly Release metadata
+        if: github.ref_type == 'tag' && endsWith(github.ref_name, '_nightly')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          nightly="$(gh release view "$GITHUB_REF_NAME" --json name,isDraft,isPrerelease \
+            --jq 'select(.isDraft == false and .isPrerelease == true) | .name')"
+          latest="$(gh release view --json tagName,isDraft,isPrerelease \
+            --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')"
+          if [[ "$nightly" != "$GITHUB_REF_NAME" || ! "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo '::error::Nightly Release metadata or the Latest stable Release is invalid.'
+            exit 1
+          fi
 
   deploy:
     name: Deploy to luty-server

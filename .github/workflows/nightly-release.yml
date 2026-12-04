@@ -1,0 +1,99 @@
+name: Schedule Games Hub Nightly
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+      timezone: Asia/Shanghai
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: schedule-games-hub-nightly
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for changes since the last release
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          while :; do
+            active="$(gh run list --workflow release-deploy.yml --limit 100 \
+              --json status --jq '[.[] | select(.status != "completed")] | length')"
+            if [[ "$active" == 0 ]]; then
+              break
+            fi
+            sleep 30
+          done
+
+          git fetch --force --tags origin main
+          target="$(git rev-parse FETCH_HEAD)"
+          stable="$(gh release view --json tagName,isDraft,isPrerelease \
+            --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')"
+          if [[ ! "$stable" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo '::error::The latest Release must be a published stable version.'
+            exit 1
+          fi
+          nightly="${stable}_nightly"
+          stable_ref="refs/tags/$stable"
+          nightly_ref="refs/tags/$nightly"
+          refs="$(git ls-remote origin "$stable_ref" "$stable_ref^{}" "$nightly_ref" "$nightly_ref^{}")"
+          stable_object="$(awk -v ref="$stable_ref" '$2 == ref { print $1 }' <<< "$refs")"
+          old_object="$(awk -v ref="$nightly_ref" '$2 == ref { print $1 }' <<< "$refs")"
+          if [[ -z "$stable_object" ]]; then
+            echo "::error::The stable tag $stable is missing."
+            exit 1
+          fi
+          base_ref="$stable_ref"
+          base_object="$stable_object"
+          if [[ -n "$old_object" ]]; then
+            base_ref="$nightly_ref"
+            base_object="$old_object"
+          fi
+          base="$(awk -v ref="$base_ref^{}" '$2 == ref { print $1 }' <<< "$refs")"
+          base="$(git rev-parse --verify "${base:-$base_object}^{commit}")"
+          if [[ "$(git rev-list --count "$base..$target")" == 0 ]]; then
+            echo 'No new commits. Skipping Nightly.'
+            exit 0
+          fi
+          diff_status=0
+          git diff --quiet "$base..$target" || diff_status=$?
+          case "$diff_status" in
+            0) echo 'No file changes. Skipping Nightly.'; exit 0 ;;
+            1) ;;
+            *) exit "$diff_status" ;;
+          esac
+          printf 'ref=%s\nold_object=%s\ntarget=%s\n' "$nightly_ref" "$old_object" "$target" >> "$GITHUB_OUTPUT"
+
+      - name: Push the Nightly tag
+        if: steps.changes.outputs.ref != ''
+        env:
+          GH_TOKEN: ${{ secrets.NIGHTLY_TAG_TOKEN }}
+          TAG_REF: ${{ steps.changes.outputs.ref }}
+          OLD_OBJECT: ${{ steps.changes.outputs.old_object }}
+          TARGET: ${{ steps.changes.outputs.target }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::error::Configure NIGHTLY_TAG_TOKEN with repository contents write access and permission to push release tags.'
+            exit 1
+          fi
+          remote_main="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          if [[ "$remote_main" != "$TARGET" ]]; then
+            echo '::error::main advanced during the Nightly check. No tag was pushed.'
+            exit 1
+          fi
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            push --force-with-lease="$TAG_REF:$OLD_OBJECT" origin "$TARGET:$TAG_REF"
