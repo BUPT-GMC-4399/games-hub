@@ -17,7 +17,6 @@ import {
 import {
   api,
   avatarUrl,
-  categoryLabel,
   formatBytes,
   formatRelativeTime,
   type GameDetail,
@@ -30,7 +29,6 @@ interface PlayPageProps {
   slug: string;
   user: UserPublic | null;
   onNavigate: (path: string) => void;
-  onSelectTag: (tag: string) => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onEditGame: (game: GameDetail) => void;
   refreshKey: number;
@@ -40,7 +38,6 @@ export function PlayPage({
   slug,
   user,
   onNavigate,
-  onSelectTag,
   onOpenAuth,
   onEditGame,
   refreshKey,
@@ -305,9 +302,6 @@ export function PlayPage({
                     )}
                     {isSingle ? '单 HTML' : 'ZIP 工程'} · {formatBytes(game.file_size_bytes)}
                   </span>
-                  <span className="rounded-full border border-violet-300/20 bg-violet-500/12 px-2.5 py-0.5 text-[11px] font-medium text-violet-200">
-                    {categoryLabel(game.category)}
-                  </span>
                   <span className="text-xs text-slate-400">
                     更新于 {formatRelativeTime(game.updated_at)}
                   </span>
@@ -391,15 +385,10 @@ export function PlayPage({
 
             {game.tags.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
-                {game.tags.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => onSelectTag(t)}
-                    className="cursor-pointer rounded-full border border-violet-300/16 bg-[#0F0F22] px-3 py-1 text-xs text-violet-200 transition hover:border-violet-400/55"
-                  >
-                    #{t}
-                  </button>
+                {game.tags.map((tag) => (
+                  <span key={tag} className="max-w-full wrap-anywhere rounded-full border border-violet-300/16 bg-[#0F0F22] px-3 py-1 text-xs text-violet-200">
+                    #{tag}
+                  </span>
                 ))}
               </div>
             )}

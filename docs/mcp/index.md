@@ -114,7 +114,7 @@ Games Hub 使用 **Streamable HTTP** 提供 MCP 服务。匿名客户端可以�
 
 | 字段 | 用途 |
 | :--- | :--- |
-| `title`、`slug`、`summary`、`description`、`category`、`tags` | 设置作品信息，`tags` 为逗号分隔的字符串 |
+| `title`、`slug`、`summary`、`description`、`category`、`tags` | 设置作品信息，`tags` 为逗号分隔的字符串，最多填写 3 个标签 |
 | `html` 或 `zip_base64` | 上传单 HTML 源码或标准 Base64 编码的 ZIP，二选一，原文件最大 16 MiB |
 | `cover` 或 `remove_cover` | `cover` 传入 `filename` 和标准 Base64 编码的 `content_base64`，最大 5 MiB。用 `remove_cover: true` 移除封面 |
 | `status` | `draft` 或 `published`。发布时作品必须有可运行的包体 |

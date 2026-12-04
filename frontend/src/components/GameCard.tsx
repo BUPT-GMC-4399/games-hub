@@ -1,5 +1,5 @@
 import { FileCode2, FolderArchive, Heart, MessageCircle, Play } from 'lucide-react';
-import { avatarUrl, categoryLabel, type GameCardItem } from '../api';
+import { avatarUrl, type GameCardItem } from '../api';
 import { Avatar } from './Navbar';
 
 interface GameCardProps {
@@ -79,7 +79,7 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
 
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0B19]/85 via-transparent to-transparent opacity-80 transition group-hover:opacity-95" />
 
-        <div className="absolute left-3 top-3 flex items-center gap-1.5">
+        <div className="absolute left-3 top-3">
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold backdrop-blur-md ${
               isSingle
@@ -94,9 +94,6 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
             )}
             {isSingle ? '单 HTML' : 'ZIP 工程'}
           </span>
-          <span className="rounded-full border border-white/15 bg-black/45 px-2.5 py-0.5 text-[11px] font-medium text-slate-200 backdrop-blur-md">
-            {categoryLabel(game.category)}
-          </span>
         </div>
 
         <span className="pointer-events-none absolute bottom-3 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-rose-500 text-white opacity-0 shadow-lg shadow-rose-600/40 transition duration-200 group-hover:opacity-100">
@@ -104,7 +101,7 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
         </span>
       </button>
 
-      <div className="flex flex-1 flex-col p-4">
+      <div className="flex flex-1 flex-col gap-3 p-4">
         <button
           type="button"
           onClick={() => onOpenGame(game.slug)}
@@ -118,7 +115,17 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
           </p>
         </button>
 
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-violet-300/10 pt-3">
+        {game.tags.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {game.tags.map((tag) => (
+              <span key={tag} className="max-w-full wrap-anywhere rounded-full border border-violet-300/16 bg-violet-500/10 px-2.5 py-0.5 text-xs text-violet-200">
+                #{tag}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-auto flex items-center justify-between gap-2 border-t border-violet-300/10 pt-3">
           <button
             type="button"
             onClick={() => onOpenAuthor(game.author_username)}

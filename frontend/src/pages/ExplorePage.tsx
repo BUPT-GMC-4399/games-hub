@@ -7,19 +7,15 @@ import {
   Play,
   Plus,
   Sparkles,
-  Tag,
   Users,
-  X,
 } from 'lucide-react';
-import { api, CATEGORIES, type GameCardItem, type UserPublic } from '../api';
+import { api, type GameCardItem, type UserPublic } from '../api';
 import { GameCard } from '../components/GameCard';
 
 interface ExplorePageProps {
   user: UserPublic | null;
   searchQuery: string;
-  activeTag: string;
   refreshKey: number;
-  onClearTag: () => void;
   onOpenGame: (slug: string) => void;
   onOpenAuthor: (username: string) => void;
   onOpenUpload: () => void;
@@ -36,17 +32,13 @@ const SORTS = [
 export function ExplorePage({
   user,
   searchQuery,
-  activeTag,
   refreshKey,
-  onClearTag,
   onOpenGame,
   onOpenAuthor,
   onOpenUpload,
   onOpenAuth,
 }: ExplorePageProps) {
   const [sort, setSort] = useState<string>('trending');
-  const [kind, setKind] = useState<string>('all');
-  const [category, setCategory] = useState<string>('all');
   const [followingOnly, setFollowingOnly] = useState(false);
   const [games, setGames] = useState<GameCardItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -63,9 +55,6 @@ export function ExplorePage({
       api
         .listGames({
           q: searchQuery.trim() || undefined,
-          kind,
-          category,
-          tag: activeTag || undefined,
           sort,
           following: followingOnly ? true : undefined,
           limit: 36,
@@ -87,12 +76,9 @@ export function ExplorePage({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [searchQuery, kind, category, activeTag, sort, followingOnly, refreshKey, retry]);
+  }, [searchQuery, sort, followingOnly, refreshKey, retry]);
 
-  const spotlight =
-    !loading && !error && !searchQuery && !activeTag && kind === 'all' && category === 'all' && !followingOnly
-      ? games[0]
-      : null;
+  const spotlight = !loading && !error && !searchQuery && !followingOnly ? games[0] : null;
 
   return (
     <main className="mx-auto max-w-7xl px-4 pb-16 pt-6 sm:px-6">
@@ -162,107 +148,53 @@ export function ExplorePage({
         </div>
       </section>
 
-      {/* Filter & Sort Bar */}
-      <section aria-label="作品筛选" className="mt-7 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-violet-300/14 bg-[#141326] p-1">
-            {SORTS.map((s) => {
-              const Icon = s.icon;
-              const active = !followingOnly && sort === s.id;
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    setFollowingOnly(false);
-                    setSort(s.id);
-                  }}
-                  className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
-                    active
-                      ? 'bg-violet-600 text-white shadow'
-                      : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                  {s.label}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              aria-pressed={followingOnly}
-              onClick={() => {
-                if (!user) {
-                  onOpenAuth('login');
-                  return;
-                }
-                setFollowingOnly(true);
-              }}
-              className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
-                followingOnly
-                  ? 'bg-rose-500 text-white shadow'
-                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" aria-hidden="true" />
-              我的关注
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {[
-              { id: 'all', label: '全部格式' },
-              { id: 'single_html', label: '单 HTML' },
-              { id: 'zip_bundle', label: 'ZIP 工程' },
-            ].map((k) => (
+      <section aria-label="作品排序与关注" className="mt-7 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-violet-300/14 bg-[#141326] p-1">
+          {SORTS.map((s) => {
+            const Icon = s.icon;
+            const active = !followingOnly && sort === s.id;
+            return (
               <button
-                key={k.id}
+                key={s.id}
                 type="button"
-                aria-pressed={kind === k.id}
-                onClick={() => setKind(k.id)}
-                className={`h-9 cursor-pointer rounded-xl border px-3 text-xs font-medium transition ${
-                  kind === k.id
-                    ? 'border-violet-400/70 bg-violet-500/20 text-violet-100'
-                    : 'border-violet-300/15 bg-[#141326] text-slate-400 hover:text-slate-100'
+                aria-pressed={active}
+                onClick={() => {
+                  setFollowingOnly(false);
+                  setSort(s.id);
+                }}
+                className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
+                  active
+                    ? 'bg-violet-600 text-white shadow'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
                 }`}
               >
-                {k.label}
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                {s.label}
               </button>
-            ))}
-          </div>
+            );
+          })}
+          <button
+            type="button"
+            aria-pressed={followingOnly}
+            onClick={() => {
+              if (!user) {
+                onOpenAuth('login');
+                return;
+              }
+              setFollowingOnly(true);
+            }}
+            className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
+              followingOnly
+                ? 'bg-rose-500 text-white shadow'
+                : 'text-slate-300 hover:bg-white/5 hover:text-white'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" aria-hidden="true" />
+            我的关注
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {CATEGORIES.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              aria-pressed={category === c.id}
-              onClick={() => setCategory(c.id)}
-              className={`h-8 cursor-pointer rounded-full px-3.5 text-xs font-medium transition ${
-                category === c.id
-                  ? 'bg-slate-100 text-[#0B0B19] font-semibold'
-                  : 'border border-violet-300/14 bg-[#141326] text-slate-300 hover:border-violet-300/35 hover:text-white'
-              }`}
-            >
-              {c.label}
-            </button>
-          ))}
-
-          {activeTag && (
-            <button
-              type="button"
-              onClick={onClearTag}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/15 px-3 text-xs font-medium text-rose-200 hover:bg-rose-500/25"
-            >
-              <Tag className="h-3 w-3" aria-hidden="true" />#{activeTag}
-              <X className="h-3 w-3" aria-hidden="true" />
-            </button>
-          )}
-
-          {!loading && !error && <span role="status" className="ml-auto text-xs text-slate-400 font-mono-num">共 {total} 款作品</span>}
-        </div>
+        {!loading && !error && <span role="status" className="ml-auto text-xs text-slate-400 font-mono-num">共 {total} 款作品</span>}
       </section>
 
       {/* Grid */}
@@ -294,7 +226,7 @@ export function ExplorePage({
             <p className="mt-1 text-sm text-slate-400">
               {followingOnly
                 ? '去热门广场探索并关注更多创作者吧'
-                : '换个关键词试试，或者成为第一个上传该分类作品的创作者！'}
+                : '换个关键词试试，或者上传你的网页游戏。'}
             </p>
             <button
               type="button"

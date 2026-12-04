@@ -33,6 +33,7 @@ const MAX_UNCOMPRESSED_BYTES: u64 = 120 * 1024 * 1024; // 120 MiB zip bomb guard
 const MAX_ZIP_FILES: usize = 1000;
 pub(crate) const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
 const MAX_SLUG_LEN: usize = 60;
+const MAX_GAME_TAGS: usize = 3;
 const COPY_BUFFER_BYTES: usize = 128 * 1024;
 
 const ALLOWED_CATEGORIES: &[&str] = &[
@@ -229,14 +230,22 @@ fn normalize_category(raw: &str) -> String {
     }
 }
 
-fn parse_tags(raw: &str) -> Vec<String> {
+fn parse_tags(raw: &str, previous: &[String]) -> Result<Vec<String>, AppError> {
     let mut seen = HashSet::new();
-    raw.split([',', '，', '#'])
+    let tags: Vec<_> = raw
+        .split([',', '，', '#'])
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty() && s.chars().count() <= 20)
         .filter(|s| seen.insert(s.clone()))
-        .take(6)
-        .collect()
+        .take(MAX_GAME_TAGS.max(previous.len()) + 1)
+        .collect();
+    // Author metadata edits can resubmit the existing tags of older works.
+    if tags.len() > MAX_GAME_TAGS && tags.as_slice() != previous {
+        return Err(AppError::bad_request(format!(
+            "每款作品最多填写 {MAX_GAME_TAGS} 个标签"
+        )));
+    }
+    Ok(tags)
 }
 
 fn sanitize_rel_path(raw: &str) -> Option<PathBuf> {
@@ -1055,12 +1064,11 @@ pub(crate) async fn save_game(
         .map(normalize_category)
         .or_else(|| previous.map(|game| game.category.clone()))
         .unwrap_or_else(|| "arcade".to_owned());
-    let tags = form
-        .tags
-        .as_deref()
-        .map(parse_tags)
-        .or_else(|| previous.map(|game| game.tags.clone()))
-        .unwrap_or_default();
+    let previous_tags = previous.map_or(&[][..], |game| game.tags.as_slice());
+    let tags = match form.tags.as_deref() {
+        Some(raw) => parse_tags(raw, previous_tags)?,
+        None => previous_tags.to_vec(),
+    };
     let slug = match form.slug.as_deref().map(str::trim) {
         Some("") if existing.is_none() => make_slug(title),
         Some(slug) => validate_slug(slug)?.to_owned(),
@@ -1430,6 +1438,30 @@ mod tests {
             file,
             bytes: data.len() as u64,
         }
+    }
+
+    #[test]
+    fn limits_new_tags_to_three_distinct_values() {
+        assert_eq!(
+            parse_tags("合作，探索, #剧情, 合作", &[]).unwrap(),
+            ["合作", "探索", "剧情"]
+        );
+        assert!(parse_tags("合作，探索, 剧情, 解谜", &[]).is_err());
+    }
+
+    #[test]
+    fn allows_resubmitting_existing_tags_over_the_limit() {
+        let previous = ["合作", "探索", "剧情", "解谜"].map(str::to_owned);
+        assert_eq!(
+            parse_tags("合作, 探索, 剧情, 解谜", &previous).unwrap(),
+            previous
+        );
+        assert!(parse_tags("合作, 探索, 剧情, 解谜, 动作", &previous).is_err());
+        assert!(parse_tags("合作, 探索, 剧情, 动作", &previous).is_err());
+        assert_eq!(
+            parse_tags("合作, 探索", &previous).unwrap(),
+            ["合作", "探索"]
+        );
     }
 
     #[test]
