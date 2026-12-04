@@ -139,23 +139,6 @@ export interface ProfileData {
   liked_games: GameCardItem[];
 }
 
-export const CATEGORIES = [
-  { id: 'all', label: '全部类型' },
-  { id: 'arcade', label: '街机' },
-  { id: 'action', label: '动作' },
-  { id: 'puzzle', label: '解谜' },
-  { id: 'strategy', label: '策略' },
-  { id: 'rpg', label: 'RPG' },
-  { id: '3d', label: '3D / WebGL' },
-  { id: 'rhythm', label: '音游' },
-  { id: 'casual', label: '休闲' },
-  { id: 'other', label: '其他' },
-] as const;
-
-export function categoryLabel(id: string): string {
-  return CATEGORIES.find((c) => c.id === id)?.label ?? id;
-}
-
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

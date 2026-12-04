@@ -129,7 +129,7 @@ struct GameChanges {
     description: Option<String>,
     /// Category, such as `arcade`, `puzzle` or `action`.
     category: Option<String>,
-    /// Comma-separated tags. Use an empty string to clear them.
+    /// Up to three comma-separated tags. Use an empty string to clear them.
     tags: Option<String>,
     status: Option<GameStatus>,
     /// Single-file HTML source, at most 16 MiB. Mutually exclusive with zip_base64.

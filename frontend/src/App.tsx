@@ -54,7 +54,6 @@ export function App() {
   const [authConfig, setAuthConfig] = useState<PublicAuthConfig>(DEFAULT_AUTH_CONFIG);
   const [banner, setBanner] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTag, setActiveTag] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -127,11 +126,6 @@ export function App() {
 
   const requiresLogin = route.page === 'admin' || route.page === 'settings' || route.page === 'dashboard';
 
-  function handleSelectTag(tag: string) {
-    setActiveTag(tag);
-    navigate('/');
-  }
-
   return (
     <div className="ambient-bg flex min-h-dvh flex-col">
       <Navbar
@@ -173,9 +167,7 @@ export function App() {
         <ExplorePage
           user={user}
           searchQuery={searchQuery}
-          activeTag={activeTag}
           refreshKey={refreshKey}
-          onClearTag={() => setActiveTag('')}
           onOpenGame={(slug) => navigate(`/play/${slug}`)}
           onOpenAuthor={(username) => navigate(`/u/${username}`)}
           onOpenUpload={openUpload}
@@ -190,7 +182,6 @@ export function App() {
           user={user}
           refreshKey={refreshKey}
           onNavigate={navigate}
-          onSelectTag={handleSelectTag}
           onOpenAuth={(m) => setAuthMode(m)}
           onEditGame={(g) => navigate(`/manage/games/${g.id}`)}
         />

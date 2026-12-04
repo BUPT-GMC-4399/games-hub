@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, ChevronRight, ExternalLink, Gamepad2, ImagePlus, Plus, Trash2 } from 'lucide-react';
 import {
   api,
-  CATEGORIES,
   formatBytes,
   formatRelativeTime,
   GAME_UPLOAD_LIMITS_MIB,
@@ -469,21 +468,11 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
             描述
             <textarea name="description" rows={6} maxLength={4000} defaultValue={game?.description} className={inputClass} />
           </label>
-          <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_10rem]">
-            <label className={labelClass}>
-              自定义标签
-              <input name="tags" defaultValue={game?.tags.join(', ')} aria-describedby="game-tags-hint" className={inputClass} />
-              <span id="game-tags-hint" className={hintClass}>用逗号分隔，最多 6 个，每个最多 20 字。</span>
-            </label>
-            <label className={`${labelClass} self-start`}>
-              分类
-              <select name="category" defaultValue={game?.category ?? 'arcade'} className={inputClass}>
-                {CATEGORIES.filter(({ id }) => id !== 'all').map(({ id, label }) => (
-                  <option key={id} value={id}>{label}</option>
-                ))}
-              </select>
-            </label>
-          </div>
+          <label className={labelClass}>
+            标签
+            <input name="tags" defaultValue={game?.tags.join(', ')} aria-describedby="game-tags-hint" className={inputClass} />
+            <span id="game-tags-hint" className={hintClass}>选填，用逗号分隔，最多 3 个，每个最多 20 字。</span>
+          </label>
         </section>
 
         <div className="min-w-0 space-y-5">
