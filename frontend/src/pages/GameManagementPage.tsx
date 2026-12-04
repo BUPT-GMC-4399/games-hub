@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, ChevronRight, ExternalLink, Gamepad2, ImagePlus, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, ExternalLink, ImagePlus, Trash2 } from 'lucide-react';
 import {
   api,
   formatBytes,
-  formatRelativeTime,
   GAME_UPLOAD_LIMITS_MIB,
   type GameBundleVersions,
   type GameSaveProgress,
@@ -11,11 +10,10 @@ import {
   type GithubGameRepository,
   type GithubReleaseAsset,
   type ManagedGame,
-  type ManagedGameCard,
   type UserPublic,
 } from '../api';
+import { GameStatusLabel } from '../components/GameStatusLabel';
 
-const gamesPath = '/manage/games';
 const panelClass = 'rounded-2xl border border-violet-300/18 bg-[#151428]';
 const actionClass = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400 disabled:cursor-not-allowed disabled:opacity-50';
 const primaryClass = `${actionClass} bg-violet-600 text-white hover:bg-violet-700`;
@@ -26,25 +24,13 @@ const hintClass = 'text-sm font-normal leading-relaxed text-slate-400';
 const fileClass = `${inputClass} cursor-pointer file:mr-3 file:rounded-md file:border-0 file:bg-violet-400/15 file:px-2.5 file:py-1 file:font-medium file:text-violet-200`;
 
 interface GameManagementPageProps {
-  gameKey?: string;
+  gameKey: string;
   user: UserPublic | null;
   authReady: boolean;
   onNavigate: (path: string) => void;
   onOpenAuth: () => void;
   onSaved: (game: ManagedGame) => void;
   onDeleted: () => void;
-}
-
-function GameStatusLabel({ status }: { status: GameStatus }) {
-  return (
-    <span className={`inline-flex w-fit shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium ${
-      status === 'published'
-        ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
-        : 'border-amber-400/30 bg-amber-400/10 text-amber-200'
-    }`}>
-      {status === 'published' ? '已发布' : '草稿'}
-    </span>
-  );
 }
 
 export function GameManagementPage({
@@ -59,74 +45,10 @@ export function GameManagementPage({
           <h1 className="mb-4 font-heading text-2xl font-bold text-white">登录后管理作品</h1>
           <button type="button" onClick={onOpenAuth} className={primaryClass}>登录 / 注册</button>
         </div>
-      ) : gameKey ? (
-        <GameEditor gameKey={gameKey} githubLinked={!!user.github_login} onNavigate={onNavigate} onSaved={onSaved} onDeleted={onDeleted} />
       ) : (
-        <MyGames onNavigate={onNavigate} />
+        <GameEditor gameKey={gameKey} githubLinked={!!user.github_login} onNavigate={onNavigate} onSaved={onSaved} onDeleted={onDeleted} />
       )}
     </main>
-  );
-}
-
-function MyGames({ onNavigate }: Pick<GameManagementPageProps, 'onNavigate'>) {
-  const [games, setGames] = useState<ManagedGameCard[] | null>(null);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    api.listMyGames()
-      .then((items) => { if (active) setGames(items); })
-      .catch((err: Error) => { if (active) setError(err.message); });
-    return () => { active = false; };
-  }, []);
-
-  return (
-    <>
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="font-heading text-3xl font-bold tracking-tight text-white">我的作品</h1>
-        <button type="button" onClick={() => onNavigate(`${gamesPath}/new`)} className={primaryClass}>
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          新建作品
-        </button>
-      </header>
-      {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : !games ? (
-        <p role="status" className={hintClass}>正在加载作品…</p>
-      ) : games.length === 0 ? (
-        <p className={`${panelClass} px-5 py-10 text-center text-sm text-slate-300`}>
-          还没有作品。点击「新建作品」开始。
-        </p>
-      ) : (
-        <ul className={`${panelClass} divide-y divide-violet-300/12`}>
-          {games.map((game) => (
-            <li key={game.id}>
-              <button
-                type="button"
-                aria-label={`管理 ${game.title}`}
-                onClick={() => onNavigate(`${gamesPath}/${game.id}`)}
-                className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-3 text-left transition hover:bg-violet-400/10 focus-visible:outline-2 focus-visible:outline-violet-400 sm:gap-4 sm:p-4"
-              >
-                <span className="hidden h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-violet-400/10 text-violet-300 min-[360px]:flex sm:h-14 sm:w-24">
-                  {game.cover_url ? (
-                    <img src={game.cover_url} alt="" loading="lazy" className="h-full w-full object-cover" />
-                  ) : (
-                    <Gamepad2 className="h-5 w-5" aria-hidden="true" />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block line-clamp-2 font-semibold text-white">{game.title}</span>
-                  <span className="mt-1 block truncate text-sm text-slate-400">/play/{game.slug}</span>
-                </span>
-                <GameStatusLabel status={game.status} />
-                <span className="hidden w-28 text-right text-sm text-slate-400 sm:block">
-                  {formatRelativeTime(game.updated_at)}
-                </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-violet-300" aria-hidden="true" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
   );
 }
 
@@ -149,11 +71,11 @@ function GameEditor({
     <>
       <button
         type="button"
-        onClick={() => onNavigate(gamesPath)}
+        onClick={() => onNavigate('/dashboard')}
         className={`${actionClass} mb-2 -ml-4 text-violet-200 hover:bg-violet-400/10`}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        我的作品
+        我的看板
       </button>
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 flex-wrap items-center gap-3">

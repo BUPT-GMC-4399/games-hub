@@ -175,12 +175,14 @@ export function PlayPage({
     }
   }
 
-  function handleFullscreen() {
-    if (!stageRef.current) return;
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    } else {
-      stageRef.current.requestFullscreen().catch(() => {});
+  async function handleFullscreen() {
+    const stage = stageRef.current;
+    if (!stage) return;
+    setActionError('');
+    try {
+      await stage.requestFullscreen();
+    } catch {
+      setActionError('无法进入全屏，请检查浏览器的全屏支持。');
     }
   }
 
@@ -265,7 +267,7 @@ export function PlayPage({
       {/* Sandboxed Play Stage */}
       <div
         ref={stageRef}
-        className="relative overflow-hidden rounded-2xl border border-violet-400/25 bg-black shadow-2xl shadow-violet-950/50"
+        className="game-stage relative overflow-hidden rounded-2xl border border-violet-400/25 bg-black shadow-2xl shadow-violet-950/50"
       >
         <iframe
           ref={iframeRef}

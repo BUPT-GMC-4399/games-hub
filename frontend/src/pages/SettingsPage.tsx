@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, ImagePlus, KeyRound, LogOut } from 'lucide-react';
+import { ArrowLeft, ImagePlus, KeyRound } from 'lucide-react';
 import { api, avatarUrl, type McpToken, type PasswordStatus, type PublicAuthConfig, type UserPublic } from '../api';
 import { GitHubIcon } from '../components/AuthModal';
 import { Avatar } from '../components/Navbar';
@@ -10,7 +10,6 @@ interface SettingsPageProps {
   onNavigate: (path: string) => void;
   onUserUpdated: (user: UserPublic) => void;
   onPasswordChanged: () => void;
-  onLogout: () => void;
 }
 
 const panel = 'rounded-2xl border border-violet-300/15 bg-[#151428] p-4 sm:p-6';
@@ -240,7 +239,7 @@ function McpTokenSettings() {
   );
 }
 
-export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPasswordChanged, onLogout }: SettingsPageProps) {
+export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPasswordChanged }: SettingsPageProps) {
   const [security, setSecurity] = useState<PasswordStatus | null>(null);
   const [securityError, setSecurityError] = useState<Feedback | null>(null);
   const [githubFeedback, setGithubFeedback] = useState<Feedback | null>(null);
@@ -368,9 +367,6 @@ export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPa
         <div className="mt-2"><Result feedback={securityError} /></div>
       </section>
       <McpTokenSettings key={user.id} />
-      <button type="button" className={button} onClick={onLogout}>
-        <LogOut className="h-4 w-4" aria-hidden="true" /> 退出登录
-      </button>
     </main>
   );
 }

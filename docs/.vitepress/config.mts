@@ -3,15 +3,15 @@ import { defineConfig } from 'vitepress';
 export default defineConfig({
   base: '/docs/',
   lang: 'zh-CN',
-  title: 'Games Hub 文档',
-  titleTemplate: ':title · Games Hub 文档',
+  title: 'BUPT GAMES HUB 文档',
+  titleTemplate: ':title · BUPT GAMES HUB 文档',
   description:
-    'Games Hub 网页游戏共建与试玩社区官方文档：作品上传规范、试玩沙盒边界、房间联机协议、MCP 服务与自托管部署。',
+    'BUPT GAMES HUB 官方文档，涵盖作品上传、试玩沙盒、房间联机、MCP 服务与自托管部署。',
   cleanUrls: true,
   appearance: 'dark',
 
   head: [
-    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/docs/logo.svg' }],
+    ['link', { rel: 'icon', type: 'image/png', href: '/docs/games-hub-icon.png' }],
     ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
     ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
     [
@@ -24,9 +24,9 @@ export default defineConfig({
   ],
 
   themeConfig: {
-    logo: '/logo.svg',
+    logo: '/games-hub-icon.png',
     logoLink: { link: '/', target: '_self' },
-    siteTitle: 'GAMES HUB',
+    siteTitle: 'BUPT GAMES HUB',
 
     nav: [
       { text: '入门指南', link: '/guide/getting-started', activeMatch: '^/guide/' },
@@ -114,7 +114,7 @@ export default defineConfig({
     darkModeSwitchTitle: '切换到深色模式',
 
     footer: {
-      message: 'Games Hub · 网页游戏共建与试玩社区纯静态文档站',
+      message: 'BUPT GAMES HUB 文档',
       copyright: 'Rust · Poem · PostgreSQL · React · Vite',
     },
   },
