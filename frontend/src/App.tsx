@@ -15,7 +15,7 @@ type Route =
   | { page: 'explore' }
   | { page: 'play'; slug: string }
   | { page: 'profile'; username: string }
-  | { page: 'manage'; gameKey?: string }
+  | { page: 'manage'; gameKey: string }
   | { page: 'admin' }
   | { page: 'settings' }
   | { page: 'dashboard' };
@@ -23,8 +23,8 @@ type Route =
 function parseRoute(pathname: string): Route {
   if (/^\/admin\/?$/.test(pathname)) return { page: 'admin' };
   if (/^\/settings\/?$/.test(pathname)) return { page: 'settings' };
-  if (/^\/dashboard\/?$/.test(pathname)) return { page: 'dashboard' };
-  const manageMatch = /^\/manage\/games(?:\/(new|[0-9a-f-]{36}))?\/?$/.exec(pathname);
+  if (/^\/(?:dashboard|manage\/games)\/?$/.test(pathname)) return { page: 'dashboard' };
+  const manageMatch = /^\/manage\/games\/(new|[0-9a-f-]{36})\/?$/.exec(pathname);
   if (manageMatch) return { page: 'manage', gameKey: manageMatch[1] };
   const playMatch = /^\/play\/([^/]+)\/?$/.exec(pathname);
   if (playMatch) return { page: 'play', slug: decodeRouteSegment(playMatch[1]) };
@@ -80,6 +80,12 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (route.page === 'dashboard' && window.location.pathname.startsWith('/manage/games')) {
+      window.history.replaceState(null, '', `/dashboard${window.location.search}${window.location.hash}`);
+    }
+  }, [route]);
+
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const err = params.get('auth_error');
     const ok = params.get('auth_ok');
@@ -109,7 +115,7 @@ export function App() {
       return;
     }
     setUser(null);
-    if (route.page === 'admin' || route.page === 'settings' || route.page === 'dashboard') navigate('/');
+    if (requiresLogin || route.page === 'manage') navigate('/');
     setRefreshKey((k) => k + 1);
   }
 
@@ -138,6 +144,7 @@ export function App() {
         onNavigate={navigate}
         onOpenAuth={(m) => setAuthMode(m)}
         onOpenUpload={openUpload}
+        onLogout={handleLogout}
       />
 
       {banner && (
@@ -222,7 +229,6 @@ export function App() {
           onNavigate={navigate}
           onUserUpdated={setUser}
           onPasswordChanged={handlePasswordChanged}
-          onLogout={handleLogout}
         />
       )}
 
@@ -232,7 +238,7 @@ export function App() {
 
       {route.page === 'manage' && (
         <GameManagementPage
-          key={`${user?.id ?? 'guest'}:${route.gameKey ?? 'list'}`}
+          key={`${user?.id ?? 'guest'}:${route.gameKey}`}
           gameKey={route.gameKey}
           user={user}
           authReady={!authLoading}
@@ -246,7 +252,7 @@ export function App() {
           onDeleted={() => {
             setRefreshKey((k) => k + 1);
             setBanner({ kind: 'ok', text: '作品已删除' });
-            navigate('/manage/games');
+            navigate('/dashboard');
           }}
         />
       )}
@@ -261,7 +267,7 @@ export function App() {
       )}
 
       <footer className="border-t border-violet-300/10 py-6 text-center text-xs text-slate-500">
-        <span>Games Hub · 网页游戏共建与试玩社区 · Rust · Poem · PostgreSQL · React · Vite</span>
+        <span>BUPT GAMES HUB · 网页游戏共建与试玩社区 · Rust · Poem · PostgreSQL · React · Vite</span>
         <span className="mx-2 text-slate-600" aria-hidden="true">·</span>
         <a
           href="/docs/"

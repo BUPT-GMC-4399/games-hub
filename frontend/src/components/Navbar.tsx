@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { BookOpen, ChevronDown, FolderOpen, LayoutDashboard, LogIn, Plus, Search, Settings, Shield, UserRound } from 'lucide-react';
+import { BookOpen, ChevronDown, LayoutDashboard, LogIn, LogOut, Plus, Search, Settings, Shield, UserRound } from 'lucide-react';
 import { avatarUrl, type UserPublic } from '../api';
 import gamesHubIcon from '../assets/games-hub-icon.png';
 
@@ -10,6 +10,7 @@ interface NavbarProps {
   onNavigate: (path: string) => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onOpenUpload: () => void;
+  onLogout: () => void;
 }
 
 export function Avatar({
@@ -61,37 +62,37 @@ export function Navbar({
   onNavigate,
   onOpenAuth,
   onOpenUpload,
+  onLogout,
 }: NavbarProps) {
   const accountMenu = useRef<HTMLDetailsElement>(null);
   const menuItem = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 text-left text-sm text-slate-200 hover:bg-violet-400/15 focus-visible:outline-2 focus-visible:outline-violet-400';
-  function openAccountPage(path: string) {
+  function closeAccountMenu() {
     if (accountMenu.current) accountMenu.current.open = false;
+  }
+
+  function openAccountPage(path: string) {
+    closeAccountMenu();
     onNavigate(path);
   }
 
   return (
     <header className="top-0 z-40 border-b border-violet-300/12 bg-[#0B0B19]/82 backdrop-blur-xl [@media(min-width:40rem)_and_(min-height:32rem)]:sticky">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2 sm:h-16 sm:flex-nowrap sm:px-6 sm:py-0">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-2 sm:h-16 sm:flex-nowrap sm:gap-x-3 sm:px-6 sm:py-0">
         <button
           type="button"
-          aria-label="Games Hub 游戏广场"
+          aria-label="BUPT GAMES HUB 游戏广场"
           onClick={() => onNavigate('/')}
-          className="group flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl px-1.5 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+          className="group flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 sm:gap-2.5 sm:px-1.5"
         >
           <img
             src={gamesHubIcon}
             alt=""
             width={36}
             height={36}
-            className="transition-transform duration-200 group-hover:scale-105 motion-reduce:transition-none"
+            className="size-7 transition-transform duration-200 group-hover:scale-105 motion-reduce:transition-none sm:size-9"
           />
-          <span className="hidden min-[360px]:block">
-            <span className="block font-heading text-base font-bold leading-none tracking-tight text-slate-50">
-              GAMES HUB
-            </span>
-            <span className="mt-0.5 hidden text-[11px] font-medium text-violet-300/80 sm:block">
-              Web 游戏共建站
-            </span>
+          <span className="whitespace-nowrap font-heading text-xs font-bold leading-none tracking-tight text-slate-50 min-[375px]:text-sm lg:text-base">
+            BUPT GAMES HUB
           </span>
         </button>
 
@@ -117,11 +118,11 @@ export function Navbar({
           />
         </form>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1 min-[375px]:gap-2">
           <a
             href="/docs/"
             aria-label="文档中心"
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-violet-300/15 bg-[#141326] px-3 text-sm font-medium text-slate-200 transition hover:border-violet-400/50 hover:bg-[#1E1C35] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+            className="inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-violet-300/15 bg-[#141326] px-2 text-sm font-medium text-slate-200 transition hover:border-violet-400/50 hover:bg-[#1E1C35] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 sm:px-3"
           >
             <BookOpen className="h-4 w-4 text-violet-300" aria-hidden="true" />
             <span className="hidden md:inline">文档</span>
@@ -153,18 +154,20 @@ export function Navbar({
             >
               <summary
                 aria-label="账号菜单"
-                className="flex h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-violet-300/15 bg-[#16152B] px-2.5 text-sm font-medium text-slate-100 hover:bg-[#1E1C35] focus-visible:outline-2 focus-visible:outline-violet-400 [&::-webkit-details-marker]:hidden"
+                className="flex h-11 cursor-pointer list-none items-center gap-1.5 rounded-xl border border-violet-300/15 bg-[#16152B] px-1.5 text-sm font-medium text-slate-100 hover:bg-[#1E1C35] focus-visible:outline-2 focus-visible:outline-violet-400 min-[375px]:px-2 sm:gap-2 sm:px-2.5 [&::-webkit-details-marker]:hidden"
               >
                 <Avatar name={user.display_name} hue={user.avatar_hue} src={avatarUrl(user.id, user.avatar_version)} />
                 <span className="hidden max-w-28 truncate md:inline">{user.display_name}</span>
-                <ChevronDown className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                <ChevronDown className="hidden h-4 w-4 text-slate-400 min-[375px]:block" aria-hidden="true" />
               </summary>
               <div className="absolute right-0 top-full mt-2 w-52 rounded-xl border border-violet-300/20 bg-[#17162C] p-1.5 shadow-xl">
+                {user.is_admin && (
+                  <button type="button" className={menuItem} onClick={() => openAccountPage('/admin')}>
+                    <Shield className="h-4 w-4" aria-hidden="true" /> 管理员配置
+                  </button>
+                )}
                 <button type="button" className={menuItem} onClick={() => openAccountPage('/dashboard')}>
                   <LayoutDashboard className="h-4 w-4" aria-hidden="true" /> 我的看板
-                </button>
-                <button type="button" className={menuItem} onClick={() => openAccountPage('/manage/games')}>
-                  <FolderOpen className="h-4 w-4" aria-hidden="true" /> 我的作品
                 </button>
                 <button type="button" className={menuItem} onClick={() => openAccountPage('/settings')}>
                   <Settings className="h-4 w-4" aria-hidden="true" /> 个人配置
@@ -172,11 +175,11 @@ export function Navbar({
                 <button type="button" className={menuItem} onClick={() => openAccountPage(`/u/${user.username}`)}>
                   <UserRound className="h-4 w-4" aria-hidden="true" /> 公开主页
                 </button>
-                {user.is_admin && (
-                  <button type="button" className={menuItem} onClick={() => openAccountPage('/admin')}>
-                    <Shield className="h-4 w-4" aria-hidden="true" /> 管理员配置
+                <div className="mt-1 border-t border-violet-300/12 pt-1">
+                  <button type="button" className={menuItem} onClick={() => { closeAccountMenu(); onLogout(); }}>
+                    <LogOut className="h-4 w-4" aria-hidden="true" /> 退出登录
                   </button>
-                )}
+                </div>
               </div>
             </details>
           ) : (

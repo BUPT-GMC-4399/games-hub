@@ -1,15 +1,14 @@
 ---
 layout: home
-title: Games Hub 文档
+title: BUPT GAMES HUB 文档
 titleTemplate: false
 
 hero:
-  name: Games Hub
-  text: 网页游戏共建站文档
+  name: BUPT GAMES HUB
   tagline: 单文件 HTML 与多文件 ZIP 即传即玩、隔离沙盒运行、内置房间联机协议与 MCP 作品管理。
   image:
-    src: /logo.svg
-    alt: Games Hub 标志
+    src: /games-hub-icon.png
+    alt: BUPT GAMES HUB 标志
   actions:
     - theme: brand
       text: 快速上手
@@ -49,6 +48,6 @@ features:
 ---
 
 <div class="gh-home-links">
-  <a class="gh-home-pill" href="/" target="_self">打开 Games Hub 游戏广场 →</a>
+  <a class="gh-home-pill" href="/" target="_self">打开 BUPT GAMES HUB 游戏广场 →</a>
   <a class="gh-home-pill" href="/manage/games/new" target="_self">上传你的第一款作品 →</a>
 </div>

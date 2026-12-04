@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { FolderOpen, Gamepad2, Heart, MessageCircle, Play, Plus, Settings } from 'lucide-react';
-import { api, type GameCardItem, type UserPublic } from '../api';
-import { GameCard } from '../components/GameCard';
+import { Gamepad2, Heart, MessageCircle, Pencil, Play, Plus, Settings } from 'lucide-react';
+import { api, formatRelativeTime, type GameCardItem, type ManagedGameCard, type UserPublic } from '../api';
+import { GameStatusLabel } from '../components/GameStatusLabel';
 
 interface DashboardPageProps {
   user: UserPublic;
@@ -10,23 +10,28 @@ interface DashboardPageProps {
 }
 
 export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageProps) {
-  const [games, setGames] = useState<GameCardItem[] | null>(null);
+  const [games, setGames] = useState<ManagedGameCard[] | null>(null);
+  const [publishedGames, setPublishedGames] = useState<GameCardItem[] | null>(null);
+  const [statsError, setStatsError] = useState(false);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     let active = true;
-    api.dashboard()
+    api.listMyGames()
       .then((items) => { if (active) setGames(items); })
       .catch((err: Error) => { if (active) setError(err.message); });
+    api.dashboard()
+      .then((items) => { if (active) setPublishedGames(items); })
+      .catch(() => { if (active) setStatsError(true); });
     return () => { active = false; };
   }, [retry]);
 
-  const stats = games && [
-    { label: '已发布作品数', icon: Gamepad2, value: games.length },
-    { label: '累计访问（试玩页）', icon: Play, value: games.reduce((sum, game) => sum + game.play_count, 0) },
-    { label: '收到的评论', icon: MessageCircle, value: games.reduce((sum, game) => sum + game.comment_count, 0) },
-    { label: '收到的点赞', icon: Heart, value: games.reduce((sum, game) => sum + game.like_count, 0) },
+  const stats = publishedGames && [
+    { label: '已发布作品数', icon: Gamepad2, value: publishedGames.length },
+    { label: '累计访问（试玩页）', icon: Play, value: publishedGames.reduce((sum, game) => sum + game.play_count, 0) },
+    { label: '收到的评论', icon: MessageCircle, value: publishedGames.reduce((sum, game) => sum + game.comment_count, 0) },
+    { label: '收到的点赞', icon: Heart, value: publishedGames.reduce((sum, game) => sum + game.like_count, 0) },
   ];
 
   return (
@@ -40,27 +45,63 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
           <button type="button" onClick={() => onNavigate('/settings')} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-violet-300/20 bg-[#17162C] px-3 text-sm text-slate-200 hover:bg-[#211E3D]">
             <Settings className="h-4 w-4" aria-hidden="true" /> 个人配置
           </button>
-          <button type="button" onClick={() => onNavigate('/manage/games')} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-violet-300/20 bg-[#17162C] px-3 text-sm text-slate-200 hover:bg-[#211E3D]">
-            <FolderOpen className="h-4 w-4" aria-hidden="true" /> 管理作品
-          </button>
           <button type="button" onClick={onOpenUpload} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl bg-violet-600 px-3 text-sm font-semibold text-white hover:bg-violet-500">
             <Plus className="h-4 w-4" aria-hidden="true" /> 上传作品
           </button>
         </div>
       </header>
 
-      {error ? (
-        <div className="mt-6 rounded-2xl border border-rose-400/25 bg-[#151428] p-5">
-          <p role="alert" className="text-sm text-rose-300">{error}</p>
-          <button type="button" className="mt-3 min-h-11 cursor-pointer rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white" onClick={() => { setError(''); setRetry((n) => n + 1); }}>
-            重试
-          </button>
-        </div>
-      ) : !games || !stats ? (
-        <p role="status" className="mt-6 text-sm text-slate-300">正在加载作品…</p>
-      ) : (
-        <>
-          <dl className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <section className="mt-6" aria-labelledby="my-games">
+        <h2 id="my-games" className="mb-3 font-heading text-xl font-semibold text-white">管理作品</h2>
+        {error ? (
+          <div className="rounded-2xl border border-rose-400/25 bg-[#151428] p-5">
+            <p role="alert" className="text-sm text-rose-300">{error}</p>
+            <button type="button" className="mt-3 min-h-11 cursor-pointer rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white" onClick={() => { setError(''); setStatsError(false); setRetry((n) => n + 1); }}>
+              重试
+            </button>
+          </div>
+        ) : !games ? (
+          <p role="status" className="text-sm text-slate-300">正在加载作品…</p>
+        ) : games.length === 0 ? (
+          <p className="rounded-2xl border border-violet-300/15 bg-[#151428] p-5 text-sm text-slate-300">还没有作品。点击「上传作品」开始。</p>
+        ) : (
+          <ul className="divide-y divide-violet-300/12 rounded-2xl border border-violet-300/15 bg-[#151428]">
+            {games.map((game) => (
+              <li key={game.id}>
+                <button
+                  type="button"
+                  aria-label={`编辑 ${game.title}`}
+                  onClick={() => onNavigate(`/manage/games/${game.id}`)}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-xl p-3 text-left transition hover:bg-violet-400/10 focus-visible:outline-2 focus-visible:outline-violet-400 sm:gap-4 sm:p-4"
+                >
+                  <span className="hidden h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-violet-400/10 text-violet-300 min-[360px]:flex sm:h-14 sm:w-24">
+                    {game.cover_url ? (
+                      <img src={game.cover_url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                    ) : (
+                      <Gamepad2 className="h-5 w-5" aria-hidden="true" />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block line-clamp-2 font-semibold text-white">{game.title}</span>
+                    <span className="mt-1 block text-xs text-slate-400">更新于 {formatRelativeTime(game.updated_at)}</span>
+                  </span>
+                  <GameStatusLabel status={game.status} />
+                  <span className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-violet-200">
+                    <Pencil className="h-4 w-4" aria-hidden="true" /> 编辑
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="mt-8" aria-labelledby="game-stats">
+        <h2 id="game-stats" className="mb-3 font-heading text-xl font-semibold text-white">作品数据</h2>
+        {statsError ? (
+          <p role="status" className="text-sm text-slate-300">暂时无法加载作品数据。</p>
+        ) : stats ? (
+          <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
             {stats.map(({ icon: Icon, label, value }) => (
               <div key={label} className="min-w-0 rounded-2xl border border-violet-300/15 bg-[#151428] p-3 sm:p-4">
                 <dt className="flex items-start gap-2 text-xs leading-5 text-slate-300 sm:text-sm">
@@ -71,20 +112,10 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
             ))}
           </dl>
 
-          <section className="mt-8" aria-labelledby="my-games">
-            <h2 id="my-games" className="mb-4 font-heading text-xl font-semibold text-white">已发布作品</h2>
-            {games.length ? (
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {games.map((game) => (
-                  <GameCard key={game.id} game={game} onOpenGame={(slug) => onNavigate(`/play/${slug}`)} onOpenAuthor={(name) => onNavigate(`/u/${name}`)} />
-                ))}
-              </div>
-            ) : (
-              <p className="rounded-2xl border border-violet-300/15 bg-[#151428] p-5 text-sm text-slate-300">还没有已发布的作品。</p>
-            )}
-          </section>
-        </>
-      )}
+        ) : (
+          <p role="status" className="text-sm text-slate-300">正在加载作品数据…</p>
+        )}
+      </section>
     </main>
   );
 }

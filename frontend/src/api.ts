@@ -229,12 +229,12 @@ async function sendGameForm(
       if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
         resolve(xhr.response as ManagedGame);
       } else if (xhr.status === 502 || xhr.status === 504) {
-        reject(new Error(`上传或保存时与服务器的连接中断 (${xhr.status})，请先检查「我的作品」再重试。`));
+        reject(new Error(`上传或保存时与服务器的连接中断 (${xhr.status})，请先检查「我的看板」再重试。`));
       } else {
         reject(new Error(xhr.response?.error || `保存失败 (${xhr.status})`));
       }
     };
-    xhr.onerror = () => reject(new Error('网络连接中断，请先检查「我的作品」再重试。'));
+    xhr.onerror = () => reject(new Error('网络连接中断，请先检查「我的看板」再重试。'));
     xhr.onabort = () => reject(new Error('已取消上传。'));
     xhr.send(form);
   });

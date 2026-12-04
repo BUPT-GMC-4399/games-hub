@@ -29,6 +29,12 @@ const SORTS = [
   { id: 'likes', label: '最多点赞', icon: Heart },
 ] as const;
 
+const HERO_FEATURES = [
+  { icon: FileCode2, color: 'bg-emerald-400/10 text-emerald-300', title: '单 HTML', detail: '单文件即传即玩' },
+  { icon: FolderArchive, color: 'bg-amber-400/10 text-amber-300', title: 'ZIP 工程', detail: '支持多资源与 WebGL' },
+  { icon: Users, color: 'bg-rose-400/10 text-rose-300', title: '创作者社交', detail: '点赞、评论与关注' },
+];
+
 export function ExplorePage({
   user,
   searchQuery,
@@ -78,12 +84,10 @@ export function ExplorePage({
     };
   }, [searchQuery, sort, followingOnly, refreshKey, retry]);
 
-  const spotlight = !loading && !error && !searchQuery && !followingOnly ? games[0] : null;
-
   return (
     <main className="mx-auto max-w-7xl px-4 pb-16 pt-6 sm:px-6">
       {/* Compact Arcade Hero */}
-      <section className="relative overflow-hidden rounded-3xl border border-violet-400/20 bg-gradient-to-br from-[#171433] via-[#131227] to-[#1A1228] p-6 sm:p-8">
+      <section aria-labelledby="explore-title" className="relative overflow-hidden rounded-3xl border border-violet-400/20 bg-gradient-to-br from-[#171433] via-[#131227] to-[#1A1228] p-5 sm:p-8 lg:p-10">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-violet-600/20 blur-3xl"
@@ -93,58 +97,32 @@ export function ExplorePage({
           className="pointer-events-none absolute -bottom-24 left-1/3 h-64 w-64 rounded-full bg-rose-500/15 blur-3xl"
         />
 
-        <div className="relative grid items-center gap-6 lg:grid-cols-12">
-          <div className="min-w-0 lg:col-span-7">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/15 px-3 py-1 text-xs font-semibold text-violet-200">
-              <Sparkles className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
-              社区共建 · 打开浏览器即刻开玩
-            </span>
-            <h1 className="mt-3 font-heading text-3xl font-bold tracking-tight text-white sm:text-4xl">
-              上传你的 Web 游戏，与同好一起玩出火花
+        <div className="relative grid items-center gap-6 lg:grid-cols-2 lg:gap-8">
+          <div className="min-w-0">
+            <h1 id="explore-title" className="text-2xl font-bold leading-tight tracking-tight text-white min-[375px]:text-3xl sm:text-4xl xl:text-5xl">
+              <span className="block">上传游戏，</span><span className="block text-violet-100">与同好一起碰撞火花</span>
             </h1>
-            <p className="mt-2.5 max-w-xl text-sm leading-6 text-slate-300">
-              无论是一个精巧的单文件 HTML 小游戏，还是 Three.js / Canvas / Godot / Unity WebGL
-              打包的完整 ZIP 工程，拖入即可生成独立沙盒试玩页，收获点赞、评论与关注。
-            </p>
-            <div className="mt-5 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => (user ? onOpenUpload() : onOpenAuth('register'))}
-                className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-rose-500 px-5 text-sm font-semibold text-white shadow-lg shadow-violet-700/30 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                {user ? '上传我的作品' : '免费注册并上传'}
-              </button>
-              {spotlight && (
-                <button
-                  type="button"
-                  onClick={() => onOpenGame(spotlight.slug)}
-                  className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl border border-violet-300/25 bg-white/5 px-5 text-sm font-semibold text-slate-100 transition hover:border-violet-300/50 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-                >
-                  <Play className="h-4 w-4 fill-current text-rose-400" aria-hidden="true" />
-                  立即试玩：{spotlight.title}
-                </button>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={() => (user ? onOpenUpload() : onOpenAuth('register'))}
+              className="mt-5 inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-violet-700 to-rose-700 px-5 text-sm font-semibold text-white shadow-lg shadow-violet-700/30 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {user ? '上传我的作品' : '免费注册并上传'}
+            </button>
           </div>
 
-          <div className="hidden grid-cols-3 gap-3 sm:grid lg:col-span-5">
-            <div className="rounded-2xl border border-violet-300/15 bg-[#0F0E22]/75 p-4 backdrop-blur">
-              <FileCode2 className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-              <div className="mt-2 font-heading text-sm font-semibold text-slate-100">单 HTML</div>
-              <p className="mt-0.5 text-xs text-slate-400">单文件零依赖即传即玩</p>
-            </div>
-            <div className="rounded-2xl border border-violet-300/15 bg-[#0F0E22]/75 p-4 backdrop-blur">
-              <FolderArchive className="h-5 w-5 text-amber-400" aria-hidden="true" />
-              <div className="mt-2 font-heading text-sm font-semibold text-slate-100">ZIP 工程</div>
-              <p className="mt-0.5 text-xs text-slate-400">完整多资源 / WebGL</p>
-            </div>
-            <div className="rounded-2xl border border-violet-300/15 bg-[#0F0E22]/75 p-4 backdrop-blur">
-              <Users className="h-5 w-5 text-rose-400" aria-hidden="true" />
-              <div className="mt-2 font-heading text-sm font-semibold text-slate-100">创作者社交</div>
-              <p className="mt-0.5 text-xs text-slate-400">点赞评论关注互动</p>
-            </div>
-          </div>
+          <ul className="grid grid-cols-3 gap-2 sm:gap-3">
+            {HERO_FEATURES.map(({ icon: Icon, color, title, detail }) => (
+              <li key={title} className="min-w-0 rounded-2xl border border-violet-300/15 bg-[#0F0E22]/75 px-1 py-3 text-center sm:p-4 sm:text-left">
+                <span className={`inline-flex size-9 items-center justify-center rounded-xl ${color}`}>
+                  <Icon className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <p className="mt-1.5 font-heading text-xs font-semibold text-slate-100 sm:mt-3 sm:text-sm">{title}</p>
+                <p className="mt-1 hidden text-xs leading-relaxed text-slate-400 sm:block">{detail}</p>
+              </li>
+            ))}
+          </ul>
         </div>
       </section>
 

@@ -32,7 +32,7 @@
 1. 点击顶部导航栏的 <a href="/manage/games/new" target="_self"><strong>上传作品</strong></a>。
 2. 填写作品标题、一句话简介和详细介绍，也可添加最多 3 个自定义标签。
 3. 上传游戏文件（`.html` / `.htm` 或 `.zip`）以及可选的封面图（未上传封面时系统会自动生成街机风 SVG 封面）。
-4. 选择 **保存草稿**（仅作者在「我的作品」中可见）或 **立即发布**（公开展示在游戏广场与 `/play/<slug>` 试玩页）。
+4. 选择 **保存草稿**（仅作者在「我的看板」中可见）或 **立即发布**（公开展示在游戏广场与 `/play/<slug>` 试玩页）。
 
 ## 常用页面入口
 
@@ -40,8 +40,7 @@
 | :--- | :--- | :--- |
 | 游戏广场 | <a href="/" target="_self"><code>/</code></a> | 浏览和搜索已发布作品，按热度、发布时间、游玩次数或点赞数排序 |
 | 作品试玩页 | `/play/<slug>` | 在沙盒中试玩作品，支持重开、影院宽屏、全屏、点赞与评论 |
-| 我的看板 | <a href="/dashboard" target="_self"><code>/dashboard</code></a> | 查看创作者个人作品播放、点赞与互动统计 |
-| 我的作品 | <a href="/manage/games" target="_self"><code>/manage/games</code></a> | 管理草稿与已发布作品，更新资料或替换游戏包体 |
+| 我的看板 | <a href="/dashboard" target="_self"><code>/dashboard</code></a> | 编辑草稿与已发布作品，更新资料、替换包体或查看互动统计 |
 | 个人配置 | <a href="/settings" target="_self"><code>/settings</code></a> | 修改昵称、简介、头像、密码与 GitHub 账号绑定 |
 | 公开主页 | `/u/<username>` | 展示创作者已发布作品、点赞收藏与关注数据 |
 | 文档中心 | [`/docs/`](/) | 本纯静态文档站，随主站同域部署 |
