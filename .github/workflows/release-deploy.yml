@@ -89,6 +89,7 @@ jobs:
       contents: write
     outputs:
       version_tag: ${{ steps.meta.outputs.version_tag }}
+      revision: ${{ steps.meta.outputs.revision }}
     steps:
       - uses: actions/checkout@v7
 
@@ -100,15 +101,20 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          short_sha="$(git rev-parse --short=7 HEAD)"
+          revision="$(git rev-parse HEAD)"
           if [ -n "${INPUT_TAG}" ]; then
             version_tag="${INPUT_TAG}"
           elif [ "${REF_TYPE}" = "tag" ]; then
             version_tag="${REF_NAME}"
           else
-            version_tag="dev-${short_sha}"
+            version_tag="dev-${revision:0:7}"
+          fi
+          if [[ ! "$version_tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
+            echo "::error::Invalid release version label."
+            exit 1
           fi
           echo "version_tag=${version_tag}" >> "$GITHUB_OUTPUT"
+          echo "revision=${revision}" >> "$GITHUB_OUTPUT"
           echo "Resolved version_tag=${version_tag}"
 
       - name: Install musl-tools
@@ -128,6 +134,9 @@ jobs:
 
       - name: Build static Linux binary
         working-directory: backend
+        env:
+          GAMES_HUB_RELEASE_TAG: ${{ steps.meta.outputs.version_tag }}
+          GAMES_HUB_REVISION: ${{ steps.meta.outputs.revision }}
         run: cargo build --release --locked --target x86_64-unknown-linux-musl
 
       - name: Setup Node.js
@@ -152,14 +161,20 @@ jobs:
           npm run build
 
       - name: Pack thin release payload
+        env:
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/gh-payload
-          cp backend/target/x86_64-unknown-linux-musl/release/games-hub /tmp/gh-payload/games-hub
-          cp -r frontend/dist /tmp/gh-payload/dist
-          cp -r docs/.vitepress/dist /tmp/gh-payload/dist/docs
-          tar -C /tmp/gh-payload -czf "games-hub-release-${{ steps.meta.outputs.version_tag }}.tar.gz" .
-          ls -lh "games-hub-release-${{ steps.meta.outputs.version_tag }}.tar.gz"
+          payload="$(mktemp -d)"
+          trap 'rm -rf -- "$payload"' EXIT
+          test -s frontend/dist/index.html
+          test -s docs/.vitepress/dist/index.html
+          mkdir -p "$payload/dist/docs"
+          cp backend/target/x86_64-unknown-linux-musl/release/games-hub "$payload/games-hub"
+          cp -a frontend/dist/. "$payload/dist/"
+          cp -a docs/.vitepress/dist/. "$payload/dist/docs/"
+          tar -C "$payload" -czf "games-hub-release-$VERSION_TAG.tar.gz" .
+          ls -lh "games-hub-release-$VERSION_TAG.tar.gz"
 
       - name: Upload release payload artifact
         uses: actions/upload-artifact@v7
@@ -177,6 +192,8 @@ jobs:
           prerelease: ${{ endsWith(github.ref_name, '_nightly') }}
           make_latest: ${{ endsWith(github.ref_name, '_nightly') && 'false' || '' }}
           generate_release_notes: true
+          files: games-hub-release-${{ steps.meta.outputs.version_tag }}.tar.gz
+          fail_on_unmatched_files: true
 
       - name: Verify Nightly Release metadata
         if: github.ref_type == 'tag' && endsWith(github.ref_name, '_nightly')
@@ -269,27 +286,39 @@ jobs:
             sleep $((attempt * 3))
           done
 
-      - name: Smoke test public HTTPS endpoint
+      - name: Verify release on Luty Server
         env:
-          APP_DOMAIN: ${{ vars.APP_DOMAIN || 'games.luty.tech' }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          VERSION_TAG: ${{ needs.build.outputs.version_tag }}
+          RELEASE_REVISION: ${{ needs.build.outputs.revision }}
         run: |
           set -euo pipefail
-          resolved="$(getent ahostsv4 "$APP_DOMAIN" | awk '{print $1}' | head -n1 || true)"
-          echo "DNS ${APP_DOMAIN} -> ${resolved:-UNRESOLVED} (expected ${DEPLOY_HOST})"
-          if [ "$resolved" != "$DEPLOY_HOST" ]; then
-            echo "::warning::DNS for ${APP_DOMAIN} does not point to ${DEPLOY_HOST} yet; skipping public HTTPS smoke test."
-            exit 0
-          fi
-          for attempt in $(seq 1 12); do
-            if body="$(curl -fsS --max-time 10 "https://${APP_DOMAIN}/api/health")"; then
-              echo "Public health response: ${body}"
-              echo "$body" | grep -q '"status":"ok"'
-              curl -fsS --max-time 10 "https://${APP_DOMAIN}/docs/" >/dev/null
-              echo "Public docs endpoint ok: https://${APP_DOMAIN}/docs/"
+          health="$(ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o ConnectTimeout=15 "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            'curl -fsS --max-time 10 http://127.0.0.1:48300/docs/ >/dev/null &&
+             curl -fsS --max-time 10 http://127.0.0.1:48300/api/health')"
+          jq -e --arg version "$VERSION_TAG" --arg revision "$RELEASE_REVISION" \
+            '.status == "ok" and .version == $version and .revision == $revision' <<< "$health"
+          echo "Luty Server is serving $VERSION_TAG ($RELEASE_REVISION) and /docs/."
+
+      - name: Verify public release and docs
+        env:
+          APP_DOMAIN: ${{ vars.APP_DOMAIN || 'games.luty.tech' }}
+          VERSION_TAG: ${{ needs.build.outputs.version_tag }}
+          RELEASE_REVISION: ${{ needs.build.outputs.revision }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..12}; do
+            if health="$(curl -fsS --max-time 10 "https://${APP_DOMAIN}/api/health?revision=$RELEASE_REVISION")" \
+              && jq -e --arg version "$VERSION_TAG" --arg revision "$RELEASE_REVISION" \
+                '.status == "ok" and .version == $version and .revision == $revision' <<< "$health" >/dev/null \
+              && docs="$(curl -fsS --max-time 10 "https://${APP_DOMAIN}/docs/?revision=$RELEASE_REVISION")" \
+              && grep -Fq 'name="generator" content="VitePress' <<< "$docs"; then
+              echo "Public HTTPS is serving $VERSION_TAG ($RELEASE_REVISION) and /docs/."
               exit 0
             fi
             sleep 4
           done
-          echo "::error::https://${APP_DOMAIN}/api/health failed"
+          echo "::error::Public HTTPS did not serve $VERSION_TAG ($RELEASE_REVISION) with its docs."
           exit 1
