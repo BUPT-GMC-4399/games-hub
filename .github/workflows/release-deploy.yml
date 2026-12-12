@@ -229,35 +229,48 @@ jobs:
           name: games-hub-release-payload
           path: payload
 
-      - name: Install SSH deploy key and pin host key
+      - name: Configure SSH through Cloudflare Tunnel
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_SSH_HOST_KEY: ${{ vars.DEPLOY_SSH_HOST_KEY }}
         run: |
           set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]+$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ "$DEPLOY_SSH_HOST_KEY" =~ ^ssh-ed25519[[:blank:]][A-Za-z0-9+/=]+$ ]]
+          cloudflared="$RUNNER_TEMP/cloudflared"
+          curl -fsSL --retry 3 --output "$cloudflared" \
+            https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64
+          printf '%s  %s\n' 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef "$cloudflared" \
+            | sha256sum --check --status
+          chmod 0755 "$cloudflared"
           install -m 700 -d ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          for attempt in 1 2 3 4 5; do
-            ssh-keyscan -t ed25519,rsa "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break
-            sleep 3
-          done
-          ssh-keygen -F "$DEPLOY_HOST" -f ~/.ssh/known_hosts >/dev/null
+          printf '%s %s\n' "$DEPLOY_HOST" "$DEPLOY_SSH_HOST_KEY" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host games-hub-deploy
+              HostName $DEPLOY_HOST
+              User $DEPLOY_USER
+              IdentityFile ~/.ssh/deploy_key
+              IdentitiesOnly yes
+              BatchMode yes
+              StrictHostKeyChecking yes
+              ProxyCommand "$cloudflared" access ssh --hostname %h
+          EOF
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts ~/.ssh/config
 
       - name: Upload release payload to luty-server
         env:
-          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
-          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           VERSION_TAG: ${{ needs.build.outputs.version_tag }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
-            -o ConnectTimeout=15 "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p ~/games-hub"
+          ssh -o ConnectTimeout=15 games-hub-deploy "mkdir -p ~/games-hub"
           for attempt in 1 2 3 4 5; do
-            if scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
-                 -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
+            if scp -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
                  "payload/games-hub-release-${VERSION_TAG}.tar.gz" \
-                 "${DEPLOY_USER}@${DEPLOY_HOST}:~/games-hub/"; then
+                 "games-hub-deploy:~/games-hub/"; then
               break
             fi
             [ "$attempt" -lt 5 ] || exit 1
@@ -266,16 +279,13 @@ jobs:
 
       - name: Run remote atomic deploy
         env:
-          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
-          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           VERSION_TAG: ${{ needs.build.outputs.version_tag }}
         run: |
           set -euo pipefail
           for attempt in 1 2 3 4 5; do
             rc=0
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
-              -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
-              "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            ssh -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
+              games-hub-deploy \
               "sudo -n /usr/local/sbin/gmc-games-hub-deploy deploy '${VERSION_TAG}' ~/games-hub/games-hub-release-${VERSION_TAG}.tar.gz" || rc=$?
             if [ "$rc" -eq 0 ]; then
               break
@@ -288,14 +298,11 @@ jobs:
 
       - name: Verify release on Luty Server
         env:
-          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
-          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           VERSION_TAG: ${{ needs.build.outputs.version_tag }}
           RELEASE_REVISION: ${{ needs.build.outputs.revision }}
         run: |
           set -euo pipefail
-          health="$(ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
-            -o ConnectTimeout=15 "${DEPLOY_USER}@${DEPLOY_HOST}" \
+          health="$(ssh -o ConnectTimeout=15 games-hub-deploy \
             'curl -fsS --max-time 10 http://127.0.0.1:48300/docs/ >/dev/null &&
              curl -fsS --max-time 10 http://127.0.0.1:48300/api/health')"
           jq -e --arg version "$VERSION_TAG" --arg revision "$RELEASE_REVISION" \

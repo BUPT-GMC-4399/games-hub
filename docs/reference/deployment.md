@@ -106,5 +106,6 @@ release payload (games-hub-release-vX.Y.Z.tar.gz)
    ```
 
 3. 流水线依次验证标签位于 `origin/main` 历史中、运行后端测试与 `clippy`、构建前端与纯静态文档、编译 musl 静态二进制、将 `frontend/dist` 与 `docs/.vitepress/dist` 合并打包后发布 GitHub Release。
-4. `production` 环境审批通过后，自动将产物推送至服务器构建 `FROM scratch` 镜像、重启容器并通过 Traefik v3 提供自动 HTTPS 证书与健康检查。
-5. **回滚**：在 GitHub Actions 中手动触发 `Release & Deploy Games Hub`，选择历史 `v*` 标签并审批 `production` 环境即可。
+4. `production` 环境的 Runner 通过 Cloudflare Tunnel 连接 `DEPLOY_HOST`，并用 `DEPLOY_SSH_HOST_KEY` 校验服务器身份。上传发布包后，服务器构建 `FROM scratch` 镜像并更新应用容器。
+5. 流水线在服务器和公网检查 `/docs/`，并核对 `/api/health` 返回的 Tag 和提交号。
+6. **重新部署或回滚**可在 GitHub Actions 中选择包含当前部署配置的 `v*` 标签，再手动运行 `Release & Deploy Games Hub`。
