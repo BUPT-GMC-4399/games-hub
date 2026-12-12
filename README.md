@@ -140,6 +140,6 @@ npm run dev
 
 ## 发布与部署
 
-维护者基于最新 `origin/main` 提交推送 `vx.x.x` 标签。[发布流水线](.github/workflows/release-deploy.yml)校验标签，构建后端、前端和 VitePress 文档，创建 GitHub Release，再通过 `production` 环境原子部署并执行健康检查。生产容器由同一个后端进程托管主站与 `/docs/`。
+维护者基于最新 `origin/main` 提交推送 `vx.x.x` 标签。[发布流水线](.github/workflows/release-deploy.yml)校验标签，将后端、前端和 VitePress 文档一起打包，创建 GitHub Release，再通过 `production` 环境部署。流水线在服务器本机和公网核对 `/api/health` 返回的标签与提交号，同时检查 `/docs/`。生产容器由同一个后端进程托管主站和文档。
 
 打标与版本递增见 [版本规范](.agents/rules/release-versioning.md)。回滚时在 GitHub Actions 手动运行发布工作流，并选择历史 `v*` 标签作为运行 ref。

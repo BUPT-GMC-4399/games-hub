@@ -12,7 +12,7 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 
 | 方法 | 路径 | 登录 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/health` | 否 | 检查服务与 PostgreSQL 连通性，正常返回 `{"status":"ok"}` |
+| `GET` | `/api/health` | 否 | 检查服务与 PostgreSQL 连通性。正常响应包含 `status`、`version`（发布标签）和 `revision`（构建提交号） |
 | `POST` / `GET` | `/mcp` | 可选 | 匿名查询公开作品，Bearer MCP 令牌可管理个人作品。拒绝带 `Origin` 的请求 |
 
 ## 账号认证与个人资料

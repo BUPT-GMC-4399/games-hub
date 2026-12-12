@@ -12,6 +12,16 @@ IMAGE_TAG="games-hub:${VERSION_TAG}"
 
 mkdir -p "${APP_DIR}/data/games" "${APP_DIR}/data/covers"
 
+rm -rf "${BUILD_CTX}"
+mkdir -p "${BUILD_CTX}"
+trap 'rm -rf "${BUILD_CTX}"' EXIT
+
+tar -xzf "${PAYLOAD_FILE}" -C "${BUILD_CTX}"
+cp "${APP_DIR}/Dockerfile.release" "${BUILD_CTX}/Dockerfile.release"
+chmod 0755 "${BUILD_CTX}/games-hub"
+test -s "${BUILD_CTX}/dist/index.html"
+test -s "${BUILD_CTX}/dist/docs/index.html"
+
 # Initialize .env once; never overwrite existing database password.
 if [ ! -f "${ENV_FILE}" ]; then
   PG_PASS="$(openssl rand -hex 24)"
@@ -33,15 +43,6 @@ else
     echo "APP_DOMAIN=${APP_DOMAIN_ARG}" >> "${ENV_FILE}"
   fi
 fi
-
-rm -rf "${BUILD_CTX}"
-mkdir -p "${BUILD_CTX}"
-trap 'rm -rf "${BUILD_CTX}"' EXIT
-
-tar -xzf "${PAYLOAD_FILE}" -C "${BUILD_CTX}"
-cp "${APP_DIR}/Dockerfile.release" "${BUILD_CTX}/Dockerfile.release"
-chmod 0755 "${BUILD_CTX}/games-hub"
-test -s "${BUILD_CTX}/dist/index.html"
 
 docker build -f "${BUILD_CTX}/Dockerfile.release" -t "${IMAGE_TAG}" -t "games-hub:latest" "${BUILD_CTX}"
 rm -f "${PAYLOAD_FILE}"

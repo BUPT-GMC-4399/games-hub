@@ -41,7 +41,14 @@ async fn health(Data(state): Data<&AppState>) -> (StatusCode, Json<serde_json::V
         .fetch_one(&state.db)
         .await
     {
-        Ok(_) => (StatusCode::OK, Json(json!({ "status": "ok" }))),
+        Ok(_) => (
+            StatusCode::OK,
+            Json(json!({
+                "status": "ok",
+                "version": option_env!("GAMES_HUB_RELEASE_TAG").unwrap_or("dev"),
+                "revision": option_env!("GAMES_HUB_REVISION").unwrap_or("unknown"),
+            })),
+        ),
         Err(_) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "status": "db_unavailable" })),
