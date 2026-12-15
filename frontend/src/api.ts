@@ -357,7 +357,7 @@ export const api = {
       method: 'POST',
     }),
   multiplayerTicket: (slug: string, signal: AbortSignal) =>
-    request<{ ticket: string }>(`/api/games/${encodeURIComponent(slug)}/multiplayer-ticket`, {
+    request<{ ticket: string; voice_ticket: string }>(`/api/games/${encodeURIComponent(slug)}/multiplayer-ticket`, {
       method: 'POST',
       headers: { 'X-Games-Hub-Multiplayer': '1' },
       signal,

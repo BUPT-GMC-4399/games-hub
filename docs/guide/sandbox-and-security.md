@@ -30,6 +30,7 @@ Games Hub 托管来自社区创作者的任意 HTML/JS/WASM 游戏代码。为�
 | `document.cookie` / `IndexedDB` | 不可用或抛错 | 同上，做好降级处理 |
 | `fetch('./data/level1.json')` | 正常工作 | 使用相对路径加载同包内的 JSON、贴图、音频与 WASM |
 | ES Modules (`<script type="module">`) | 正常工作 | 配合相对路径与服务端 `ACAO: *` 正常加载 |
+| `navigator.mediaDevices.getUserMedia()` | 沙盒无法直接申请麦克风权限 | 使用试玩页提供的[房间语音](/multiplayer/#房间语音)，游戏可控制发言时机和收听音量 |
 | `window.parent.postMessage(...)` | 正常工作 | 用于与主站试玩页交换[游戏联机票据](/multiplayer/) |
 
 ### 安全的本地存档封装示例

@@ -24,6 +24,7 @@ import {
 } from '../api';
 import { GameComments } from '../components/GameComments';
 import { Avatar } from '../components/Navbar';
+import { RoomVoice } from '../components/RoomVoice';
 
 interface PlayPageProps {
   slug: string;
@@ -45,6 +46,7 @@ export function PlayPage({
   const [game, setGame] = useState<GameDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [iframeKey, setIframeKey] = useState(0);
+  const [voiceTicket, setVoiceTicket] = useState<string | null>(null);
   const [theater, setTheater] = useState(false);
   const [copied, setCopied] = useState(false);
   const [pendingAction, setPendingAction] = useState(false);
@@ -82,6 +84,11 @@ export function PlayPage({
   }, [slug, refreshKey]);
 
   useLayoutEffect(() => {
+    if (!user) setVoiceTicket(null);
+  }, [user]);
+
+  useLayoutEffect(() => {
+    setVoiceTicket(null);
     if (gameSlug !== slug) return;
     const controller = new AbortController();
     let requesting = false;
@@ -99,10 +106,12 @@ export function PlayPage({
 
       requesting = true;
       try {
-        const { ticket } = await api.multiplayerTicket(slug, controller.signal);
+        const { ticket, voice_ticket } = await api.multiplayerTicket(slug, controller.signal);
+        if (controller.signal.aborted) return;
+        setVoiceTicket(voice_ticket);
         const url = new URL('/multiplayer/ws', window.location.href);
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-        port.postMessage({ ok: true, ticket, url: url.href });
+        port.postMessage({ ok: true, ticket, url: url.href, voice: Boolean(voice_ticket) });
       } catch (error) {
         if (!controller.signal.aborted) {
           port.postMessage({ ok: false, error: error instanceof Error ? error.message : '无法连接联机服务' });
@@ -267,7 +276,7 @@ export function PlayPage({
       {/* Sandboxed Play Stage */}
       <div
         ref={stageRef}
-        className="game-stage relative overflow-hidden rounded-2xl border border-violet-400/25 bg-black shadow-2xl shadow-violet-950/50"
+        className="game-stage relative flex flex-col overflow-hidden rounded-2xl border border-violet-400/25 bg-black shadow-2xl shadow-violet-950/50"
       >
         <iframe
           ref={iframeRef}
@@ -280,6 +289,9 @@ export function PlayPage({
             theater ? 'h-[78dvh]' : 'aspect-video min-h-[min(15rem,55dvh)] max-h-[74dvh] sm:min-h-[min(23.75rem,65dvh)]'
           }`}
         />
+        {voiceTicket && (
+          <RoomVoice key={voiceTicket} ticket={voiceTicket} frame={iframeRef} />
+        )}
       </div>
 
       {/* Title, Actions, Creator & Comments */}

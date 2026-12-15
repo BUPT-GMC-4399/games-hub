@@ -375,6 +375,7 @@ async fn main() -> Result<()> {
         .at("/api/games/:slug/play", post(games::record_play))
         .at("/api/games/:slug/multiplayer-ticket", post(multiplayer::issue_ticket))
         .at("/multiplayer/ws", get(multiplayer::connect))
+        .at("/multiplayer/voice", get(multiplayer::voice::connect))
         .at("/api/games/:slug/like", post(social::toggle_like))
         .at(
             "/api/games/:slug/comments",
