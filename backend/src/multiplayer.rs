@@ -1,3 +1,5 @@
+pub mod voice;
+
 use std::{collections::HashMap, future::pending, sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
@@ -14,7 +16,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, Semaphore, broadcast},
+    sync::{Mutex, Semaphore, broadcast, watch},
     time::{Instant, interval_at, timeout},
 };
 use uuid::Uuid;
@@ -42,12 +44,14 @@ pub struct Multiplayer {
     tickets: Mutex<HashMap<Uuid, Ticket>>,
     rooms: Mutex<Rooms>,
     connections: Arc<Semaphore>,
+    voice: voice::Hub,
 }
 
 struct Ticket {
     game_id: Uuid,
     user_id: Uuid,
     expires_at: Instant,
+    voice: watch::Sender<voice::Location>,
 }
 
 impl Multiplayer {
@@ -56,16 +60,16 @@ impl Multiplayer {
             tickets: Mutex::default(),
             rooms: Mutex::default(),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            voice: voice::Hub::new(),
         }
     }
 
-    async fn take_ticket(&self, token: Uuid) -> Option<Uuid> {
+    async fn take_ticket(&self, token: Uuid) -> Option<Ticket> {
         self.tickets
             .lock()
             .await
             .remove(&token)
             .filter(|ticket| ticket.expires_at > Instant::now())
-            .map(|ticket| ticket.game_id)
     }
 }
 
@@ -114,15 +118,19 @@ pub async fn issue_ticket(
         ));
     }
     let token = Uuid::new_v4();
+    let expires_at = now + TICKET_TTL;
+    let (voice_ticket, voice) = multiplayer.voice.issue(expires_at).await;
     tickets.insert(
         token,
         Ticket {
             game_id,
             user_id: user.id,
-            expires_at: now + TICKET_TTL,
+            expires_at,
+            voice,
         },
     );
-    let mut response = Json(json!({ "ticket": token })).into_response();
+    let mut response =
+        Json(json!({ "ticket": token, "voice_ticket": voice_ticket })).into_response();
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -233,6 +241,7 @@ struct Room {
     metadata: Option<Value>,
     members: Vec<Uuid>,
     events: broadcast::Sender<String>,
+    voice: voice::Room,
 }
 
 impl Room {
@@ -303,6 +312,7 @@ impl Rooms {
                     metadata,
                     members: vec![player_id],
                     events,
+                    voice: voice::Room::default(),
                 };
                 let event = room.state(&code);
                 *membership = Some(Membership {
@@ -401,14 +411,14 @@ async fn send(socket: &mut WebSocketStream, message: Message) -> bool {
 
 async fn run_connection(multiplayer: &Multiplayer, mut socket: WebSocketStream) {
     let first_message = timeout(SOCKET_TIMEOUT, socket.next()).await;
-    let game_id = if let Ok(Some(Ok(Message::Text(text)))) = first_message
+    let ticket = if let Ok(Some(Ok(Message::Text(text)))) = first_message
         && let Ok(ClientMessage::Connect { ticket }) = serde_json::from_str(&text)
     {
         multiplayer.take_ticket(ticket).await
     } else {
         None
     };
-    let Some(game_id) = game_id else {
+    let Some(Ticket { game_id, voice, .. }) = ticket else {
         send(
             &mut socket,
             Message::Text(
@@ -422,6 +432,7 @@ async fn run_connection(multiplayer: &Multiplayer, mut socket: WebSocketStream) 
         return;
     };
     let player_id = Uuid::new_v4();
+    voice.send_replace(voice::Location::Lobby);
     if !send(
         &mut socket,
         Message::Text(ServerMessage::Ready { player_id }.encode()),
@@ -452,7 +463,20 @@ async fn run_connection(multiplayer: &Multiplayer, mut socket: WebSocketStream) 
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
                         let event = match serde_json::from_str(&text) {
-                            Ok(command) => multiplayer.rooms.lock().await.command(game_id, player_id, &mut membership, command),
+                            Ok(command) => {
+                                let mut rooms = multiplayer.rooms.lock().await;
+                                let result = rooms.command(game_id, player_id, &mut membership, command);
+                                match &result {
+                                    Ok(Some(ServerMessage::Room { code, .. })) => {
+                                        voice.send_replace(rooms.0[code].voice.seat(code, player_id));
+                                    }
+                                    Ok(Some(ServerMessage::Left)) => {
+                                        voice.send_replace(voice::Location::Lobby);
+                                    }
+                                    _ => {}
+                                }
+                                result
+                            }
                             Err(_) => Err("invalid_message"),
                         };
                         match event {
@@ -486,6 +510,7 @@ async fn run_connection(multiplayer: &Multiplayer, mut socket: WebSocketStream) 
             break;
         }
     }
+    drop(voice);
     multiplayer
         .rooms
         .lock()
@@ -515,12 +540,16 @@ mod tests {
                     game_id,
                     user_id,
                     expires_at,
+                    voice: watch::channel(voice::Location::Pending).0,
                 },
             );
         }
-        assert_eq!(multiplayer.take_ticket(token).await, Some(game_id));
-        assert_eq!(multiplayer.take_ticket(token).await, None);
-        assert_eq!(multiplayer.take_ticket(expired).await, None);
+        assert_eq!(
+            multiplayer.take_ticket(token).await.unwrap().game_id,
+            game_id
+        );
+        assert!(multiplayer.take_ticket(token).await.is_none());
+        assert!(multiplayer.take_ticket(expired).await.is_none());
     }
 
     #[test]

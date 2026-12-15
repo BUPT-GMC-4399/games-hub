@@ -13,7 +13,7 @@
 
 - **上传与发布**。网页端接受单文件 `.html` / `.htm`（最大 40 MiB）和静态 `.zip` 工程包（最大 80 MiB）。在「我的看板」保存草稿、修改封面和介绍、替换包体或公开发布。[上传与打包规范](docs/guide/uploading-games.md) · [引擎导出指南](docs/guide/engines-and-export.md)
 - **GitHub Release 导入**。绑定 GitHub 账号和自己名下的公开仓库后，可在「我的看板」导入最大 60 MiB 的 Release ZIP 附件。更新沿用原试玩链接和互动数据，七天内可回滚包体。[导入步骤](docs/guide/uploading-games.md#从-github-release-导入) · [发布 Skill](.agents/README.md#发布-skill)
-- **沙盒试玩与联机**。作品在隔离的 iframe 中运行，支持重开、影院宽屏和全屏。游戏可以接入平台的 2–4 人 WebSocket 房间。[联机接入指南](docs/multiplayer/index.md)
+- **沙盒试玩与联机**。作品在隔离的 iframe 中运行，支持重开、影院宽屏和全屏。平台的 2–4 人 WebSocket 房间支持语音，玩家可选择仅收听或开麦。[联机接入指南](docs/multiplayer/index.md)
 - **创作者社区**。玩家可点赞、评论和关注创作者。作者可以管理作品评论，在「我的看板」查看作品统计，在「个人配置」编辑资料。站点启用 GitHub OAuth 后也可使用 GitHub 登录。[使用指南](docs/guide/getting-started.md)
 - **MCP**。匿名搜索已发布作品，或凭个人 MCP 令牌上传、编辑和发布自己的作品。[MCP 接入说明](docs/mcp/index.md)
 
@@ -124,6 +124,8 @@ npm run dev
 ## 游戏联机
 
 把 [双人井字棋](examples/multiplayer-tic-tac-toe.html) 作为单 HTML 作品上传并发布。双方登录 Games Hub 后打开同一个作品，一人建房并分享房间码，另一人输码加入。游戏代码负责回合、落子和胜负，Games Hub 负责管理房间和转发消息。
+
+双方在试玩画面下方点击「加入语音」即可收听，点击「开麦」才会申请麦克风权限。线上需要 HTTPS，反向代理需保留原始 Host 并支持 `/multiplayer/voice` 的 WebSocket 升级。已有平台房间自动支持语音，创作者可以按需接入[按键说话和距离衰减](docs/multiplayer/index.md#房间语音)。
 
 接入自己的游戏时，从试玩页获取一次性票据，再连接 WebSocket 操作房间。游戏可以查询本作品公开且未满员的房间，并在建房时附带自定义元数据。房主离开后，房主身份自动移交给下一位成员。[联机协议与客户端示例](docs/multiplayer/index.md)
 

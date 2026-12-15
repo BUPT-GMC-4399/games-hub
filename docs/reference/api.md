@@ -55,8 +55,9 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 
 | 方法 | 路径 | 登录 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/games/:slug/multiplayer-ticket` | 是 | 签发 30 秒一次性联机票据（须带同源请求头 `x-games-hub-multiplayer: 1`） |
+| `POST` | `/api/games/:slug/multiplayer-ticket` | 是 | 返回配对的 `ticket` 和 `voice_ticket`，各自一次性使用，30 秒内有效。须带同源请求头 `x-games-hub-multiplayer: 1`，仅将 `ticket` 交给游戏 |
 | `GET` | `/multiplayer/ws` | 票据鉴权 | 升级为 WebSocket 联机连接（须来自 `Origin: null` 沙盒 iframe） |
+| `GET` | `/multiplayer/voice` | 语音票据鉴权 | 试玩页专用 WebSocket，校验 Origin 与 Host，跟随配对的游戏连接进出房间，详见[房间语音](/multiplayer/#房间语音) |
 
 ## 社交互动、看板与管理
 

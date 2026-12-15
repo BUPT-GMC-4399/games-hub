@@ -104,6 +104,7 @@ export default defineConfig({
     proxy: {
       '/api': 'http://127.0.0.1:8080',
       '/multiplayer/ws': { target: 'http://127.0.0.1:8080', ws: true },
+      '/multiplayer/voice': { target: 'http://127.0.0.1:8080', ws: true },
       '/play-files': 'http://127.0.0.1:8080',
       '/covers': 'http://127.0.0.1:8080',
       '/docs': process.env.DOCS_DEV_ORIGIN ?? 'http://127.0.0.1:8080',

@@ -12,7 +12,7 @@ Games Hub 内置了轻量级 WebSocket 房间联机中继服务。创作者无�
 
 - 作品状态必须为 **已发布（`published`）**，且从 Games Hub 试玩页（`/play/<slug>`）的沙盒 iframe 中打开。
 - 参与联机的玩家均需 **登录 Games Hub 账号**。
-- 联机服务仅校验来自沙盒试玩框（`Origin: null`）的 WebSocket 连接与一次性票据。
+- 游戏连接 `/multiplayer/ws` 校验沙盒来源（`Origin: null`）与一次性票据。试玩页单独管理[房间语音](#房间语音)。
 
 ## 三步接入流程
 
@@ -37,7 +37,7 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
       clearTimeout(timer);
       channel.port1.close();
       if (data?.ok) {
-        resolve({ url: data.url, ticket: data.ticket });
+        resolve({ url: data.url, ticket: data.ticket, voice: data.voice === true });
       } else {
         reject(new Error(data?.error || '获取联机票据失败'));
       }
@@ -52,10 +52,11 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
 }
 ```
 
-成功时试玩页返回 `{ ok: true, url, ticket }`，其中：
+成功时试玩页返回 `{ ok: true, url, ticket, voice }`，其中：
 
 - `url`：WebSocket 连接地址（如 `wss://games.luty.tech/multiplayer/ws`）。
 - `ticket`：一次性 UUID 票据，绑定当前作品、**30 秒内有效**、仅可使用一次。
+- `voice` 表示试玩页支持房间语音。玩家是否已开麦由下方的 `games-hub:voice-state` 通知。
 
 ### 第 2 步：连接 WebSocket 并完成握手
 
@@ -127,6 +128,63 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
 | 心跳保活 | 服务端每 `15` 秒发送一次 Ping，连续 `45` 秒无活动自动断开 |
 | 并发与房间总量 | 全站最多 `256` 条同时在线联机连接、`128` 个活跃房间；每用户同时最多 `4` 张待消费票据 |
 | 房间持久化 | 房间状态仅保存在当前服务进程内存中；玩家断线即自动离房，最后一人离开后房间关闭，服务重启时对局结束 |
+
+## 房间语音
+
+接入平台房间的游戏自动获得语音栏。玩家建房或加入房间后，点击试玩画面下方的「加入语音」即可收听，点击「开麦」才会申请麦克风权限。拒绝授权仍可收听。「关麦」释放麦克风，「退出语音」同时停止收听。退出游戏房间、断开游戏连接或重开游戏后，玩家需要重新加入语音。
+
+使用 HTTPS 或本机 localhost 打开试玩页。平台只把音频转发给同房间已加入语音的其他玩家，房间中途加入的玩家也可以收听。声音经过服务器实时中继，服务端不录音。自建后端的房间需要额外接入平台房间才能使用这项能力。
+
+### 按键说话和距离衰减
+
+普通房间语音无需改动游戏。游戏需要控制发言时机时，可以监听试玩页发送的 `games-hub:voice-state`。事件包含游戏连接的 `player_id`、房间码 `code`、是否加入语音 `joined`、玩家是否开麦 `mic` 和当前是否允许发送语音 `transmitting`。首次收到状态时同步游戏规则，此后按玩法变化更新。
+
+```js
+// 例：按住 V 对讲，松开按键、窗口失焦或角色死亡时停止发言。
+let roomVoice;
+let held = false;
+let alive = true;
+function updateTalk() {
+  if (!roomVoice) return;
+  const { player_id, code } = roomVoice;
+  window.parent.postMessage({
+    type: 'games-hub:voice', player_id, code, transmit: held && alive,
+  }, '*');
+}
+window.addEventListener('message', ({ source, data }) => {
+  if (source !== window.parent || data?.type !== 'games-hub:voice-state') return;
+  roomVoice = data;
+  updateTalk();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyV' && !e.repeat) { held = true; updateTalk(); }
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'KeyV') { held = false; updateTalk(); }
+});
+window.addEventListener('blur', () => { held = false; updateTalk(); });
+// 在角色死亡和复活时更新 alive 并调用 updateTalk()。
+
+// 按需传入其他成员的 player_id 和距离，20 个游戏单位之外静音。
+function updateDistances(players) {
+  if (!roomVoice) return;
+  const { player_id, code } = roomVoice;
+  const volumes = Object.fromEntries(players.map(({ id, distance }) =>
+    [id, Math.max(0, 1 - distance / 20)]));
+  window.parent.postMessage({ type: 'games-hub:voice', player_id, code, volumes }, '*');
+}
+```
+
+试玩页只处理当前沙盒窗口发来的、与当前 `player_id` 和 `code` 匹配的控制消息。点击游戏画面后，游戏才能收到键盘事件。以下两个控制字段可按需提供。
+
+- `transmit` 默认为 `true`。`false` 暂停发送，`true` 仅在玩家已主动开麦时恢复发送。游戏无法申请权限、代替玩家加入语音或读取音频流。
+- `volumes` 按其他玩家的 `player_id` 设置本地音量，每次传入完整映射，取值为 0 到 1。省略的玩家按原音量播放，传 `{}` 恢复全部音量。距离衰减在收听端生效，不提供私密频道隔离。
+
+### 部署与流量
+
+反向代理需向同一后端进程转发 `/multiplayer/ws` 和 `/multiplayer/voice`，保留外部 Host、Origin 和 WebSocket 升级头。试玩页保管独立的一次性 `voice_ticket`。服务端根据配对游戏连接的实际房间分配语音会话，每次入房都会更新会话。每个试玩页跟随最近一次成功签发的联机票据，建议同一连接完成查房、进房和退房。
+
+语音采用独立的 WebSocket，不占用游戏消息额度。音频为 16 kHz 单声道 16 位 PCM，每 20 ms 发送 640 字节。开麦时每人上行约 32 KB/s，四人同时开麦时每人下行约 96 KB/s，均未计协议开销。网络拥塞时语音可能延迟或断续。
 
 ## 最小客户端封装示例
 
