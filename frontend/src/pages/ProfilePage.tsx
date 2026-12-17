@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Heart, Play, Plus, Settings, UserCheck, UserPlus, Users } from 'lucide-react';
-import { api, avatarUrl, type ProfileData, type UserPublic } from '../api';
+import { api, avatarUrl, type GameCardItem, type ProfileData, type UserPublic } from '../api';
 import { GitHubIcon } from '../components/AuthModal';
 import { GameCard } from '../components/GameCard';
 import { Avatar } from '../components/Navbar';
@@ -10,6 +10,7 @@ interface ProfilePageProps {
   viewer: UserPublic | null;
   refreshKey: number;
   onNavigate: (path: string) => void;
+  onOpenGame: (game: GameCardItem) => void;
   onOpenUpload: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
 }
@@ -19,6 +20,7 @@ export function ProfilePage({
   viewer,
   refreshKey,
   onNavigate,
+  onOpenGame,
   onOpenUpload,
   onOpenAuth,
 }: ProfilePageProps) {
@@ -248,7 +250,7 @@ export function ProfilePage({
               <GameCard
                 key={g.id}
                 game={g}
-                onOpenGame={(s) => onNavigate(`/play/${s}`)}
+                onOpenGame={onOpenGame}
                 onOpenAuthor={(u) => onNavigate(`/u/${u}`)}
               />
             ))}

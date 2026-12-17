@@ -4,7 +4,7 @@ import { Avatar } from './Navbar';
 
 interface GameCardProps {
   game: GameCardItem;
-  onOpenGame: (slug: string) => void;
+  onOpenGame: (game: GameCardItem) => void;
   onOpenAuthor: (username: string) => void;
 }
 
@@ -62,7 +62,7 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
     <article className="group relative flex flex-col overflow-hidden rounded-2xl border border-violet-300/14 bg-[#17162C] transition duration-200 hover:-translate-y-0.5 hover:border-violet-400/45 hover:bg-[#1D1B36] hover:shadow-xl hover:shadow-violet-950/50">
       <button
         type="button"
-        onClick={() => onOpenGame(game.slug)}
+        onClick={() => onOpenGame(game)}
         className="relative aspect-[16/10] w-full cursor-pointer overflow-hidden bg-[#111022] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400"
         aria-label={`开始试玩 ${game.title}`}
       >
@@ -104,7 +104,7 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
       <div className="flex flex-1 flex-col gap-3 p-4">
         <button
           type="button"
-          onClick={() => onOpenGame(game.slug)}
+          onClick={() => onOpenGame(game)}
           className="cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 rounded"
         >
           <h3 className="line-clamp-1 font-heading text-base font-semibold text-slate-50 transition-colors group-hover:text-violet-200">

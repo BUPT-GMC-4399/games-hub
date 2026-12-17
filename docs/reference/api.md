@@ -78,7 +78,11 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| `GET` | `/play-files/:id/*path` | 沙盒游戏解压后的静态资源（附带 `Access-Control-Allow-Origin: *`） |
+| `GET` | `/play-files/:id/*path` | 沙盒游戏静态资源，使用接口返回的 `play_url` 作为入口，允许沙盒跨域加载 |
 | `GET` | `/covers/:file` | 已发布作品的封面图 |
 | `GET` | `/docs` · `/docs/*path` | 纯静态文档站（`/docs` 自动重定向到 `/docs/`，支持干净路径与静态 404 页） |
 | `GET` | `/` · `/*path` | React 单页应用（SPA）静态资源与回退路由 |
+
+游戏列表和详情中的 `play_url` 指向具体包体。替换包体会切换地址，旧作品的包体 ID 与作品 ID 相同时，版本地址在 ID 前加 `v-`。请使用返回的完整地址，游戏内用相对路径加载资源。分享游戏时请使用 `/play/:slug`。
+
+已发布的版本资源和公开封面可缓存一年。作品撤回后，已缓存的副本仍可能被读取。兼容旧作品 ID 的可变地址和作者私有封面使用 `no-store`。客户端支持 gzip 时，服务端会压缩传输至少 1 KiB 的文本、JSON、XML、SVG 和 WebAssembly 文件。

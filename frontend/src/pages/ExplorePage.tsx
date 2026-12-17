@@ -16,7 +16,7 @@ interface ExplorePageProps {
   user: UserPublic | null;
   searchQuery: string;
   refreshKey: number;
-  onOpenGame: (slug: string) => void;
+  onOpenGame: (game: GameCardItem) => void;
   onOpenAuthor: (username: string) => void;
   onOpenUpload: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;

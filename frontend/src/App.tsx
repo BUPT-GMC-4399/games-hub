@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { api, type PublicAuthConfig, type UserPublic } from './api';
+import { api, type GameCardItem, type PublicAuthConfig, type UserPublic } from './api';
 import { AuthModal } from './components/AuthModal';
 import { Navbar } from './components/Navbar';
 import { AdminPage } from './pages/AdminPage';
@@ -13,7 +13,7 @@ import { ProfilePage } from './pages/ProfilePage';
 
 type Route =
   | { page: 'explore' }
-  | { page: 'play'; slug: string }
+  | { page: 'play'; slug: string; card?: GameCardItem }
   | { page: 'profile'; username: string }
   | { page: 'manage'; gameKey: string }
   | { page: 'admin' }
@@ -57,14 +57,19 @@ export function App() {
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const navigate = useCallback((path: string, replace = false) => {
+  const navigate = useCallback((path: string, replace = false, card?: GameCardItem) => {
     if (window.location.pathname !== path) {
       if (replace) window.history.replaceState(null, '', path);
       else window.history.pushState(null, '', path);
     }
-    setRoute(parseRoute(path));
+    const next = parseRoute(path);
+    setRoute(next.page === 'play' && card?.slug === next.slug ? { ...next, card } : next);
     window.scrollTo({ top: 0 });
   }, []);
+
+  function openGame(card: GameCardItem) {
+    navigate(`/play/${card.slug}`, false, card);
+  }
 
   const refreshAuthConfig = useCallback(() => {
     api
@@ -175,7 +180,7 @@ export function App() {
           user={user}
           searchQuery={searchQuery}
           refreshKey={refreshKey}
-          onOpenGame={(slug) => navigate(`/play/${slug}`)}
+          onOpenGame={openGame}
           onOpenAuthor={(username) => navigate(`/u/${username}`)}
           onOpenUpload={openUpload}
           onOpenAuth={(m) => setAuthMode(m)}
@@ -186,6 +191,7 @@ export function App() {
         <PlayPage
           key={route.slug}
           slug={route.slug}
+          card={route.card}
           user={user}
           refreshKey={refreshKey}
           onNavigate={navigate}
@@ -198,6 +204,7 @@ export function App() {
         <ProfilePage
           key={route.username}
           username={route.username}
+          onOpenGame={openGame}
           viewer={user}
           refreshKey={refreshKey}
           onNavigate={navigate}
