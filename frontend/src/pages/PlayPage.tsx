@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -19,6 +19,7 @@ import {
   avatarUrl,
   formatBytes,
   formatRelativeTime,
+  type GameCardItem,
   type GameDetail,
   type UserPublic,
 } from '../api';
@@ -28,6 +29,7 @@ import { RoomVoice } from '../components/RoomVoice';
 
 interface PlayPageProps {
   slug: string;
+  card?: GameCardItem;
   user: UserPublic | null;
   onNavigate: (path: string) => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
@@ -37,6 +39,7 @@ interface PlayPageProps {
 
 export function PlayPage({
   slug,
+  card,
   user,
   onNavigate,
   onOpenAuth,
@@ -54,12 +57,15 @@ export function PlayPage({
   const stageRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const countedSlugRef = useRef<string | null>(null);
-  const gameSlug = game?.slug;
+  const detailRequest = useRef<Promise<GameDetail> | null>(null);
+  const stageGame = game ?? card;
+  const playUrl = stageGame?.play_url;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let cancelled = false;
     setError(null);
-    api.getGame(slug)
+    detailRequest.current = api.getGame(slug);
+    detailRequest.current
       .then((detail) => {
         if (cancelled) return;
         setGame(detail);
@@ -89,7 +95,7 @@ export function PlayPage({
 
   useLayoutEffect(() => {
     setVoiceTicket(null);
-    if (gameSlug !== slug) return;
+    if (!playUrl || error) return;
     const controller = new AbortController();
     let requesting = false;
 
@@ -106,6 +112,9 @@ export function PlayPage({
 
       requesting = true;
       try {
+        // The cached frame may be ready before the server confirms the current bundle.
+        const detail = await detailRequest.current;
+        if (controller.signal.aborted || detail?.play_url !== playUrl) return;
         const { ticket, voice_ticket } = await api.multiplayerTicket(slug, controller.signal);
         if (controller.signal.aborted) return;
         setVoiceTicket(voice_ticket);
@@ -127,7 +136,7 @@ export function PlayPage({
       window.removeEventListener('message', issueTicket);
       controller.abort();
     };
-  }, [slug, gameSlug, iframeKey]);
+  }, [slug, playUrl, iframeKey, error]);
 
   async function handleLike() {
     if (!game || pendingAction) return;
@@ -205,7 +214,7 @@ export function PlayPage({
       .catch(() => {});
   }
 
-  if (!game && !error) {
+  if (!stageGame && !error) {
     return (
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         <div role="status" className="aspect-video w-full animate-pulse rounded-2xl bg-[#151428]">
@@ -215,7 +224,7 @@ export function PlayPage({
     );
   }
 
-  if (error || !game) {
+  if (error || !stageGame) {
     return (
       <main className="mx-auto max-w-3xl px-4 py-16 text-center">
         <p role="alert" className="text-rose-300">{error || '未找到该游戏作品'}</p>
@@ -231,8 +240,8 @@ export function PlayPage({
     );
   }
 
-  const isOwner = user?.id === game.author_id;
-  const isSingle = game.kind === 'single_html';
+  const isOwner = user?.id === stageGame.author_id;
+  const isSingle = stageGame.kind === 'single_html';
 
   return (
     <main className={`mx-auto px-4 pb-16 pt-5 sm:px-6 ${theater ? 'max-w-[1440px]' : 'max-w-6xl'}`}>
@@ -280,9 +289,9 @@ export function PlayPage({
       >
         <iframe
           ref={iframeRef}
-          key={`${game.id}-${iframeKey}`}
-          src={game.play_url}
-          title={game.title}
+          key={`${stageGame.play_url}-${iframeKey}`}
+          src={stageGame.play_url}
+          title={stageGame.title}
           sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"
           allow="fullscreen; gamepad"
           className={`block w-full border-0 bg-black ${
@@ -296,7 +305,7 @@ export function PlayPage({
 
       {/* Title, Actions, Creator & Comments */}
       {actionError && <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{actionError}</p>}
-      <div className="mt-6 grid gap-6 lg:grid-cols-12">
+      {game && <div className="mt-6 grid gap-6 lg:grid-cols-12">
         <div className="min-w-0 space-y-6 lg:col-span-8">
           <div className="rounded-2xl border border-violet-300/14 bg-[#151428] p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -493,7 +502,7 @@ export function PlayPage({
             </p>
           </div>
         </aside>
-      </div>
+      </div>}
     </main>
   );
 }

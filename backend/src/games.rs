@@ -6,10 +6,11 @@ use std::{
     time::Instant,
 };
 
+use async_compression::{Level, tokio::bufread::GzipEncoder};
 use chrono::{DateTime, Utc};
 use flate2::read::MultiGzDecoder;
 use poem::{
-    Request, Response, handler,
+    Body, Request, Response, handler,
     http::{HeaderValue, StatusCode, header},
     web::{Data, Field, Json, Multipart, Path as PathParam, Query, cookie::CookieJar},
 };
@@ -35,6 +36,7 @@ pub(crate) const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
 const MAX_SLUG_LEN: usize = 60;
 const MAX_GAME_TAGS: usize = 3;
 const COPY_BUFFER_BYTES: usize = 128 * 1024;
+const IMMUTABLE_ASSET: &str = "public, max-age=31536000, immutable";
 
 const ALLOWED_CATEGORIES: &[&str] = &[
     "arcade", "action", "puzzle", "strategy", "rpg", "3d", "rhythm", "casual", "other",
@@ -86,7 +88,10 @@ impl GameItem {
         let entry = url::form_urlencoded::byte_serialize(entry.as_bytes())
             .collect::<String>()
             .replace('+', "%20");
-        Some(format!("/play-files/{id}/{entry}"))
+        // Migrated games and built-in demos share their original bundle ID with the
+        // mutable game alias. Give that bundle a distinct, version-only cache key.
+        let prefix = if id == self.id { "v-" } else { "" };
+        Some(format!("/play-files/{prefix}{id}/{entry}"))
     }
 
     fn cover_url(&self) -> Option<String> {
@@ -1289,14 +1294,20 @@ pub async fn record_play(
 #[handler]
 pub async fn serve_play_file(
     Data(state): Data<&AppState>,
-    PathParam((id, rel_path)): PathParam<(Uuid, String)>,
+    PathParam((key, rel_path)): PathParam<(String, String)>,
+    req: &Request,
 ) -> AppResult<Response> {
+    let version = key.strip_prefix("v-");
+    let id = Uuid::parse_str(version.unwrap_or(&key))
+        .map_err(|_| AppError::bad_request("invalid game file id"))?;
     let safe_rel =
         sanitize_rel_path(&rel_path).ok_or_else(|| AppError::bad_request("invalid asset path"))?;
-    let bundle_id: Uuid = sqlx::query_scalar(
-        "SELECT bundle_id FROM games WHERE (bundle_id = $1 OR id = $1) AND status = 'published'",
+    let (game_id, bundle_id): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT id, bundle_id FROM games
+         WHERE (bundle_id = $1 OR (id = $1 AND $2)) AND status = 'published'",
     )
     .bind(id)
+    .bind(version.is_none())
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::not_found("game file not found"))?;
@@ -1305,21 +1316,44 @@ pub async fn serve_play_file(
         .join(bundle_id.to_string())
         .join(&safe_rel);
 
-    let bytes = read_asset(&full).await?;
-    let mime = mime_guess::from_path(&full)
-        .first_or_octet_stream()
-        .essence_str()
-        .to_owned();
-    let content_type = if mime == "text/html" {
-        "text/html; charset=utf-8".to_owned()
-    } else if mime == "application/javascript" || mime == "text/javascript" {
-        "text/javascript; charset=utf-8".to_owned()
+    // Legacy game IDs can resolve to a different bundle after an update.
+    let cache = if version.is_some() || id != game_id {
+        IMMUTABLE_ASSET
     } else {
-        mime
+        "no-store"
     };
+    play_response(&full, cache, req).await
+}
 
-    Ok(Response::builder()
-        .status(StatusCode::OK)
+fn accepts_gzip(req: &Request) -> bool {
+    req.headers()
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|item| {
+            let (coding, weight) = item.split_once(';').unwrap_or((item, "q=1"));
+            coding.trim().eq_ignore_ascii_case("gzip")
+                && weight.trim().split_once('=').is_some_and(|(key, value)| {
+                    key.trim().eq_ignore_ascii_case("q")
+                        && value
+                            .trim()
+                            .parse::<f32>()
+                            .is_ok_and(|q| q > 0.0 && q <= 1.0)
+                })
+        })
+}
+
+async fn play_response(path: &Path, cache: &'static str, req: &Request) -> AppResult<Response> {
+    let (file, len) = open_asset(path).await?;
+    let content_type = crate::content_type_for_static(path);
+    let compressible = len >= 1024
+        && (content_type.starts_with("text/")
+            || matches!(
+                content_type.as_str(),
+                "application/json" | "application/wasm" | "image/svg+xml" | "application/xml"
+            ));
+    let mut response = Response::builder()
         .header(header::CONTENT_TYPE, content_type)
         .header(
             header::CONTENT_SECURITY_POLICY,
@@ -1340,8 +1374,20 @@ pub async fn serve_play_file(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
         )
-        .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
-        .body(bytes))
+        .header(header::CACHE_CONTROL, cache);
+    let reader = tokio::io::BufReader::with_capacity(COPY_BUFFER_BYTES, file);
+    if compressible {
+        response = response.header(header::VARY, "Accept-Encoding");
+        if accepts_gzip(req) {
+            let gzip = GzipEncoder::with_quality(reader, Level::Precise(4));
+            return Ok(response
+                .header(header::CONTENT_ENCODING, "gzip")
+                .body(Body::from_async_read(gzip)));
+        }
+    }
+    Ok(response
+        .header(header::CONTENT_LENGTH, len)
+        .body(Body::from_async_read(reader)))
 }
 
 #[handler]
@@ -1361,7 +1407,7 @@ pub async fn serve_cover(
     if !exists {
         return Err(AppError::not_found("cover not found"));
     }
-    cover_response(state, &file).await
+    cover_response(state, &file, IMMUTABLE_ASSET).await
 }
 
 #[handler]
@@ -1380,21 +1426,28 @@ pub async fn serve_my_cover(
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::not_found("cover not found"))?;
-    cover_response(state, &cover).await
+    cover_response(state, &cover, "no-store").await
 }
 
-async fn read_asset(path: &Path) -> AppResult<Vec<u8>> {
-    tokio::fs::read(path).await.map_err(|err| match err.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::IsADirectory => {
-            AppError::not_found("asset not found")
-        }
-        _ => err.into(),
-    })
+async fn open_asset(path: &Path) -> AppResult<(tokio::fs::File, u64)> {
+    let file = tokio::fs::File::open(path)
+        .await
+        .map_err(|err| match err.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::IsADirectory => {
+                AppError::not_found("asset not found")
+            }
+            _ => err.into(),
+        })?;
+    let metadata = file.metadata().await?;
+    if !metadata.is_file() {
+        return Err(AppError::not_found("asset not found"));
+    }
+    Ok((file, metadata.len()))
 }
 
-async fn cover_response(state: &AppState, file: &str) -> AppResult<Response> {
+async fn cover_response(state: &AppState, file: &str, cache: &'static str) -> AppResult<Response> {
     let full = state.covers_dir().join(file);
-    let bytes = read_asset(&full).await?;
+    let (file, len) = open_asset(&full).await?;
     let mime = mime_guess::from_path(&full)
         .first_or_octet_stream()
         .essence_str()
@@ -1403,8 +1456,12 @@ async fn cover_response(state: &AppState, file: &str) -> AppResult<Response> {
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
-        .body(bytes))
+        .header(header::CACHE_CONTROL, cache)
+        .header(header::CONTENT_LENGTH, len)
+        .body(Body::from_async_read(tokio::io::BufReader::with_capacity(
+            COPY_BUFFER_BYTES,
+            file,
+        ))))
 }
 
 #[cfg(test)]
@@ -1438,6 +1495,147 @@ mod tests {
             file,
             bytes: data.len() as u64,
         }
+    }
+
+    #[tokio::test]
+    async fn play_stream_negotiates_gzip_and_preserves_sandbox_headers() {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("game.js");
+        let source = "console.log('fixture');\n".repeat(12_000);
+        fs::write(&path, &source).unwrap();
+        let request = |encoding: &'static str| {
+            Request::builder()
+                .header(header::ACCEPT_ENCODING, encoding)
+                .finish()
+        };
+        let res = play_response(&path, IMMUTABLE_ASSET, &request("br, GZip; q=0.8"))
+            .await
+            .unwrap();
+        assert_eq!(res.header(header::CONTENT_ENCODING), Some("gzip"));
+        assert_eq!(res.header(header::CONTENT_LENGTH), None);
+        assert_eq!(res.header(header::VARY), Some("Accept-Encoding"));
+        assert_eq!(
+            res.header(header::CONTENT_TYPE),
+            Some("text/javascript; charset=utf-8")
+        );
+        assert_eq!(res.header(header::CACHE_CONTROL), Some(IMMUTABLE_ASSET));
+        assert_eq!(res.header(header::ACCESS_CONTROL_ALLOW_ORIGIN), Some("*"));
+        assert_eq!(
+            res.header("Cross-Origin-Resource-Policy"),
+            Some("cross-origin")
+        );
+        assert_eq!(res.header(header::X_CONTENT_TYPE_OPTIONS), Some("nosniff"));
+        assert_eq!(
+            res.header(header::CONTENT_SECURITY_POLICY),
+            Some("sandbox allow-scripts allow-pointer-lock allow-forms allow-downloads")
+        );
+        let compressed = res.into_body().into_vec().await.unwrap();
+        let mut decoded = String::new();
+        MultiGzDecoder::new(&compressed[..])
+            .read_to_string(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, source);
+
+        let res = play_response(&path, "no-store", &request("gzip;q=0, *"))
+            .await
+            .unwrap();
+        assert_eq!(res.header(header::VARY), Some("Accept-Encoding"));
+        assert_eq!(res.header(header::CONTENT_ENCODING), None);
+        assert_eq!(res.header(header::CACHE_CONTROL), Some("no-store"));
+        assert_eq!(
+            res.headers()[header::CONTENT_LENGTH],
+            source.len().to_string()
+        );
+        assert_eq!(res.into_body().into_string().await.unwrap(), source);
+    }
+
+    #[tokio::test]
+    async fn small_and_binary_assets_stream_unchanged() {
+        let tmp = tempdir().unwrap();
+        let req = Request::builder()
+            .header(header::ACCEPT_ENCODING, "gzip")
+            .finish();
+        for (name, size) in [("index.html", 512), ("image.png", COPY_BUFFER_BYTES + 1)] {
+            let path = tmp.path().join(name);
+            let bytes = vec![42; size];
+            fs::write(&path, &bytes).unwrap();
+            let res = play_response(&path, IMMUTABLE_ASSET, &req).await.unwrap();
+            assert_eq!(res.header(header::CONTENT_ENCODING), None);
+            assert_eq!(res.headers()[header::CONTENT_LENGTH], size.to_string());
+            assert_eq!(res.into_body().into_vec().await.unwrap(), bytes);
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a local PostgreSQL DATABASE_URL"]
+    async fn game_alias_tracks_replacements_but_version_urls_never_switch_files(db: PgPool) {
+        use poem::{Endpoint, EndpointExt, Route, get};
+        use std::sync::Arc;
+
+        let tmp = tempdir().unwrap();
+        let state = AppState {
+            db: db.clone(),
+            http: reqwest::Client::new(),
+            github_games: Arc::new(crate::github_games::GithubGames::new().unwrap()),
+            cfg: Arc::new(crate::state::AppConfig {
+                data_dir: tmp.path().to_owned(),
+                frontend_dir: tmp.path().join("frontend"),
+                docs_dir: tmp.path().join("docs"),
+                cookie_secure: false,
+            }),
+        };
+        crate::seed::seed_if_empty(&state).await.unwrap();
+        let original = fetch_public_game(&db, "neon-drift", None).await.unwrap();
+        let id = original.item.id;
+        let old_url = original.play_url.unwrap();
+        let alias = format!("/play-files/{id}/index.html");
+        let replacement = Uuid::new_v4();
+        store_game_bundle(
+            GameUpload::Html(b"new".to_vec()),
+            &state.games_dir().join(replacement.to_string()),
+        )
+        .unwrap();
+        let app = Route::new()
+            .at("/play-files/:id/*path", get(serve_play_file))
+            .data(state);
+        let load =
+            |path: &str| app.get_response(Request::builder().uri(path.parse().unwrap()).finish());
+        assert_eq!(
+            load(&old_url).await.header(header::CACHE_CONTROL),
+            Some(IMMUTABLE_ASSET)
+        );
+        assert_eq!(
+            load(&alias).await.header(header::CACHE_CONTROL),
+            Some("no-store")
+        );
+
+        sqlx::query("UPDATE games SET bundle_id = $1 WHERE id = $2")
+            .bind(replacement)
+            .bind(id)
+            .execute(&db)
+            .await
+            .unwrap();
+        let new_url = fetch_public_game(&db, "neon-drift", None)
+            .await
+            .unwrap()
+            .play_url
+            .unwrap();
+        assert_ne!(old_url, new_url);
+        assert_eq!(load(&old_url).await.status(), StatusCode::NOT_FOUND);
+        let current = load(&new_url).await;
+        assert_eq!(current.header(header::CACHE_CONTROL), Some(IMMUTABLE_ASSET));
+        assert_eq!(current.into_body().into_string().await.unwrap(), "new");
+        let legacy = load(&alias).await;
+        assert_eq!(legacy.header(header::CACHE_CONTROL), Some("no-store"));
+        assert_eq!(legacy.into_body().into_string().await.unwrap(), "new");
+
+        sqlx::query("UPDATE games SET status = 'draft' WHERE id = $1")
+            .bind(id)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(load(&new_url).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(load(&alias).await.status(), StatusCode::NOT_FOUND);
     }
 
     #[test]

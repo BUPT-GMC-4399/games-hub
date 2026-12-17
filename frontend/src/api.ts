@@ -93,6 +93,7 @@ export interface GameCardItem {
   author_display_name: string;
   author_avatar_hue: number;
   author_avatar_version: string | null;
+  /** Bundle-specific URL supplied by the server. A game ID can refer to multiple versions. */
   play_url: string;
   cover_url: string | null;
 }
