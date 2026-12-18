@@ -51,6 +51,16 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `PATCH` | `/api/my-games/:id` | 会话 Cookie 或 MCP 令牌（作者） | 按 UUID 更新作品资料或包体（`multipart/form-data`） |
 | `GET` | `/api/my-games/:id/cover/:file` | 是（作者） | 获取自己草稿作品的私有封面图 |
 
+## 玩家反馈
+
+| 方法 | 路径 | 登录 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/feedback/:game_id` | 是 | 按作品 UUID 提交，限已发布作品，成功返回 204 |
+| `GET` | `/api/dashboard/feedback` | 是（作者） | 查询自己收到的反馈。可传 `game_id` 和从 0 开始的 `offset`。按时间倒序每页 20 条，返回 `items` 和 `has_more` |
+| `GET` | `/api/dashboard/feedback/:id/screenshot` | 是（作者） | 按反馈 UUID 读取 PNG 截图，响应禁止缓存 |
+
+提交请求使用 `multipart/form-data` 和请求头 `X-Games-Hub-Feedback: 1`。每个账号每 10 分钟最多提交 10 次。`description` 需要 1 至 2000 字。`kind` 为 `suggestion` 时只提交文字，为 `bug` 时必须附带 `screenshot`。截图为静态 PNG，最大 4 MiB，最长边 1600 像素，总像素不超过 100 万。前端会缩放图片并转换为 PNG。
+
 ## 游戏联机
 
 | 方法 | 路径 | 登录 | 说明 |
@@ -83,6 +93,6 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `GET` | `/docs` · `/docs/*path` | 纯静态文档站（`/docs` 自动重定向到 `/docs/`，支持干净路径与静态 404 页） |
 | `GET` | `/` · `/*path` | React 单页应用（SPA）静态资源与回退路由 |
 
-游戏列表和详情中的 `play_url` 指向具体包体。替换包体会切换地址，旧作品的包体 ID 与作品 ID 相同时，版本地址在 ID 前加 `v-`。请使用返回的完整地址，游戏内用相对路径加载资源。分享游戏时请使用 `/play/:slug`。
+游戏列表和详情中的 `play_url` 指向具体包体和运行时版本，当前目录格式为 `/play-files/r1-<bundle_id>/`，原有 `v-` 版本地址仍可访问。请使用返回的完整地址，游戏内用相对路径加载资源。分享游戏时请使用 `/play/:slug`。
 
 已发布的版本资源和公开封面可缓存一年。作品撤回后，已缓存的副本仍可能被读取。兼容旧作品 ID 的可变地址和作者私有封面使用 `no-store`。客户端支持 gzip 时，服务端会压缩传输至少 1 KiB 的文本、JSON、XML、SVG 和 WebAssembly 文件。

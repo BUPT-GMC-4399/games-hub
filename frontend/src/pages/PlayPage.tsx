@@ -6,10 +6,12 @@ import {
   FolderArchive,
   Heart,
   Maximize2,
+  Minimize2,
   Pencil,
   Play,
   RotateCcw,
   Share2,
+  Terminal,
   Trash2,
   UserCheck,
   UserPlus,
@@ -24,6 +26,7 @@ import {
   type UserPublic,
 } from '../api';
 import { GameComments } from '../components/GameComments';
+import { PlayConsole } from '../components/PlayConsole';
 import { Avatar } from '../components/Navbar';
 import { RoomVoice } from '../components/RoomVoice';
 
@@ -50,11 +53,11 @@ export function PlayPage({
   const [error, setError] = useState<string | null>(null);
   const [iframeKey, setIframeKey] = useState(0);
   const [voiceTicket, setVoiceTicket] = useState<string | null>(null);
-  const [theater, setTheater] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [consoleOpen, setConsoleOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [pendingAction, setPendingAction] = useState(false);
   const [actionError, setActionError] = useState('');
-  const stageRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const countedSlugRef = useRef<string | null>(null);
   const detailRequest = useRef<Promise<GameDetail> | null>(null);
@@ -193,16 +196,61 @@ export function PlayPage({
     }
   }
 
-  async function handleFullscreen() {
-    const stage = stageRef.current;
-    if (!stage) return;
-    setActionError('');
-    try {
-      await stage.requestFullscreen();
-    } catch {
-      setActionError('无法进入全屏，请检查浏览器的全屏支持。');
-    }
+  function focusGame() {
+    requestAnimationFrame(() => {
+      if (!document.querySelector('dialog[open]')) iframeRef.current?.contentWindow?.focus();
+    });
   }
+
+  function toggleFullscreen() {
+    setExpanded((current) => !current);
+    focusGame();
+  }
+
+  function closeConsole() {
+    setConsoleOpen(false);
+    focusGame();
+  }
+
+  useLayoutEffect(() => {
+    const native = window.matchMedia('(display-mode: fullscreen)');
+    // The browser can consume F11 before delivering a keydown to the page.
+    const syncBrowserMode = () => setExpanded(native.matches);
+    syncBrowserMode();
+    native.addEventListener('change', syncBrowserMode);
+    return () => native.removeEventListener('change', syncBrowserMode);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (error) return;
+    function handleKey(event: KeyboardEvent) {
+      if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
+          document.querySelector('dialog[open]:not([aria-labelledby="console-title"])')) return;
+      if (event.key === 'F11' && !event.shiftKey) {
+        if (!event.repeat) toggleFullscreen();
+      } else if (playUrl && event.code === 'Backquote' && event.shiftKey) {
+        if (!consoleOpen && event.target instanceof HTMLElement &&
+            (event.target.isContentEditable || event.target.matches('input, textarea'))) return;
+        event.preventDefault();
+        if (event.repeat) return;
+        if (consoleOpen) closeConsole();
+        else setConsoleOpen(true);
+      }
+    }
+    function handleGameKey(event: MessageEvent) {
+      const frame = iframeRef.current;
+      if (!frame || event.origin !== 'null' || event.source !== frame.contentWindow ||
+          document.activeElement !== frame || document.querySelector('dialog[open]')) return;
+      if (event.data?.type === 'games-hub:fullscreen') toggleFullscreen();
+      if (event.data?.type === 'games-hub:console') setConsoleOpen(true);
+    }
+    window.addEventListener('keydown', handleKey, true);
+    window.addEventListener('message', handleGameKey);
+    return () => {
+      window.removeEventListener('keydown', handleKey, true);
+      window.removeEventListener('message', handleGameKey);
+    };
+  }, [playUrl, error, consoleOpen]);
 
   function handleShare() {
     navigator.clipboard
@@ -244,7 +292,7 @@ export function PlayPage({
   const isSingle = stageGame.kind === 'single_html';
 
   return (
-    <main className={`mx-auto px-4 pb-16 pt-5 sm:px-6 ${theater ? 'max-w-[1440px]' : 'max-w-6xl'}`}>
+    <main className="mx-auto max-w-6xl px-4 pb-16 pt-5 sm:px-6">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
@@ -266,25 +314,29 @@ export function PlayPage({
           </button>
           <button
             type="button"
-            onClick={() => setTheater((t) => !t)}
-            className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-300/15 bg-[#141326] px-3 text-xs font-medium text-slate-200 transition hover:border-violet-400/45 lg:inline-flex"
+            onClick={() => setConsoleOpen(true)}
+            aria-haspopup="dialog"
+            title="运行时控制台 (Shift + `)"
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-300/15 bg-[#141326] px-3 text-xs font-medium text-slate-200 transition hover:border-violet-400/45"
           >
-            {theater ? '标准视图' : '影院宽屏'}
+            <Terminal className="size-4" aria-hidden />
+            控制台 <kbd className="hidden text-violet-300 sm:inline">Shift + `</kbd>
           </button>
           <button
             type="button"
-            onClick={handleFullscreen}
+            onClick={toggleFullscreen}
+            aria-keyshortcuts="F11"
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 text-xs font-semibold text-white transition hover:bg-violet-500"
           >
             <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-            全屏游玩
+            全屏游玩 <kbd className="hidden text-violet-100 sm:inline">F11</kbd>
           </button>
         </div>
       </div>
 
       {/* Sandboxed Play Stage */}
       <div
-        ref={stageRef}
+        data-expanded={expanded}
         className="game-stage relative flex flex-col overflow-hidden rounded-2xl border border-violet-400/25 bg-black shadow-2xl shadow-violet-950/50"
       >
         <iframe
@@ -294,14 +346,25 @@ export function PlayPage({
           title={stageGame.title}
           sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"
           allow="fullscreen; gamepad"
-          className={`block w-full border-0 bg-black ${
-            theater ? 'h-[78dvh]' : 'aspect-video min-h-[min(15rem,55dvh)] max-h-[74dvh] sm:min-h-[min(23.75rem,65dvh)]'
-          }`}
+          className="block aspect-video max-h-[74dvh] min-h-[min(15rem,55dvh)] w-full border-0 bg-black sm:min-h-[min(23.75rem,65dvh)]"
         />
+        {expanded && (
+          <div className="absolute right-3 top-3 flex gap-1 rounded-xl border border-white/15 bg-black/70 p-1 text-white opacity-50 transition-opacity hover:opacity-100 focus-within:opacity-100">
+            <button type="button" aria-label="运行时控制台" title="运行时控制台 (Shift + `)" onClick={() => setConsoleOpen(true)}
+              className="cursor-pointer rounded-lg p-2 hover:bg-white/15"><Terminal className="size-4" aria-hidden /></button>
+            <button type="button" aria-label="退出全屏游玩" title="退出全屏游玩 (F11)" onClick={toggleFullscreen}
+              className="cursor-pointer rounded-lg p-2 hover:bg-white/15"><Minimize2 className="size-4" aria-hidden /></button>
+          </div>
+        )}
         {voiceTicket && (
           <RoomVoice key={voiceTicket} ticket={voiceTicket} frame={iframeRef} />
         )}
       </div>
+
+      {consoleOpen && (
+        <PlayConsole key={stageGame.play_url} game={stageGame} frame={iframeRef} signedIn={!!user}
+          onLogin={() => onOpenAuth('login')} onClose={closeConsole} />
+      )}
 
       {/* Title, Actions, Creator & Comments */}
       {actionError && <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{actionError}</p>}
@@ -494,11 +557,10 @@ export function PlayPage({
           </div>
 
           <div className="rounded-2xl border border-violet-300/12 bg-[#121124] p-4 text-xs leading-5 text-slate-400">
-            <div className="font-semibold text-slate-200">沙盒安全提示</div>
+            <div className="font-semibold text-slate-200">试玩快捷键</div>
             <p className="mt-1">
-              所有作品均运行在隔离沙盒 iframe 中，无法读取你的账号登录态。点击游戏画面即可聚焦键盘输入，按
-              <span className="mx-1 rounded bg-white/10 px-1.5 py-0.5 text-slate-200">全屏游玩</span>
-              体验更佳。
+              点击游戏画面后按 <kbd>F11</kbd> 切换全屏，按 <kbd>Shift + `</kbd> 提交建议或报告 Bug。
+              游戏在隔离沙盒中运行，无法读取你的登录态。
             </p>
           </div>
         </aside>

@@ -8,7 +8,7 @@ Games Hub 托管来自社区创作者的任意 HTML/JS/WASM 游戏代码。为�
 
 ```html
 <iframe
-  src="/play-files/<bundle_id>/<entry_file>"
+  src="/play-files/r1-<bundle_id>/<entry_file>"
   sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"
   allow="fullscreen; gamepad"
 ></iframe>
@@ -19,6 +19,8 @@ Games Hub 托管来自社区创作者的任意 HTML/JS/WASM 游戏代码。为�
 - **显式禁用 `allow-same-origin`**：游戏页面处于不透明源（Opaque Origin，即 `window.origin === "null"`）。第三方游戏脚本无法访问主站 DOM，也无法携带用户的会话 Cookie 调用 `/api/*`。
 - **允许必要的游玩能力**：开启脚本执行、指针锁定（FPS / 视角控制）、表单输入、文件导出下载、全屏与游戏手柄（Gamepad API）。
 - **静态资源跨域头**：`/play-files/*` 响应携带 `Access-Control-Allow-Origin: *`，保证沙盒内的相对资源、`fetch`、ES Modules、WebGL 纹理和 WebAssembly 可以正常加载。
+
+试玩页使用 `play_url` 指向的版本目录。服务器在这个目录的 HTML 响应中插入快捷键与画布截图脚本，保留原始上传文件。主页面只接受当前沙盒发来的指定快捷键消息。打开控制台时，页面通过临时消息端口请求游戏画布截图，图片在本地预览。提交 Bug 报告时才会上传截图。
 
 ## 沙盒环境对游戏代码的影响
 
