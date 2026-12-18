@@ -29,6 +29,8 @@ use crate::{
 const GITHUB_API: &str = "https://api.github.com/";
 const MAX_RELEASE_ZIP_BYTES: u64 = 60 * 1024 * 1024;
 const CACHE_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
+const GITHUB_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const GITHUB_DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) struct GithubGames {
     client: reqwest::Client,
@@ -62,8 +64,6 @@ struct ReleaseAsset {
     name: String,
     size: u64,
     state: String,
-    #[serde(skip_serializing)]
-    browser_download_url: String,
     #[serde(skip_serializing)]
     digest: Option<String>,
 }
@@ -154,6 +154,23 @@ fn repo_name(input: &str) -> Option<(&str, &str)> {
     (valid_repo_component(owner, 39) && valid_repo_component(repo, 100)).then_some((owner, repo))
 }
 
+fn asset_download_url(owner: &str, name: &str, asset_id: i64) -> Option<Url> {
+    if !valid_repo_component(owner, 39) || !valid_repo_component(name, 100) {
+        return None;
+    }
+    let id = asset_id.to_string();
+    let mut url = Url::parse(GITHUB_API).ok()?;
+    url.path_segments_mut().ok()?.pop_if_empty().extend([
+        "repos",
+        owner,
+        name,
+        "releases",
+        "assets",
+        id.as_str(),
+    ]);
+    Some(url)
+}
+
 fn github_download_host(url: &Url) -> bool {
     url.scheme() == "https"
         && url.port().is_none()
@@ -183,6 +200,7 @@ impl GithubGames {
             .user_agent("BUPT-GMC-4399/games-hub")
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(45))
+            .read_timeout(GITHUB_DOWNLOAD_IDLE_TIMEOUT)
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() < 5 && github_download_host(attempt.url()) {
                     attempt.follow()
@@ -230,16 +248,23 @@ impl GithubGames {
 
     async fn download(
         &self,
+        owner: &str,
+        name: &str,
         asset: &ReleaseAsset,
         games_dir: PathBuf,
     ) -> AppResult<(GameUpload, String)> {
-        let url = Url::parse(&asset.browser_download_url).map_err(|_| github_unavailable())?;
-        if !github_download_host(&url) || url.host_str() != Some("github.com") {
+        // Download through the GitHub API asset endpoint instead of
+        // browser_download_url so the initial request never depends on
+        // resolving github.com; the API redirects to signed asset storage.
+        let url = asset_download_url(owner, name, asset.id).ok_or_else(github_unavailable)?;
+        if !github_download_host(&url) || url.host_str() != Some("api.github.com") {
             return Err(github_unavailable());
         }
         let mut response = self
             .client
             .get(url)
+            .header("Accept", "application/octet-stream")
+            .timeout(GITHUB_DOWNLOAD_TIMEOUT)
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
@@ -638,7 +663,7 @@ async fn import_game(
     } else {
         let (upload, digest) = state
             .github_games
-            .download(&asset, state.games_dir())
+            .download(owner, name, &asset, state.games_dir())
             .await?;
         if let Some(version) = cached.filter(|version| version.sha256.as_deref() == Some(&digest)) {
             (version.bundle_id, None)
@@ -875,6 +900,17 @@ mod tests {
         assert_eq!(repo_name("https://github.com/creator/games/releases"), None);
         assert_eq!(repo_name("https://example.com/creator/games"), None);
         assert_eq!(repo_name("creator/%2e%2e"), None);
+    }
+
+    #[test]
+    fn asset_download_uses_github_api_endpoint() {
+        let url = asset_download_url("creator", "my.games", 42).expect("valid asset URL");
+        assert_eq!(
+            url.as_str(),
+            "https://api.github.com/repos/creator/my.games/releases/assets/42"
+        );
+        assert!(github_download_host(&url));
+        assert!(asset_download_url("creator", "../escape", 42).is_none());
     }
 
     #[test]
