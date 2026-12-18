@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Gamepad2, Heart, MessageCircle, Pencil, Play, Plus, Settings } from 'lucide-react';
 import { api, formatRelativeTime, type GameCardItem, type ManagedGameCard, type UserPublic } from '../api';
 import { GameStatusLabel } from '../components/GameStatusLabel';
+import { FeedbackInbox } from '../components/FeedbackInbox';
 
 interface DashboardPageProps {
   user: UserPublic;
@@ -42,6 +43,9 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
           <p className="mt-1 break-words text-sm text-slate-400">{user.display_name} · @{user.username}</p>
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <a href="#player-feedback" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-violet-300/20 bg-[#17162C] px-3 text-sm text-slate-200 hover:bg-[#211E3D]">
+            <MessageCircle className="size-4" aria-hidden /> 玩家反馈
+          </a>
           <button type="button" onClick={() => onNavigate('/settings')} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-violet-300/20 bg-[#17162C] px-3 text-sm text-slate-200 hover:bg-[#211E3D]">
             <Settings className="h-4 w-4" aria-hidden="true" /> 个人配置
           </button>
@@ -95,6 +99,8 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
           </ul>
         )}
       </section>
+
+      <FeedbackInbox games={games} />
 
       <section className="mt-8" aria-labelledby="game-stats">
         <h2 id="game-stats" className="mb-3 font-heading text-xl font-semibold text-white">作品数据</h2>

@@ -49,6 +49,25 @@ export interface UpdateAdminSettingsReq {
 
 export type GameStatus = 'draft' | 'published';
 
+export type FeedbackKind = 'suggestion' | 'bug';
+
+export interface GameFeedback {
+  id: string;
+  game_title: string;
+  username: string;
+  kind: FeedbackKind;
+  description: string;
+  created_at: string;
+}
+
+export interface FeedbackPage {
+  items: GameFeedback[];
+  has_more: boolean;
+}
+
+export const feedbackScreenshotUrl = (id: string) =>
+  `/api/dashboard/feedback/${encodeURIComponent(id)}/screenshot`;
+
 export interface GithubGameRepository {
   full_name: string;
   available: boolean;
@@ -93,7 +112,7 @@ export interface GameCardItem {
   author_display_name: string;
   author_avatar_hue: number;
   author_avatar_version: string | null;
-  /** Bundle-specific URL supplied by the server. A game ID can refer to multiple versions. */
+  /** Versioned by both bundle and runtime. Keep relative navigation inside this directory. */
   play_url: string;
   cover_url: string | null;
 }
@@ -299,6 +318,22 @@ export const api = {
       body: JSON.stringify({ password }),
     }),
   dashboard: () => request<GameCardItem[]>('/api/dashboard'),
+  gameFeedback: (gameId: string, offset: number) => {
+    const query = new URLSearchParams({ offset: String(offset) });
+    if (gameId) query.set('game_id', gameId);
+    return request<FeedbackPage>(`/api/dashboard/feedback?${query}`);
+  },
+  submitFeedback: (gameId: string, kind: FeedbackKind, description: string, screenshot?: Blob) => {
+    const body = new FormData();
+    body.set('kind', kind);
+    body.set('description', description);
+    if (screenshot) body.set('screenshot', screenshot, 'game.png');
+    return request<void>(`/api/feedback/${encodeURIComponent(gameId)}`, {
+      method: 'POST',
+      headers: { 'X-Games-Hub-Feedback': '1' },
+      body,
+    });
+  },
   getAdminSettings: () => request<AdminSettings>('/api/admin/settings'),
   updateAdminSettings: (payload: UpdateAdminSettingsReq) =>
     request<AdminSettings>('/api/admin/settings', {

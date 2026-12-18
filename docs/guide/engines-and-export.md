@@ -35,7 +35,7 @@ export default defineConfig({
 
 ### 响应式画布与全屏
 
-试玩页的 `<iframe>` 允许 `allow="fullscreen; gamepad"`，玩家也可以通过试玩页顶部按钮切换 **影院宽屏** 与 **全屏游玩**。建议监听 `resize` 事件动态更新 Canvas 尺寸：
+玩家按 <kbd>F11</kbd> 或点击「全屏游玩」让游戏铺满窗口。请保留 <kbd>F11</kbd> 及 <kbd>Shift</kbd> + <kbd>&#96;</kbd> 两个快捷键。游戏可以用 <kbd>Esc</kbd> 打开菜单，若游戏自行调用 `requestFullscreen()`，浏览器仍可能用 Esc 退出原生全屏。建议监听 `resize` 事件动态更新 Canvas 尺寸。
 
 ```js
 function fitCanvas(canvas) {

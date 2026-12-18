@@ -1,5 +1,3 @@
-use std::io::Cursor;
-
 use poem::{
     Body, Request, Response, handler,
     http::{StatusCode, header},
@@ -18,31 +16,12 @@ const AVATAR_SIDE: u32 = 128;
 const MAX_AVATAR_BYTES: u64 = 128 * 1024;
 
 fn normalize_png(bytes: &[u8]) -> AppResult<Vec<u8>> {
-    let invalid = || AppError::bad_request("头像必须是有效的 128 × 128 PNG");
-    let mut decoder =
-        png::Decoder::new_with_limits(Cursor::new(bytes), png::Limits { bytes: 256 * 1024 });
-    decoder.set_ignore_text_chunk(true);
-    decoder.set_transformations(png::Transformations::EXPAND);
-    let mut reader = decoder.read_info().map_err(|_| invalid())?;
-    let info = reader.info();
-    if info.width != AVATAR_SIDE || info.height != AVATAR_SIDE || info.animation_control.is_some() {
-        return Err(invalid());
-    }
-    // Expand palette and transparency, and preserve only decoded pixels.
-    let mut pixels = vec![0; reader.output_buffer_size().ok_or_else(invalid)?];
-    let frame = reader.next_frame(&mut pixels).map_err(|_| invalid())?;
-    reader.finish().map_err(|_| invalid())?;
-    let mut output = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut output, AVATAR_SIDE, AVATAR_SIDE);
-        encoder.set_color(frame.color_type);
-        encoder.set_depth(frame.bit_depth);
-        let mut writer = encoder.write_header().map_err(AppError::internal)?;
-        writer
-            .write_image_data(&pixels[..frame.buffer_size()])
-            .map_err(AppError::internal)?;
-    }
-    Ok(output)
+    crate::images::normalize_png(
+        bytes,
+        256 * 1024,
+        |w, h| w == AVATAR_SIDE && h == AVATAR_SIDE,
+        "头像必须是有效的 128 × 128 PNG",
+    )
 }
 
 async fn save_avatar(
@@ -113,6 +92,7 @@ pub async fn get(Data(state): Data<&AppState>, Path(id): Path<Uuid>) -> AppResul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
 
     #[test]
     fn validates_and_reencodes_avatar_pixels() {
