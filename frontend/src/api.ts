@@ -51,6 +51,21 @@ export type GameStatus = 'draft' | 'published';
 
 export type FeedbackKind = 'suggestion' | 'bug';
 
+export interface RuntimeLog {
+  level: 'info' | 'warn' | 'error';
+  message: string;
+  bundle_id: string;
+  created_at: string;
+}
+
+export interface RuntimeEvent {
+  kind: string;
+  file?: string;
+  line?: number;
+  column?: number;
+  exception?: string;
+}
+
 export interface GameFeedback {
   id: string;
   game_title: string;
@@ -388,10 +403,21 @@ export const api = {
     request<void>(`/api/my-games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   deleteGame: (slug: string) =>
     request<void>(`/api/games/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
-  recordPlay: (slug: string) =>
-    request<{ play_count: number }>(`/api/games/${encodeURIComponent(slug)}/play`, {
+  recordPlay: (slug: string, playUrl?: string | null) =>
+    request<{ play_count: number; runtime_ticket: string | null }>(`/api/games/${encodeURIComponent(slug)}/play`, {
       method: 'POST',
+      headers: { 'X-Games-Hub-Runtime': playUrl?.split('/')[2] ?? '' },
     }),
+  reportRuntime: (ticket: string, events: RuntimeEvent[]) =>
+    request<void>('/api/runtime-logs', {
+      method: 'POST',
+      keepalive: true,
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', 'X-Games-Hub-Runtime': ticket },
+      body: JSON.stringify(events),
+    }),
+  runtimeLogs: (id: string, signal?: AbortSignal) =>
+    request<RuntimeLog[]>(`/api/my-games/${encodeURIComponent(id)}/runtime-logs`, { signal }),
   multiplayerTicket: (slug: string, signal: AbortSignal) =>
     request<{ ticket: string; voice_ticket: string }>(`/api/games/${encodeURIComponent(slug)}/multiplayer-ticket`, {
       method: 'POST',

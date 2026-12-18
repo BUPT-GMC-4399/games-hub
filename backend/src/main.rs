@@ -9,6 +9,7 @@ mod mcp;
 mod mcp_tokens;
 mod multiplayer;
 mod oauth;
+mod runtime;
 mod seed;
 mod social;
 mod state;
@@ -364,6 +365,7 @@ async fn main() -> Result<()> {
             get(github_games::versions).post(github_games::import_release),
         )
         .at("/api/my-games/:id/rollback", post(github_games::rollback))
+        .at("/api/my-games/:id/runtime-logs", get(runtime::recent))
         .at(
             "/api/my-games/:id",
             get(games::get_my_game)
@@ -378,6 +380,7 @@ async fn main() -> Result<()> {
                 .delete(games::delete_game),
         )
         .at("/api/games/:slug/play", post(games::record_play))
+        .at("/api/runtime-logs", post(runtime::report).with(SizeLimit::new(runtime::MAX_BYTES)))
         .at("/api/games/:slug/multiplayer-ticket", post(multiplayer::issue_ticket))
         .at("/multiplayer/ws", get(multiplayer::connect))
         .at("/multiplayer/voice", get(multiplayer::voice::connect))
@@ -417,6 +420,7 @@ async fn main() -> Result<()> {
             .await
         })
         .data(state)
+        .data(Arc::new(runtime::Tickets::default()))
         .data(Arc::new(multiplayer::Multiplayer::new()));
 
     let addr = format!("0.0.0.0:{port}");

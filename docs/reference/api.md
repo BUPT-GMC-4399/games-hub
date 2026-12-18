@@ -45,7 +45,9 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `GET` | `/api/games/:slug` | 可选 | 获取单个已发布作品详情 |
 | `PATCH` | `/api/games/:slug` | 是（作者） | 更新已发布作品信息或包体 |
 | `DELETE` | `/api/games/:slug` | 是（作者） | 永久删除作品 |
-| `POST` | `/api/games/:slug/play` | 否 | 记录一次试玩计数并返回最新 `play_count` |
+| `POST` | `/api/games/:slug/play` | 否 | 记录一次试玩，返回 `play_count` 和可空的 `runtime_ticket` |
+| `POST` | `/api/runtime-logs` | 试玩票据 | 试玩页批量提交事件，成功返回 204 |
+| `GET` | `/api/my-games/:id/runtime-logs` | 是（作者） | 按作品 UUID 查询最近 20 条日志，按写入时间倒序返回 `level`、`message`、`bundle_id`、`created_at`，禁止缓存 |
 | `GET` | `/api/my-games` | 是 | 获取当前创作者的全部作品（含草稿与已发布） |
 | `GET` / `DELETE` | `/api/my-games/:id` | 会话 Cookie（作者） | 按 UUID 查看或删除自己的作品（含草稿） |
 | `PATCH` | `/api/my-games/:id` | 会话 Cookie 或 MCP 令牌（作者） | 按 UUID 更新作品资料或包体（`multipart/form-data`） |
@@ -60,6 +62,12 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `GET` | `/api/dashboard/feedback/:id/screenshot` | 是（作者） | 按反馈 UUID 读取 PNG 截图，响应禁止缓存 |
 
 提交请求使用 `multipart/form-data` 和请求头 `X-Games-Hub-Feedback: 1`。每个账号每 10 分钟最多提交 10 次。`description` 需要 1 至 2000 字。`kind` 为 `suggestion` 时只提交文字，为 `bug` 时必须附带 `screenshot`。截图为静态 PNG，最大 4 MiB，最长边 1600 像素，总像素不超过 100 万。前端会缩放图片并转换为 PNG。
+
+## 试玩日志
+
+试玩计数请求的 `X-Games-Hub-Runtime` 头传入当前 `play_url` 的版本目录名（如 `r2-<bundle_id>`）时，服务端可以签发对应包体的短期票据。票据只保留在主页面，不传入游戏。票据有效期一小时，每次试玩最多上报 20 条。服务器重启、包体替换或作品下架后停止接收。
+
+提交事件时将票据放入 `X-Games-Hub-Runtime` 头，请求体为最多 8 KiB 的 JSON 数组。每项含 `kind`，可附带 `exception`、`file`、`line`、`column`。服务器按固定事件类型生成说明，详见[第一人称视角与运行日志](/guide/sandbox-and-security#第一人称视角与运行日志)。
 
 ## 游戏联机
 
@@ -93,6 +101,6 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `GET` | `/docs` · `/docs/*path` | 纯静态文档站（`/docs` 自动重定向到 `/docs/`，支持干净路径与静态 404 页） |
 | `GET` | `/` · `/*path` | React 单页应用（SPA）静态资源与回退路由 |
 
-游戏列表和详情中的 `play_url` 指向具体包体和运行时版本，当前目录格式为 `/play-files/r1-<bundle_id>/`，原有 `v-` 版本地址仍可访问。请使用返回的完整地址，游戏内用相对路径加载资源。分享游戏时请使用 `/play/:slug`。
+游戏列表和详情中的 `play_url` 指向具体包体和运行时版本，当前目录格式为 `/play-files/r2-<bundle_id>/`，原有 `r1-` 和 `v-` 版本地址仍可访问。请使用返回的完整地址，游戏内用相对路径加载资源。分享游戏时请使用 `/play/:slug`。
 
 已发布的版本资源和公开封面可缓存一年。作品撤回后，已缓存的副本仍可能被读取。兼容旧作品 ID 的可变地址和作者私有封面使用 `no-store`。客户端支持 gzip 时，服务端会压缩传输至少 1 KiB 的文本、JSON、XML、SVG 和 WebAssembly 文件。

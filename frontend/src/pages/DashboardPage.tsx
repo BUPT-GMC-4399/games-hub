@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Gamepad2, Heart, MessageCircle, Pencil, Play, Plus, Settings } from 'lucide-react';
+import { Gamepad2, Heart, MessageCircle, Pencil, Play, Plus, Settings, Terminal } from 'lucide-react';
 import { api, formatRelativeTime, type GameCardItem, type ManagedGameCard, type UserPublic } from '../api';
 import { GameStatusLabel } from '../components/GameStatusLabel';
 import { FeedbackInbox } from '../components/FeedbackInbox';
+import { RuntimeLogs } from '../components/RuntimeLogs';
 
 interface DashboardPageProps {
   user: UserPublic;
@@ -16,6 +17,7 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
   const [statsError, setStatsError] = useState(false);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [logsFor, setLogsFor] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -71,7 +73,7 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
         ) : (
           <ul className="divide-y divide-violet-300/12 rounded-2xl border border-violet-300/15 bg-[#151428]">
             {games.map((game) => (
-              <li key={game.id}>
+              <li key={game.id} className="grid grid-cols-1 items-center sm:grid-cols-[minmax(0,1fr)_auto]">
                 <button
                   type="button"
                   aria-label={`编辑 ${game.title}`}
@@ -94,6 +96,14 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
                     <Pencil className="h-4 w-4" aria-hidden="true" /> 编辑
                   </span>
                 </button>
+                <button type="button" aria-expanded={logsFor === game.id}
+                  aria-controls={logsFor === game.id ? `logs-${game.id}` : undefined}
+                  aria-label={`${game.title} 运行日志`}
+                  onClick={() => setLogsFor(logsFor === game.id ? null : game.id)}
+                  className="mx-3 mb-3 inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-violet-300/15 px-3 text-sm text-violet-200 hover:bg-violet-400/10 aria-expanded:bg-violet-400/15 sm:mr-4 sm:mb-0">
+                  <Terminal className="size-4" aria-hidden /> 运行日志
+                </button>
+                {logsFor === game.id && <div className="col-span-full"><RuntimeLogs gameId={game.id} /></div>}
               </li>
             ))}
           </ul>
