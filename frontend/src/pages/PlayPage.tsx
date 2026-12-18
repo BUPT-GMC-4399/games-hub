@@ -29,6 +29,7 @@ import { GameComments } from '../components/GameComments';
 import { PlayConsole } from '../components/PlayConsole';
 import { Avatar } from '../components/Navbar';
 import { RoomVoice } from '../components/RoomVoice';
+import { listenForRuntimeEvents } from '../runtime';
 
 interface PlayPageProps {
   slug: string;
@@ -59,7 +60,7 @@ export function PlayPage({
   const [pendingAction, setPendingAction] = useState(false);
   const [actionError, setActionError] = useState('');
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const countedSlugRef = useRef<string | null>(null);
+  const playRequest = useRef<ReturnType<typeof api.recordPlay> | null>(null);
   const detailRequest = useRef<Promise<GameDetail> | null>(null);
   const stageGame = game ?? card;
   const playUrl = stageGame?.play_url;
@@ -72,10 +73,9 @@ export function PlayPage({
       .then((detail) => {
         if (cancelled) return;
         setGame(detail);
-        if (countedSlugRef.current !== slug) {
-          countedSlugRef.current = slug;
-          api
-            .recordPlay(slug)
+        if (!playRequest.current) {
+          playRequest.current = api.recordPlay(slug, detail.play_url);
+          playRequest.current
             .then(({ play_count }) => {
               if (!cancelled) {
                 setGame((prev) => (prev ? { ...prev, play_count } : prev));
@@ -91,6 +91,17 @@ export function PlayPage({
       cancelled = true;
     };
   }, [slug, refreshKey]);
+
+  useLayoutEffect(() => {
+    const frame = iframeRef.current;
+    if (!frame || !playUrl || error) return;
+    // A cached game card can start the iframe before the server confirms its version.
+    return listenForRuntimeEvents(frame, async () => {
+      const detail = await detailRequest.current;
+      if (detail?.play_url !== playUrl) return null;
+      return (await playRequest.current)?.runtime_ticket;
+    });
+  }, [playUrl, iframeKey, error]);
 
   useLayoutEffect(() => {
     if (!user) setVoiceTicket(null);

@@ -38,7 +38,14 @@ const MAX_GAME_TAGS: usize = 3;
 const COPY_BUFFER_BYTES: usize = 128 * 1024;
 const IMMUTABLE_ASSET: &str = "public, max-age=31536000, immutable";
 // Bump when the injected script changes. Keep old, immutable raw URLs untouched.
-const RUNTIME_PREFIX: &str = "r1-";
+const RUNTIME_PREFIX: &str = "r2-";
+const RUNTIME_V1: &str = concat!("<script>", include_str!("play-runtime.js"), "</script>");
+const RUNTIME: &str = concat!(
+    "<script>",
+    include_str!("play-runtime.js"),
+    include_str!("play-diagnostics.js"),
+    "</script>"
+);
 
 const ALLOWED_CATEGORIES: &[&str] = &[
     "arcade", "action", "puzzle", "strategy", "rpg", "3d", "rhythm", "casual", "other",
@@ -182,6 +189,7 @@ pub struct ListGamesQuery {
 #[derive(Debug, Serialize)]
 pub struct PlayResp {
     pub play_count: i64,
+    pub runtime_ticket: Option<Uuid>,
 }
 
 pub fn make_slug(title: &str) -> String {
@@ -1278,17 +1286,28 @@ async fn delete_owned_game(
 #[handler]
 pub async fn record_play(
     Data(state): Data<&AppState>,
+    Data(tickets): Data<&std::sync::Arc<crate::runtime::Tickets>>,
     PathParam(slug): PathParam<String>,
+    req: &Request,
 ) -> AppResult<Json<PlayResp>> {
-    let play_count: i64 = sqlx::query_scalar(
+    let (play_count, game_id, bundle): (i64, Uuid, Option<Uuid>) = sqlx::query_as(
         "UPDATE games SET play_count = play_count + 1
-         WHERE slug = $1 AND status = 'published' RETURNING play_count",
+         WHERE slug = $1 AND status = 'published' RETURNING play_count, id, bundle_id",
     )
     .bind(&slug)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::not_found("game not found"))?;
-    Ok(Json(PlayResp { play_count }))
+    let runtime_ticket = match bundle {
+        Some(id) if req.header("x-games-hub-runtime") == Some(&format!("{RUNTIME_PREFIX}{id}")) => {
+            tickets.issue(game_id, id).await
+        }
+        _ => None,
+    };
+    Ok(Json(PlayResp {
+        play_count,
+        runtime_ticket,
+    }))
 }
 
 #[handler]
@@ -1297,8 +1316,13 @@ pub async fn serve_play_file(
     PathParam((key, rel_path)): PathParam<(String, String)>,
     req: &Request,
 ) -> AppResult<Response> {
-    let runtime = key.strip_prefix(RUNTIME_PREFIX);
-    let version = runtime.or_else(|| key.strip_prefix("v-"));
+    let (version, runtime) = if let Some(id) = key.strip_prefix(RUNTIME_PREFIX) {
+        (Some(id), Some(RUNTIME))
+    } else if let Some(id) = key.strip_prefix("r1-") {
+        (Some(id), Some(RUNTIME_V1))
+    } else {
+        (key.strip_prefix("v-"), None)
+    };
     let id = Uuid::parse_str(version.unwrap_or(&key))
         .map_err(|_| AppError::bad_request("invalid game file id"))?;
     let safe_rel =
@@ -1323,7 +1347,7 @@ pub async fn serve_play_file(
     } else {
         "no-store"
     };
-    play_response(&full, cache, req, runtime.is_some()).await
+    play_response(&full, cache, req, runtime).await
 }
 
 fn accepts_gzip(req: &Request) -> bool {
@@ -1371,17 +1395,16 @@ async fn play_response(
     path: &Path,
     cache: &'static str,
     req: &Request,
-    runtime: bool,
+    runtime: Option<&'static str>,
 ) -> AppResult<Response> {
     let (mut file, mut len) = open_asset(path).await?;
     let content_type = crate::content_type_for_static(path);
     let mut prefix = Vec::new();
-    if runtime && content_type.starts_with("text/html") {
-        const SCRIPT: &str = concat!("<script>", include_str!("play-runtime.js"), "</script>");
+    if let Some(script) = runtime.filter(|_| content_type.starts_with("text/html")) {
         (&mut file).take(8192).read_to_end(&mut prefix).await?;
         let offset = runtime_offset(&prefix);
-        prefix.splice(offset..offset, SCRIPT.bytes());
-        len += SCRIPT.len() as u64;
+        prefix.splice(offset..offset, script.bytes());
+        len += script.len() as u64;
     }
     let compressible = len >= 1024
         && (content_type.starts_with("text/")
@@ -1545,7 +1568,7 @@ mod tests {
         let source = format!("{start}{body}");
         fs::write(&path, &source).unwrap();
         let request = Request::default();
-        let res = play_response(&path, IMMUTABLE_ASSET, &request, true)
+        let res = play_response(&path, IMMUTABLE_ASSET, &request, Some(RUNTIME))
             .await
             .unwrap();
         let length: usize = res.header(header::CONTENT_LENGTH).unwrap().parse().unwrap();
@@ -1553,9 +1576,10 @@ mod tests {
         assert_eq!(html.len(), length);
         assert!(html.starts_with(&format!("{start}<script>")));
         assert!(html.contains("games-hub:console"));
+        assert!(html.contains("games-hub:runtime"));
         assert!(html.ends_with(&body));
 
-        let raw = play_response(&path, IMMUTABLE_ASSET, &request, false)
+        let raw = play_response(&path, IMMUTABLE_ASSET, &request, None)
             .await
             .unwrap();
         assert_eq!(raw.into_body().into_string().await.unwrap(), source);
@@ -1572,9 +1596,14 @@ mod tests {
                 .header(header::ACCEPT_ENCODING, encoding)
                 .finish()
         };
-        let res = play_response(&path, IMMUTABLE_ASSET, &request("br, GZip; q=0.8"), true)
-            .await
-            .unwrap();
+        let res = play_response(
+            &path,
+            IMMUTABLE_ASSET,
+            &request("br, GZip; q=0.8"),
+            Some(RUNTIME),
+        )
+        .await
+        .unwrap();
         assert_eq!(res.header(header::CONTENT_ENCODING), Some("gzip"));
         assert_eq!(res.header(header::CONTENT_LENGTH), None);
         assert_eq!(res.header(header::VARY), Some("Accept-Encoding"));
@@ -1600,7 +1629,7 @@ mod tests {
             .unwrap();
         assert_eq!(decoded, source);
 
-        let res = play_response(&path, "no-store", &request("gzip;q=0, *"), false)
+        let res = play_response(&path, "no-store", &request("gzip;q=0, *"), None)
             .await
             .unwrap();
         assert_eq!(res.header(header::VARY), Some("Accept-Encoding"));
@@ -1623,7 +1652,7 @@ mod tests {
             let path = tmp.path().join(name);
             let bytes = vec![42; size];
             fs::write(&path, &bytes).unwrap();
-            let res = play_response(&path, IMMUTABLE_ASSET, &req, false)
+            let res = play_response(&path, IMMUTABLE_ASSET, &req, None)
                 .await
                 .unwrap();
             assert_eq!(res.header(header::CONTENT_ENCODING), None);
@@ -1654,6 +1683,7 @@ mod tests {
         let original = fetch_public_game(&db, "neon-drift", None).await.unwrap();
         let id = original.item.id;
         let old_url = original.play_url.unwrap();
+        assert!(old_url.starts_with("/play-files/r2-"));
         let alias = format!("/play-files/{id}/index.html");
         let previous_version = format!("/play-files/v-{id}/index.html");
         let replacement = Uuid::new_v4();
@@ -1667,6 +1697,14 @@ mod tests {
             .data(state);
         let load =
             |path: &str| app.get_response(Request::builder().uri(path.parse().unwrap()).finish());
+        let v1 = load(&old_url.replace("/r2-", "/r1-"))
+            .await
+            .into_body()
+            .into_string()
+            .await
+            .unwrap();
+        assert!(v1.contains("games-hub:console"));
+        assert!(!v1.contains("games-hub:runtime"));
         assert_eq!(
             load(&old_url).await.header(header::CACHE_CONTROL),
             Some(IMMUTABLE_ASSET)
