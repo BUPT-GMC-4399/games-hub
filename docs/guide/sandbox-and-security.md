@@ -40,8 +40,14 @@ Games Hub 托管来自社区创作者的任意 HTML/JS/WASM 游戏代码。为�
 | `document.cookie` / `IndexedDB` | 不可用或抛错 | 同上，做好降级处理 |
 | `fetch('./data/level1.json')` | 正常工作 | 使用相对路径加载同包内的 JSON、贴图、音频与 WASM |
 | ES Modules (`<script type="module">`) | 正常工作 | 配合相对路径与服务端 `ACAO: *` 正常加载 |
-| `navigator.mediaDevices.getUserMedia()` | 沙盒无法直接申请麦克风权限 | 使用试玩页提供的[房间语音](/multiplayer/#房间语音)，游戏可控制发言时机和收听音量 |
-| `window.parent.postMessage(...)` | 正常工作 | 用于与主站试玩页交换[游戏联机票据](/multiplayer/) |
+| `navigator.mediaDevices.getUserMedia()` | 沙盒无法直接申请麦克风权限 | 实时通话用[房间语音](/multiplayer/#房间语音)，需要音频文件时可请求[单次录音](/multiplayer/#单次录音) |
+| `window.parent.postMessage(...)` | 正常工作 | 用独立消息端口向试玩页申请[联机票据](/multiplayer/)或请求录音界面 |
+
+### 麦克风与录音隐私
+
+麦克风由试玩页管理。房间语音只允许游戏控制发言时机和收听音量，游戏无法读取实时音轨。单次录音需要玩家主动点击，在试玩页确认开始，停止后可试听、重录或取消。只有玩家点击「交给作品」，试玩页才通过本次请求的消息端口把录音文件交给游戏。
+
+录音功能本身不会上传文件。作品收到文件后可以自行处理。若要把录音发给其他玩家或保存到服务器，请在请求前说明用途、接收范围与保存时间，提供无需录音也能继续的选项。详见[单次录音协议与示例](/multiplayer/#单次录音)。
 
 ### 安全的本地存档封装示例
 
