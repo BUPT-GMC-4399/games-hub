@@ -58,9 +58,33 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | 方法 | 路径 | 登录 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/dashboard/history?offset=0` | 是 | 最近游玩的已发布作品，按时间倒序每页 10 条。返回 `items` 和 `has_more`，每项包含 `game_id`、`slug`、`title`、`plays`、`last_played_at` |
-| `POST` | `/api/player-data/:id` | 是 | 按作品 UUID 读写当前玩家的存档和自定义内容。请求头 `X-Games-Hub-Player` 需与当前会话的用户 UUID 相符 |
+| `POST` | `/api/player-data/:id` | 按操作 | `:id` 是已发布游戏的 UUID。读取公开列表和详情允许匿名访问，其余操作需要登录 |
 
-带 `X-Games-Hub-Runtime` 的登录试玩请求同时更新个人历史。玩家数据接口使用 JSON 请求体，`kind` 为 `save` 或 `custom`，`action` 为 `list`、`load`、`save` 或 `delete`。除列举外都需传入 `slot`。保存时传 `data`，更新和删除还需传入当前 `version`。版本冲突返回 409，单条内容超过 256 KiB 返回 413。数据和历史响应均禁止缓存。游戏接入示例及返回值见[云存档与游玩历史](/guide/player-data)。
+带 `X-Games-Hub-Runtime` 的登录试玩请求同时更新个人历史。玩家数据请求体使用 JSON，响应和历史记录禁止缓存。登录请求的 `X-Games-Hub-Player` 必须与会话的用户 UUID 相符。省略该请求头时仅允许以访客身份读取公开作品。游戏应通过[玩家数据 SDK](/guide/player-data)调用，由试玩页绑定游戏和账号。SDK 的 `local` 操作只在浏览器执行，不发送给 HTTP 接口。
+
+### 私有存档和自定义内容
+
+`kind` 为 `save` 或 `custom`，`action` 为 `list`、`load`、`save` 或 `delete`。除列举外都需传入 `slot`。保存时传 `data`，更新和删除还需传入当前 `version`。版本冲突返回 409，单条内容超过 256 KiB 或请求超过 258 KiB 返回 413。每账号每个游戏的两种类型各限 32 条。
+
+### 公开题库和回放
+
+所有请求都包含 `kind: "shared"`、`category` 和 `action`。题库使用 `category: "deck"`，每账号每游戏最多公开 20 本，每本 128 KiB。回放使用 `category: "replay"`，最多公开 5 份，每份 1 MiB。公开快照独立于私有条目，发布后不可就地修改，删除会释放名额。
+
+| action | 其他字段 | 响应 |
+| --- | --- | --- |
+| `list` | `offset` 可选，非负整数，默认 0 | `{ items, more, used, limit }`，按创建时间倒序每页最多 50 项，仅含元数据。下一页偏移量增加本次返回的条数 |
+| `load` | `id` 为公开作品 UUID | `{ item, data }` |
+| `publish` | `title`、`data`，发布回放还需要 `playerId` | `{ item }` |
+| `delete` | `id`，仅发布者可操作 | `{ removed: true }` |
+| `remember` | 仅限回放，传 `playerId` | `{ remembered: true }`，保存参局凭据，不发布内容 |
+
+元数据 `item` 包含 `id`、`title`、`createdAt` 和 `mine`。列表的 `more` 表示还有下一页，`used` 和 `limit` 是当前账号在该分类的使用量与上限。访客的 `used` 为 0、`mine` 为假。
+
+标题去除首尾空白后为 1 到 60 个字符，限单行并排除控制字符和双向控制符。`data` 必须是 JSON 对象，按紧凑 JSON 的 UTF-8 字节计量。对象和数组合计最多嵌套 16 层，任意层级不能含有 `__proto__`、`prototype`、`constructor`、`playerId`、`userId`、`player_id`、`user_id` 这些键。编码后的媒体也计入容量。完整共享请求最多 1 MiB 加 4096 字节。
+
+顶层的 `playerId` 是本游戏[联机连接](/multiplayer/)的 `ready.player_id`，须与当前账号成功建房或加入的记录相符。详见[参局凭据](/guide/player-data#参局凭据)。它不属于公开内容。
+
+缺少登录会话时受限操作返回 401，账号不一致或缺少有效参局凭据返回 403。作品不存在、已下架或尝试删除他人的条目返回 404。同一账号在同一游戏和分类下重复发布相同数据或已达配额返回 409。数据超出容量返回 413。
 
 ## 玩家反馈
 

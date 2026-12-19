@@ -47,10 +47,16 @@ const DEFAULT_AUTH_CONFIG: PublicAuthConfig = {
   github_allowed_org: '',
 };
 
+function checkedAccount(user: UserPublic) {
+  return typeof user?.id === 'string' && user.id.trim() && user.id !== 'guest' ? user : 'failed' as const;
+}
+
 export function App() {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname));
-  const [user, setUser] = useState<UserPublic | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
+  // An unavailable session must never be mistaken for the shared guest draft store.
+  const [session, setSession] = useState<UserPublic | null | 'loading' | 'failed'>('loading');
+  const user = typeof session === 'object' ? session : null;
+  const authLoading = session === 'loading';
   const [authConfig, setAuthConfig] = useState<PublicAuthConfig>(DEFAULT_AUTH_CONFIG);
   const [banner, setBanner] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -104,12 +110,15 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    api
-      .me()
-      .then((res) => setUser(res.user))
-      .catch(() => {})
-      .finally(() => setAuthLoading(false));
+    let active = true;
+    function finish(result: UserPublic | null | 'failed') {
+      // A successful login can arrive before the initial /auth/me response.
+      if (active) setSession(current => current === 'loading' ? result : current);
+    }
+    api.me().then(({ user }) => finish(user === null ? null : checkedAccount(user)))
+      .catch(() => finish('failed'));
     refreshAuthConfig();
+    return () => { active = false; };
   }, [refreshAuthConfig]);
 
   async function handleLogout() {
@@ -119,7 +128,7 @@ export function App() {
       setBanner({ kind: 'error', text: '退出登录失败，请重试' });
       return;
     }
-    setUser(null);
+    setSession(null);
     if (requiresLogin || route.page === 'manage') navigate('/');
     setRefreshKey((k) => k + 1);
   }
@@ -129,7 +138,7 @@ export function App() {
   }
 
   function handlePasswordChanged() {
-    setUser(null);
+    setSession(null);
     setBanner({ kind: 'ok', text: '密码已保存，请使用新密码重新登录' });
     setAuthMode('login');
     setRefreshKey((k) => k + 1);
@@ -192,7 +201,7 @@ export function App() {
           key={route.slug}
           slug={route.slug}
           card={route.card}
-          authLoading={authLoading}
+          authStatus={typeof session === 'string' ? session : 'ready'}
           user={user}
           refreshKey={refreshKey}
           onNavigate={navigate}
@@ -235,7 +244,7 @@ export function App() {
           user={user}
           authConfig={authConfig}
           onNavigate={navigate}
-          onUserUpdated={setUser}
+          onUserUpdated={setSession}
           onPasswordChanged={handlePasswordChanged}
         />
       )}
@@ -270,7 +279,7 @@ export function App() {
           user={user}
           onNavigate={navigate}
           onSettingsSaved={refreshAuthConfig}
-          onUserUpdated={setUser}
+          onUserUpdated={setSession}
         />
       )}
 
@@ -291,7 +300,7 @@ export function App() {
           authConfig={authConfig}
           onClose={() => setAuthMode(null)}
           onSuccess={(u) => {
-            setUser(u);
+            setSession(checkedAccount(u));
             setRefreshKey((k) => k + 1);
           }}
         />
