@@ -37,26 +37,42 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
       clearTimeout(timer);
       channel.port1.close();
       if (data?.ok) {
-        resolve({ url: data.url, ticket: data.ticket, voice: data.voice === true });
+        resolve({
+          url: data.url, ticket: data.ticket,
+          voice: data.voice === true, recording: data.recording === true,
+        });
       } else {
         reject(new Error(data?.error || '获取联机票据失败'));
       }
     };
 
-    window.parent.postMessage(
-      { type: 'games-hub:multiplayer-ticket' },
-      '*',
-      [channel.port2],
-    );
+    channel.port1.onmessageerror = () => {
+      clearTimeout(timer);
+      channel.port1.close();
+      reject(new Error('无法读取联机票据'));
+    };
+    try {
+      window.parent.postMessage(
+        { type: 'games-hub:multiplayer-ticket' },
+        '*',
+        [channel.port2],
+      );
+    } catch (error) {
+      clearTimeout(timer);
+      channel.port1.close();
+      channel.port2.close();
+      reject(error);
+    }
   });
 }
 ```
 
-成功时试玩页返回 `{ ok: true, url, ticket, voice }`，其中：
+成功时试玩页返回 `{ ok: true, url, ticket, voice, recording }`。
 
 - `url`：WebSocket 连接地址（如 `wss://games.luty.tech/multiplayer/ws`）。
 - `ticket`：一次性 UUID 票据，绑定当前作品、**30 秒内有效**、仅可使用一次。
 - `voice` 表示试玩页支持房间语音。玩家是否已开麦由下方的 `games-hub:voice-state` 通知。
+- `recording` 表示试玩页支持[单次录音](#单次录音)。只有值为 `true` 时才显示录音入口。这个字段与 `voice` 相互独立，均不代表玩家已授权使用麦克风。
 
 ### 第 2 步：连接 WebSocket 并完成握手
 
@@ -190,7 +206,7 @@ function updateDistances(players) {
 
 ```js
 async function connectAndEnter(command, { onRoom, onRooms, onMessage, onError, onClose }) {
-  const { url, ticket } = await requestMultiplayerTicket();
+  const { url, ticket, recording } = await requestMultiplayerTicket();
   const ws = new WebSocket(url);
   let playerId = null;
 
@@ -219,6 +235,7 @@ async function connectAndEnter(command, { onRoom, onRooms, onMessage, onError, o
   ws.addEventListener('close', () => onClose?.());
 
   return {
+    recording,
     listRooms: () => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'list_rooms' }));
@@ -247,3 +264,113 @@ async function connectAndEnter(command, { onRoom, onRooms, onMessage, onError, o
 // 加入已有房间：
 // const client = await connectAndEnter({ type: 'join', code: 'ABCD2345' }, handlers);
 ```
+
+## 单次录音
+
+作品需要一段可以回放的声音时，可请试玩页代为录制。玩家在试玩页点击「允许并开始录音」，停止后可试听、重录或取消。只有点击「交给作品」后，游戏才会收到一个 `Blob`。整个过程不会向游戏开放实时音轨。
+
+### 发起条件
+
+- 登录后用 HTTPS 或 localhost 直接打开试玩页，浏览器需支持麦克风和 `MediaRecorder`。复用本次联机票据返回的 `recording`，无需加入房间语音或为每次录音重新申请票据。旧版试玩页缺少该字段时按不支持处理。
+- 在游戏内的点击事件中直接发请求。此时页面应可见、焦点在游戏内，试玩页没有打开的对话框。先退出浏览器原生全屏并解除指针锁定。一次只能处理一个请求，两次受理至少间隔 1 秒。
+- 房间语音与录音共用麦克风。正在开麦时先点「关麦」，仅设置 `transmit: false` 仍会占用设备。玩家拒绝授权、设备不可用或请求超时，都应允许继续游戏，例如提供文字输入。
+
+### 消息和时限
+
+每次新建一个 `MessageChannel`。在 `port1` 注册监听器，向父窗口发送 `{ type: 'games-hub:record-audio', version: 1 }`，并且只转交 `port2`。试玩页只接受当前沙盒 iframe 发来的请求。后续消息都经该端口传递。
+
+| 方向 | 消息 | 含义 |
+| :--- | :--- | :--- |
+| 试玩页 → 游戏 | `{ status: 'ready' }` | 已受理，等待玩家确认。此时尚未开始录音 |
+| 试玩页 → 游戏 | `{ status: 'recording' }` | 已开始录音。重录时会再次收到 |
+| 游戏 → 试玩页 | `{ type: 'cancel' }` | 取消本次请求并丢弃录音 |
+| 试玩页 → 游戏 | `{ ok: true, blob }` | 玩家已确认交付，录音文件在 `blob` 中 |
+| 试玩页 → 游戏 | `{ ok: false, error }` | 请求被拒、取消、超时或录音失败，`error` 是提示文本 |
+
+单段最多录制 **89 秒**，文件上限 **4 MiB**。从受理到交付共 **145 秒**，包括授权、试听与重录。每次开录时会为试听与交付预留 10 秒，剩余时间较短时会提前停止。切换到后台、重新加载游戏、进入原生全屏或锁定指针都会丢弃未交付的录音。游戏离开录音环节时应先发 `cancel` 再关闭端口。旧版页面或错误的请求格式可能没有回复，请设置本地超时。
+
+### 在游戏中试听
+
+把下面的示例与上文的 `requestMultiplayerTicket` 和 `connectAndEnter` 放在同一脚本中，在页面加载后运行。已有联机连接的游戏应复用 `client`，只调用一次 `addRecordingControls(client)`。示例只在本地播放。
+
+```js
+function addRecordingControls(client) {
+  if (client.recording !== true) return;
+  const button = document.createElement('button');
+  const info = document.createElement('span');
+  const audio = document.createElement('audio');
+  button.type = 'button';
+  button.textContent = '录音';
+  audio.controls = true;
+  audio.hidden = true;
+  document.body.append(button, info, audio);
+
+  let preview, cancel;
+  function clearPreview() {
+    audio.pause();
+    audio.removeAttribute('src');
+    if (preview) URL.revokeObjectURL(preview);
+    preview = undefined;
+    audio.hidden = true;
+  }
+  window.addEventListener('pagehide', () => {
+    cancel?.();
+    clearPreview();
+  });
+
+  button.onclick = () => {
+    if (cancel) return cancel();
+    const { port1, port2 } = new MessageChannel();
+    let timer = setTimeout(() => abort('试玩页未响应'), 5000);
+    function finish(text) {
+      clearTimeout(timer);
+      port1.close();
+      cancel = undefined;
+      button.textContent = '录音';
+      info.textContent = text;
+    }
+    function abort(text) {
+      port1.postMessage({ type: 'cancel' });
+      finish(text);
+    }
+    cancel = () => abort('已取消');
+    button.textContent = '取消录音';
+    info.textContent = '正在请求录音…';
+    port1.onmessageerror = () => abort('无法读取录音');
+    port1.onmessage = ({ data }) => {
+      if (data?.status === 'ready') {
+        clearTimeout(timer);
+        timer = setTimeout(() => abort('录音超时'), 150000);
+        info.textContent = '请在试玩页确认';
+      } else if (data?.status === 'recording') {
+        info.textContent = '请在试玩页停止录音并确认交付';
+      } else if (data?.ok === true && data.blob instanceof Blob) {
+        finish('已收到录音');
+        clearPreview();
+        audio.src = preview = URL.createObjectURL(data.blob);
+        audio.hidden = false;
+      } else {
+        finish(data?.error || '未收到录音');
+      }
+    };
+    try {
+      window.parent.postMessage(
+        { type: 'games-hub:record-audio', version: 1 }, '*', [port2],
+      );
+    } catch {
+      port2.close();
+      finish('无法请求录音');
+    }
+  };
+}
+
+// 单独试用时建立一次连接，已有 client 的游戏可省略这段。
+connectAndEnter(null, {}).then(client => {
+  addRecordingControls(client);
+  window.addEventListener('pagehide', () => client.leave(), { once: true });
+}).catch(error => console.error(error.message));
+```
+
+`blob.type` 由浏览器决定，可能是 WebM、MP4 或 Ogg，可能包含编码参数。播放器应处理格式不兼容的情况。试听结束后不再使用的对象 URL 应及时释放。
+
+试玩页只把文件交给发起请求的游戏，不会上传、保存到平台或广播给房间。若作品另行上传或分享，请提前说明用途、接收者和保存期限。联机房间只转发 JSON，单条消息上限为 8 KiB，不能直接发送 `Blob`。

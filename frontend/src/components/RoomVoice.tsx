@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Headphones, Mic, MicOff, PhoneOff } from 'lucide-react';
+import { reserveMic } from './microphone';
 import processorUrl from './voice-processor.js?url&no-inline';
 
 type Frame = RefObject<HTMLIFrameElement | null>;
@@ -58,13 +59,15 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
   const audio = useRef<AudioContext | null>(null);
   const node = useRef<AudioWorkletNode | null>(null);
   const source = useRef<MediaStreamAudioSourceNode | null>(null);
+  const micLease = useRef<ReturnType<typeof reserveMic>>(null);
   const gate = useRef(true);
   const volumes = useRef(new Map<string, number>());
 
   function mute() {
-    source.current?.mediaStream.getTracks().forEach((track) => track.stop());
     source.current?.disconnect();
     source.current = null;
+    micLease.current?.release();
+    micLease.current = null;
     node.current?.port.postMessage({ type: 'gate', enabled: false });
     setMic('off');
   }
@@ -178,18 +181,17 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
   async function unmute() {
     const processor = node.current;
     if (!processor) return;
+    const lease = reserveMic();
+    if (!lease) {
+      setError('麦克风正在使用或等待授权，请稍后再开麦。');
+      return;
+    }
+    micLease.current = lease;
     setMic('pending');
     setError('');
-    let stream: MediaStream | undefined;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-      });
-      // A permission prompt can outlive the room, or even a subsequent call.
-      if (node.current !== processor) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
+      const stream = await lease.ready;
+      if (!stream || node.current !== processor || micLease.current !== lease) return;
       const input = audio.current!.createMediaStreamSource(stream);
       input.connect(processor);
       source.current = input;
@@ -199,8 +201,7 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
       processor.port.postMessage({ type: 'gate', enabled: gate.current });
       setMic('on');
     } catch (err) {
-      stream?.getTracks().forEach((track) => track.stop());
-      if (node.current !== processor) return;
+      if (node.current !== processor || micLease.current !== lease) return;
       mute();
       setError(err instanceof DOMException && err.name === 'NotAllowedError'
         ? '麦克风未授权，请在网站权限中允许使用麦克风。'

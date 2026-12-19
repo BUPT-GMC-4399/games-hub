@@ -1,0 +1,250 @@
+// From frontend/: npm run build && npm run test:recorder
+// Windows uses installed Edge. Else use npx playwright-core install chromium
+// or set PLAYWRIGHT_CHANNEL=chrome. Pass an alternate build directory with
+// npm run test:recorder -- ../targets/frontend.
+// All HTTP responses are local. Only Chromium's fake microphone is used.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const dist = pathToFileURL(resolve(process.argv[2] || 'dist') + '/');
+const channel = process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : undefined);
+const origin = 'https://player.test';
+const user = { id: 'test', username: 'test', display_name: '测试员', avatar_hue: 230 };
+const item = {
+  id: 'fixture',
+  title: '录音联测',
+  status: 'published',
+  slug: 'fixture',
+  tags: [],
+  like_count: 0,
+  play_count: 0,
+  file_size_bytes: 1234,
+  kind: 'zip_bundle',
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  author_username: 'tester',
+  author_display_name: '测试作者',
+  author_avatar_hue: 210,
+  author_follower_count: 0,
+  author_id: 'tester',
+  play_url: '/play-files/test/index.html',
+};
+const fixtures = {
+  '/api/auth/config': {},
+  '/api/auth/me': { user },
+  '/api/games/fixture': item,
+  '/api/games/fixture/play': { play_count: 1 },
+  '/api/games/fixture/comments': [],
+  '/api/games/fixture/multiplayer-ticket': { ticket: 'local-test', voice_ticket: null },
+};
+const csp = 'sandbox allow-scripts allow-pointer-lock allow-forms allow-downloads';
+const html = `<!doctype html><meta charset="utf-8">
+<button id="probe">直接录音</button><button id="ticket">连接</button>
+<button id="open">请求录音</button><button id="abort">取消请求</button>
+<output></output>
+<script>
+const result = value => document.querySelector('output').textContent = value
+const request = (msg, reply) => {
+  const {port1,port2} = new MessageChannel()
+  port1.onmessage = e => reply(e.data)
+  parent.postMessage(msg, '*', [port2])
+  return port1
+}
+document.querySelector('#probe').onclick = async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio:true})
+    stream.getTracks().forEach(t=>t.stop())
+    result('unexpected consent')
+  } catch(e) {result(e.name)}
+}
+document.querySelector('#ticket').onclick = () => request({type:'games-hub:multiplayer-ticket'}, d => {
+  if (!d.ok || !d.ticket || d.voice) result('unexpected ticket response')
+  else result(d.recording ? 'recording only' : 'multiplayer only')
+})
+let port
+document.querySelector('#open').onclick = () => {
+  result('requesting')
+  port = request({type:'games-hub:record-audio',version:1}, d =>
+    result(d.blob instanceof Blob && d.blob.size > 0 ? 'audio' : d.status || d.error))
+}
+document.querySelector('#abort').onclick = () => port.postMessage({type:'cancel'})
+</script>`;
+
+const browser = await chromium.launch({
+  channel,
+  headless: true,
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+});
+try {
+  const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 1100, height: 810 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.setDefaultTimeout(8000);
+  let auth, ticket;
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (url.origin !== origin) return route.abort();
+    if (path === '/play/fixture')
+      return route.fulfill({ body: await readFile(new URL('index.html', dist)), contentType: 'text/html' });
+    if (path === item.play_url)
+      return route.fulfill({
+        body: html,
+        contentType: 'text/html; charset=utf-8',
+        headers: { 'content-security-policy': csp },
+      });
+    if (path === '/api/auth/me' && auth) await auth.promise;
+    if (path.endsWith('/multiplayer-ticket') && ticket) await ticket.promise;
+    if (Object.hasOwn(fixtures, path)) return route.fulfill({ json: fixtures[path] });
+    if (/^\/assets\/[\w.-]+\.(js|css|png)$/.test(path))
+      return route.fulfill({
+        body: await readFile(new URL(path.slice(1), dist)),
+        contentType: path.endsWith('.css') ? 'text/css' : path.endsWith('.js') ? 'text/javascript' : 'image/png',
+      });
+    return route.fulfill({ status: 404 });
+  });
+  await page.routeWebSocket(/.*/, (ws) => {
+    errors.push('unplanned socket');
+    ws.close();
+  });
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    window.tracks = [];
+    window.calls = 0;
+    const devices = navigator.mediaDevices;
+    const capture = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = async (options) => {
+      window.calls++;
+      if (window.deny) throw new DOMException('fixture', 'NotAllowedError');
+      const stream = await capture(options);
+      window.tracks.push(...stream.getTracks());
+      if (window.hold)
+        await new Promise((resolve) => {
+          window.release = resolve;
+        });
+      return stream;
+    };
+  });
+  const frame = page.frameLocator('iframe');
+  const action = (name) => page.locator('[data-recorder=' + name + ']');
+  const output = (text) => frame.locator('output').filter({ hasText: text }).waitFor();
+  const calls = () => page.evaluate(() => window.calls);
+  const released = () =>
+    page.waitForFunction(() => window.tracks.length && window.tracks.every((t) => t.readyState === 'ended'));
+  const open = async () => {
+    await frame.locator('#open').press('Enter');
+    await action('start').waitFor();
+    await output('ready');
+  };
+  const start = async () => {
+    await action('start').click();
+    await action('stop').waitFor();
+    await output('recording');
+  };
+  // Each scenario starts with a new app instance, including the normal API
+  // lifecycle, to avoid relying on the length of the request rate limit.
+  async function setup({ unsupported = false } = {}) {
+    await page.goto(origin + '/play/fixture');
+    await frame.locator('#ticket').waitFor();
+    await page.locator('[aria-label="账号菜单"]').waitFor();
+    if (unsupported)
+      await page.evaluate(() => {
+        MediaRecorder.isTypeSupported = () => {
+          throw new Error('codec probe failed');
+        };
+      });
+    await frame.locator('#ticket').press('Enter');
+    await output(unsupported ? 'multiplayer only' : 'recording only');
+  }
+  // Complete the initial auth lookup while the ticket request is in flight.
+  auth = Promise.withResolvers();
+  ticket = Promise.withResolvers();
+  await page.goto(origin + '/play/fixture', { waitUntil: 'domcontentloaded' });
+  await Promise.all([
+    page.waitForRequest((req) => req.url().endsWith('/multiplayer-ticket')),
+    frame.locator('#ticket').press('Enter'),
+  ]);
+  auth.resolve();
+  await page.locator('[aria-label="账号菜单"]').waitFor();
+  ticket.resolve();
+  await output('recording only');
+  await setup({ unsupported: true });
+  assert.equal(await calls(), 0);
+  console.log('A late auth response and unsupported codecs do not break multiplayer');
+  assert.equal(await frame.locator('body').evaluate(() => window.origin), 'null');
+  assert.equal(await page.locator('iframe').getAttribute('sandbox'), csp.slice(8));
+  await frame.locator('#probe').press('Enter');
+  await output(/NotAllowedError|SecurityError/);
+  console.log('Opaque frame getUserMedia:', await frame.locator('output').innerText());
+  await setup();
+  await open();
+  assert.equal(await action('start').evaluate((e) => e === document.activeElement), false);
+  assert.equal(await calls(), 0);
+  await action('cancel').click();
+  await output('已取消');
+  assert.equal(await calls(), 0);
+  await setup();
+  await page.evaluate(() => {
+    window.deny = true;
+  });
+  await open();
+  await action('start').click();
+  await output('无法录音');
+  assert.equal(await calls(), 1);
+  console.log('Explicit consent, no voice ticket, cancel before permission and denial passed');
+  await setup();
+  await page.evaluate(() => {
+    window.hold = true;
+  });
+  await open();
+  await action('start').click();
+  await page.waitForFunction(() => !!window.release);
+  await action('cancel').click();
+  await output('已取消');
+  await page.waitForTimeout(1050);
+  await open();
+  await action('start').click();
+  await output('等待上次授权');
+  assert.equal(await calls(), 1);
+  await page.evaluate(() => window.release());
+  await released();
+  await setup();
+  await open();
+  await start();
+  await frame.locator('#abort').click();
+  await released();
+  await output('已取消');
+  console.log('Cancelled while awaiting permission and during capture: every track ended');
+  await setup();
+  await open();
+  await start();
+  await page.getByRole('button', { name: '重开', exact: true }).click();
+  await released();
+  assert.equal(await action('stop').count(), 0);
+  console.log('Remounting iframe stopped the microphone');
+  await setup();
+  await open();
+  await start();
+  await page.waitForFunction(() => window.tracks[0].readyState === 'live');
+  await page.waitForTimeout(1050);
+  await action('stop').click();
+  await action('share').waitFor();
+  await released();
+  assert.equal(await frame.locator('output').textContent(), 'recording');
+  await start();
+  await page.waitForTimeout(1050);
+  await action('stop').click();
+  await action('share').waitFor();
+  await released();
+  assert.equal(await calls(), 2);
+  assert.equal(await frame.locator('output').textContent(), 'recording');
+  await action('share').click();
+  await output('audio');
+  assert.deepEqual(errors, []);
+  console.log('Retake, release before review, and delivery only after explicit sharing passed');
+} finally {
+  await browser.close();
+}

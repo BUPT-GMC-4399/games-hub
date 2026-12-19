@@ -29,6 +29,7 @@ import { GameComments } from '../components/GameComments';
 import { PlayConsole } from '../components/PlayConsole';
 import { Avatar } from '../components/Navbar';
 import { RoomVoice } from '../components/RoomVoice';
+import { GameRecorder, supportsRecording } from '../components/GameRecorder';
 import { listenForRuntimeEvents } from '../runtime';
 
 interface PlayPageProps {
@@ -54,6 +55,9 @@ export function PlayPage({
   const [error, setError] = useState<string | null>(null);
   const [iframeKey, setIframeKey] = useState(0);
   const [voiceTicket, setVoiceTicket] = useState<string | null>(null);
+  const [recordingSession, setRecordingSession] = useState(0);
+  const [accountEpoch, setAccountEpoch] = useState(0);
+  const account = useRef(user?.id);
   const [expanded, setExpanded] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -103,12 +107,16 @@ export function PlayPage({
     });
   }, [playUrl, iframeKey, error]);
 
+  // A game can request a ticket before /auth/me resolves. Only invalidate
+  // the ticket listener on logout or a change of an already known account.
   useLayoutEffect(() => {
-    if (!user) setVoiceTicket(null);
-  }, [user]);
+    if (account.current && account.current !== user?.id) setAccountEpoch(epoch => epoch + 1);
+    account.current = user?.id;
+  }, [user?.id]);
 
   useLayoutEffect(() => {
     setVoiceTicket(null);
+    setRecordingSession(0);
     if (!playUrl || error) return;
     const controller = new AbortController();
     let requesting = false;
@@ -134,7 +142,10 @@ export function PlayPage({
         setVoiceTicket(voice_ticket);
         const url = new URL('/multiplayer/ws', window.location.href);
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-        port.postMessage({ ok: true, ticket, url: url.href, voice: Boolean(voice_ticket) });
+        // The successful multiplayer ticket has already authenticated the player.
+        const recording = supportsRecording();
+        if (recording) setRecordingSession((session) => session + 1);
+        port.postMessage({ ok: true, ticket, url: url.href, voice: Boolean(voice_ticket), recording });
       } catch (error) {
         if (!controller.signal.aborted) {
           port.postMessage({ ok: false, error: error instanceof Error ? error.message : '无法连接联机服务' });
@@ -150,7 +161,7 @@ export function PlayPage({
       window.removeEventListener('message', issueTicket);
       controller.abort();
     };
-  }, [slug, playUrl, iframeKey, error]);
+  }, [slug, playUrl, iframeKey, error, accountEpoch]);
 
   async function handleLike() {
     if (!game || pendingAction) return;
@@ -366,6 +377,9 @@ export function PlayPage({
             <button type="button" aria-label="退出全屏游玩" title="退出全屏游玩 (F11)" onClick={toggleFullscreen}
               className="cursor-pointer rounded-lg p-2 hover:bg-white/15"><Minimize2 className="size-4" aria-hidden /></button>
           </div>
+        )}
+        {!!recordingSession && game && game.play_url === playUrl && (
+          <GameRecorder key={recordingSession} frame={iframeRef} title={game.title} />
         )}
         {voiceTicket && (
           <RoomVoice key={voiceTicket} ticket={voiceTicket} frame={iframeRef} />
