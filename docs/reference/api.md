@@ -53,6 +53,15 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `PATCH` | `/api/my-games/:id` | 会话 Cookie 或 MCP 令牌（作者） | 按 UUID 更新作品资料或包体（`multipart/form-data`） |
 | `GET` | `/api/my-games/:id/cover/:file` | 是（作者） | 获取自己草稿作品的私有封面图 |
 
+## 玩家数据
+
+| 方法 | 路径 | 登录 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/dashboard/history?offset=0` | 是 | 最近游玩的已发布作品，按时间倒序每页 10 条。返回 `items` 和 `has_more`，每项包含 `game_id`、`slug`、`title`、`plays`、`last_played_at` |
+| `POST` | `/api/player-data/:id` | 是 | 按作品 UUID 读写当前玩家的存档和自定义内容。请求头 `X-Games-Hub-Player` 需与当前会话的用户 UUID 相符 |
+
+带 `X-Games-Hub-Runtime` 的登录试玩请求同时更新个人历史。玩家数据接口使用 JSON 请求体，`kind` 为 `save` 或 `custom`，`action` 为 `list`、`load`、`save` 或 `delete`。除列举外都需传入 `slot`。保存时传 `data`，更新和删除还需传入当前 `version`。版本冲突返回 409，单条内容超过 256 KiB 返回 413。数据和历史响应均禁止缓存。游戏接入示例及返回值见[云存档与游玩历史](/guide/player-data)。
+
 ## 玩家反馈
 
 | 方法 | 路径 | 登录 | 说明 |

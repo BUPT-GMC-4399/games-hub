@@ -192,6 +192,7 @@ export function App() {
           key={route.slug}
           slug={route.slug}
           card={route.card}
+          authLoading={authLoading}
           user={user}
           refreshKey={refreshKey}
           onNavigate={navigate}

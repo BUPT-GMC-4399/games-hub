@@ -3,6 +3,7 @@ import { Gamepad2, Heart, MessageCircle, Pencil, Play, Plus, Settings, Terminal 
 import { api, formatRelativeTime, type GameCardItem, type ManagedGameCard, type UserPublic } from '../api';
 import { GameStatusLabel } from '../components/GameStatusLabel';
 import { FeedbackInbox } from '../components/FeedbackInbox';
+import { PlayHistory } from '../components/PlayHistory';
 import { RuntimeLogs } from '../components/RuntimeLogs';
 
 interface DashboardPageProps {
@@ -45,6 +46,9 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
           <p className="mt-1 break-words text-sm text-slate-400">{user.display_name} · @{user.username}</p>
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <a href="#play-history" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-violet-300/20 bg-[#17162C] px-3 text-sm text-slate-200 hover:bg-[#211E3D]">
+            <Gamepad2 className="size-4" aria-hidden /> 游玩历史
+          </a>
           <a href="#player-feedback" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-violet-300/20 bg-[#17162C] px-3 text-sm text-slate-200 hover:bg-[#211E3D]">
             <MessageCircle className="size-4" aria-hidden /> 玩家反馈
           </a>
@@ -109,6 +113,8 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
           </ul>
         )}
       </section>
+
+      <PlayHistory playerId={user.id} onNavigate={onNavigate} />
 
       <FeedbackInbox games={games} />
 

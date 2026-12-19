@@ -50,6 +50,7 @@ export default defineConfig({
       {
         text: '扩展能力',
         items: [
+          { text: '云存档与游玩历史', link: '/guide/player-data' },
           { text: '游戏房间联机协议', link: '/multiplayer/' },
           { text: 'MCP 服务接入', link: '/mcp/' },
         ],

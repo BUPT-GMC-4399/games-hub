@@ -9,6 +9,7 @@ mod mcp;
 mod mcp_tokens;
 mod multiplayer;
 mod oauth;
+mod player_data;
 mod runtime;
 mod seed;
 mod social;
@@ -335,6 +336,8 @@ async fn main() -> Result<()> {
         .at("/api/auth/mcp-tokens/:id", delete(mcp_tokens::revoke))
         .at("/api/avatars/:id", get(avatar::get))
         .at("/api/dashboard", get(social::dashboard))
+        .at("/api/dashboard/history", get(player_data::history))
+        .at("/api/player-data/:id", post(player_data::data).with(SizeLimit::new(player_data::MAX_REQUEST_BYTES)))
         .at("/api/dashboard/feedback", get(feedback::inbox))
         .at("/api/dashboard/feedback/:id/screenshot", get(feedback::screenshot))
         .at("/api/feedback/:game_id", post(feedback::submit).with(SizeLimit::new(feedback::MAX_REQUEST_BYTES)))
