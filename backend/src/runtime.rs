@@ -312,7 +312,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri("/play/demo".parse().unwrap())
-                    .header("x-games-hub-runtime", format!("r2-{bundle}"))
+                    .header("x-games-hub-runtime", format!("r3-{bundle}"))
                     .finish(),
             )
         };

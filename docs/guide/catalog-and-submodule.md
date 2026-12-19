@@ -115,7 +115,7 @@
 5. **发布 GitHub Release**：上传 `dist.zip`、`dist.zip.sha256` 与 `games-hub.json` 至对应 Tag 的 Release。
 
 ::: tip 静态资源路径提醒
-作品部署后会被挂载在版本目录中，例如 `/play-files/r2-<bundle_id>/`。请在构建配置中使用相对路径（如 Vite 设置 `base: './'`），避免以 `/` 开头的根绝对路径导致资源 404。更多打包与安全细节请参考 [作品上传与打包规范](/guide/uploading-games)。
+作品部署后会被挂载在版本目录中，例如 `/play-files/r3-<bundle_id>/`。请在构建配置中使用相对路径（如 Vite 设置 `base: './'`），避免以 `/` 开头的根绝对路径导致资源 404。更多打包与安全细节请参考 [作品上传与打包规范](/guide/uploading-games)。
 :::
 
 ---
