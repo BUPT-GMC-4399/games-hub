@@ -61,7 +61,8 @@ document.querySelector('#probe').onclick = async () => {
   } catch(e) {result(e.name)}
 }
 document.querySelector('#ticket').onclick = () => request({type:'games-hub:multiplayer-ticket'}, d => {
-  if (!d.ok || !d.ticket || d.voice) result('unexpected ticket response')
+  if (!d.ok || !d.ticket) result('unexpected ticket response')
+  else if (d.voice) result('voice available')
   else result(d.recording ? 'recording only' : 'multiplayer only')
 })
 let port
@@ -146,7 +147,7 @@ try {
   };
   // Each scenario starts with a new app instance, including the normal API
   // lifecycle, to avoid relying on the length of the request rate limit.
-  async function setup({ unsupported = false } = {}) {
+  async function setup({ unsupported = false, voice = false } = {}) {
     await page.goto(origin + '/play/fixture');
     await frame.locator('#ticket').waitFor();
     await page.locator('[aria-label="账号菜单"]').waitFor();
@@ -157,7 +158,7 @@ try {
         };
       });
     await frame.locator('#ticket').press('Enter');
-    await output(unsupported ? 'multiplayer only' : 'recording only');
+    await output(voice ? 'voice available' : unsupported ? 'multiplayer only' : 'recording only');
   }
   // Complete the initial auth lookup while the ticket request is in flight.
   auth = Promise.withResolvers();
@@ -243,8 +244,81 @@ try {
   assert.equal(await frame.locator('output').textContent(), 'recording');
   await action('share').click();
   await output('audio');
-  assert.deepEqual(errors, []);
   console.log('Retake, release before review, and delivery only after explicit sharing passed');
+
+  // One local mic and seven simulated remote seats on the same play page.
+  const ids = Array.from({ length: 8 }, (_, i) => `00000000-0000-4000-8000-00000000000${i}`);
+  const room = { player_id: ids[0], code: 'ABCD2345', session: 'test-session' };
+  let relay;
+  const upload = Promise.withResolvers();
+  fixtures['/api/games/fixture/multiplayer-ticket'].voice_ticket = 'local-voice';
+  await page.routeWebSocket('wss://player.test/multiplayer/voice', ws => {
+    relay = ws;
+    ws.onMessage(data => {
+      if (typeof data !== 'string') return upload.resolve(data.length);
+      const event = JSON.parse(data);
+      if (event.type === 'connect' && event.ticket === 'local-voice') {
+        ws.send(JSON.stringify({ type: 'room', ...room }));
+      } else if (event.type === 'join' && event.session === room.session) {
+        ws.send(JSON.stringify({ type: 'listeners', count: 8 }));
+      } else if (event.type !== 'leave') errors.push('unexpected voice event');
+    });
+  });
+  await setup({ voice: true });
+  await page.evaluate(() => {
+    // Chromium can bypass Playwright routes for worklet loads. Resolve the
+    // built asset via the intercepted page fetch, then run it in the worklet.
+    const load = Worklet.prototype.addModule;
+    Worklet.prototype.addModule = async function (url) {
+      const blob = URL.createObjectURL(await (await fetch(url)).blob());
+      try { await load.call(this, blob); }
+      finally { URL.revokeObjectURL(blob); }
+    };
+    window.gains = {};
+    const connect = AudioWorkletNode.prototype.connect;
+    AudioWorkletNode.prototype.connect = function (...args) {
+      window.voiceContext = this.context;
+      const post = this.port.postMessage.bind(this.port);
+      this.port.postMessage = (data, transfer) => {
+        if (data.pcm) window.gains[data.id] = data.gain;
+        if (data.type === 'flush') window.flushed = true;
+        post(data, transfer);
+      };
+      return connect.apply(this, args);
+    };
+  });
+  const voiceButton = name => page.getByRole('button', { name, exact: true });
+  await voiceButton('加入语音').click();
+  await page.getByText('8 人 · 仅收听').waitFor();
+  assert.equal(await calls(), 0);
+  await voiceButton('开麦').click();
+  await voiceButton('关麦').waitFor();
+  assert.equal(await Promise.race([upload.promise, page.waitForTimeout(5000)]), 640);
+  const volumes = Object.fromEntries(ids.map((id, i) => [id, (i - 1) / 8]));
+  await frame.locator('body').evaluate((_, msg) => parent.postMessage(msg, '*'), {
+    type: 'games-hub:voice', code: room.code, player_id: ids[0], transmit: false, volumes,
+  });
+  await page.getByText('游戏暂停发言').waitFor();
+  for (const id of ids.slice(1)) relay.send(Buffer.concat([Buffer.from(id), Buffer.alloc(640)]));
+  await page.waitForFunction(() => Object.keys(window.gains).length === 7);
+  delete volumes[ids[0]];
+  assert.deepEqual(await page.evaluate(() => window.gains), volumes);
+  await page.evaluate(() => window.voiceContext.suspend());
+  await page.waitForFunction(() => window.flushed);
+  await page.evaluate(() => { window.gains = {}; });
+  relay.send(Buffer.concat([Buffer.from(ids[1]), Buffer.alloc(640)]));
+  relay.send(JSON.stringify({ type: 'listeners', count: 7 }));
+  await page.getByText('7 人 · 已开麦').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.gains), {});
+  await page.evaluate(() => window.voiceContext.resume());
+  await open();
+  await action('start').click();
+  await output('请先在房间语音栏关麦');
+  assert.equal(await calls(), 1);
+  await voiceButton('退出语音').click();
+  await released();
+  assert.deepEqual(errors, []);
+  console.log('Seven peer volume controls, audio suspension, live capture and gated mic exclusivity passed');
 } finally {
   await browser.close();
 }

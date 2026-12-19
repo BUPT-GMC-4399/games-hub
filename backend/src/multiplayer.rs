@@ -32,6 +32,8 @@ const MAX_PENDING_TICKETS: usize = 512;
 const MAX_TICKETS_PER_USER: usize = 4;
 const MAX_CONNECTIONS: usize = 256;
 const MAX_ROOMS: usize = 128;
+const DEFAULT_ROOM_LIMIT: usize = 4;
+const LARGE_ROOM_LIMIT: usize = 8;
 const MAX_ROOM_METADATA_BYTES: usize = 1024;
 const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 const MAX_MESSAGES_PER_SECOND: u32 = 60;
@@ -66,6 +68,18 @@ struct Ticket {
 }
 
 impl Multiplayer {
+    pub fn configured(limit: Option<&str>) -> anyhow::Result<Self> {
+        let mut hub = Self::new();
+        let max_players = match limit {
+            None | Some("4") => DEFAULT_ROOM_LIMIT,
+            Some("8") => LARGE_ROOM_LIMIT,
+            _ => anyhow::bail!("MULTIPLAYER_MAX_PLAYERS must be 4 or 8"),
+        };
+        hub.rooms.get_mut().max_players = max_players;
+        tracing::info!(max_players, "multiplayer room capacity");
+        Ok(hub)
+    }
+
     pub fn new() -> Self {
         Self {
             tickets: Mutex::default(),
@@ -268,8 +282,19 @@ impl ServerMessage {
     }
 }
 
-#[derive(Default)]
-struct Rooms(HashMap<String, Room>);
+struct Rooms {
+    by_code: HashMap<String, Room>,
+    max_players: usize,
+}
+
+impl Default for Rooms {
+    fn default() -> Self {
+        Self {
+            by_code: HashMap::new(),
+            max_players: DEFAULT_ROOM_LIMIT,
+        }
+    }
+}
 
 struct Room {
     game_id: Uuid,
@@ -318,7 +343,7 @@ impl Rooms {
                 if membership.is_some() {
                     return Err("already_in_room");
                 }
-                if !(2..=4).contains(&max_players) {
+                if !(2..=self.max_players).contains(&max_players) {
                     return Err("invalid_capacity");
                 }
                 if let Some(ref meta) = metadata {
@@ -329,7 +354,7 @@ impl Rooms {
                         return Err("metadata_too_large");
                     }
                 }
-                if self.0.len() >= MAX_ROOMS {
+                if self.by_code.len() >= MAX_ROOMS {
                     return Err("rooms_full");
                 }
                 let code = loop {
@@ -337,11 +362,14 @@ impl Rooms {
                     let code: String = (0..CODE_LENGTH)
                         .map(|_| char::from(CODE_ALPHABET[rng.gen_range(0..CODE_ALPHABET.len())]))
                         .collect();
-                    if !self.0.contains_key(&code) {
+                    if !self.by_code.contains_key(&code) {
                         break code;
                     }
                 };
-                let (events, receiver) = broadcast::channel(32);
+                // A single bounded ring per room, not per listener. In a large
+                // room allow simultaneous chunk bursts, receipts and state updates.
+                let large = max_players > DEFAULT_ROOM_LIMIT;
+                let (events, receiver) = broadcast::channel(if large { 128 } else { 32 });
                 let room = Room {
                     game_id,
                     host_id: player_id,
@@ -350,19 +378,19 @@ impl Rooms {
                     metadata,
                     members: vec![player_id],
                     events,
-                    voice: voice::Room::default(),
+                    voice: voice::Room::new(large),
                 };
                 let event = room.state(&code);
                 *membership = Some(Membership {
                     code: code.clone(),
                     events: receiver,
                 });
-                self.0.insert(code, room);
+                self.by_code.insert(code, room);
                 Ok(Some(event))
             }
             ClientMessage::ListRooms => {
                 let mut rooms: Vec<PublicRoomInfo> = self
-                    .0
+                    .by_code
                     .iter()
                     .filter(|(_, room)| {
                         room.game_id == game_id
@@ -386,7 +414,7 @@ impl Rooms {
                 }
                 let code = code.trim().to_ascii_uppercase();
                 let room = self
-                    .0
+                    .by_code
                     .get_mut(&code)
                     .filter(|room| room.game_id == game_id)
                     .ok_or("room_not_found")?;
@@ -404,7 +432,7 @@ impl Rooms {
             }
             ClientMessage::Send { payload } => {
                 let current = membership.as_ref().ok_or("not_in_room")?;
-                let room = self.0.get(&current.code).ok_or("room_not_found")?;
+                let room = self.by_code.get(&current.code).ok_or("room_not_found")?;
                 let _ = room.events.send(
                     ServerMessage::Message {
                         from: player_id,
@@ -425,12 +453,12 @@ impl Rooms {
         let Some(Membership { code, .. }) = membership.take() else {
             return;
         };
-        let Some(room) = self.0.get_mut(&code) else {
+        let Some(room) = self.by_code.get_mut(&code) else {
             return;
         };
         room.members.retain(|member| *member != player_id);
         if room.members.is_empty() {
-            self.0.remove(&code);
+            self.by_code.remove(&code);
         } else {
             if room.host_id == player_id {
                 room.host_id = room.members[0];
@@ -512,7 +540,7 @@ async fn run_connection(multiplayer: &Multiplayer, mut socket: WebSocketStream) 
                                 let result = rooms.command(game_id, player_id, &mut membership, command);
                                 match &result {
                                     Ok(Some(ServerMessage::Room { code, .. })) => {
-                                        voice.send_replace(rooms.0[code].voice.seat(code, player_id));
+                                        voice.send_replace(rooms.by_code[code].voice.seat(code, player_id));
                                     }
                                     Ok(Some(ServerMessage::Left)) => {
                                         voice.send_replace(voice::Location::Lobby);
@@ -623,6 +651,114 @@ mod tests {
     }
 
     #[test]
+    fn large_rooms_require_opt_in_and_keep_each_games_requested_capacity() {
+        assert!(Multiplayer::configured(Some("9")).is_err());
+        for (config, limit) in [(None, 4), (Some("4"), 4), (Some("8"), 8)] {
+            let mut hub = Multiplayer::configured(config).unwrap();
+            let rooms = hub.rooms.get_mut();
+            let game = Uuid::new_v4();
+            for max_players in [1, 9, 8, 7, 6, 5, 4, 3, 2] {
+                let mut host = None;
+                let player = Uuid::new_v4();
+                let result = rooms.command(
+                    game,
+                    player,
+                    &mut host,
+                    ClientMessage::Create {
+                        max_players,
+                        public: true,
+                        metadata: None,
+                    },
+                );
+                if !(2..=limit).contains(&max_players) {
+                    assert!(matches!(result, Err("invalid_capacity")));
+                    assert!(host.is_none());
+                    continue;
+                }
+                let Some(ServerMessage::Room {
+                    code,
+                    max_players: capacity,
+                    ..
+                }) = result.unwrap()
+                else {
+                    panic!("expected a room");
+                };
+                assert_eq!(capacity, max_players);
+                let join = || ClientMessage::Join { code: code.clone() };
+                let mut guests = Vec::new();
+                for _ in 1..max_players {
+                    let mut guest = None;
+                    rooms
+                        .command(game, Uuid::new_v4(), &mut guest, join())
+                        .unwrap();
+                    guests.push(guest);
+                }
+                assert!(matches!(
+                    rooms.command(game, Uuid::new_v4(), &mut None, join()),
+                    Err("room_full")
+                ));
+                assert!(
+                    matches!(rooms.command(game, Uuid::new_v4(), &mut None, ClientMessage::ListRooms),
+                    Ok(Some(ServerMessage::Rooms { rooms })) if rooms.is_empty())
+                );
+                rooms.leave(player, &mut host);
+                assert!(
+                    matches!(rooms.command(game, Uuid::new_v4(), &mut host, join()),
+                    Ok(Some(ServerMessage::Room { members, host_id, .. })) if members.len()==max_players && host_id==members[0] && host_id!=player)
+                );
+                rooms.by_code.clear();
+            }
+        }
+    }
+
+    #[test]
+    fn large_room_absorbs_simultaneous_bursts_in_order() {
+        let mut hub = Multiplayer::configured(Some("8")).unwrap();
+        let rooms = hub.rooms.get_mut();
+        let game = Uuid::new_v4();
+        let mut seats: Vec<_> = (0..8).map(|_| (Uuid::new_v4(), None)).collect();
+        let mut code = String::new();
+        for (id, member) in &mut seats {
+            let request = if code.is_empty() {
+                ClientMessage::Create {
+                    max_players: 8,
+                    public: false,
+                    metadata: None,
+                }
+            } else {
+                ClientMessage::Join { code: code.clone() }
+            };
+            rooms.command(game, *id, member, request).unwrap();
+            code.clone_from(&member.as_ref().unwrap().code);
+        }
+        for (_, seat) in &mut seats {
+            while seat.as_mut().unwrap().events.try_recv().is_ok() {}
+        }
+        let mut expected = Vec::new();
+        for seq in 0..10 {
+            for (id, seat) in &mut seats {
+                let payload = json!({"part":seq,"chunk":"x".repeat(6300)});
+                expected.push(
+                    ServerMessage::Message {
+                        from: *id,
+                        payload: payload.clone(),
+                    }
+                    .encode(),
+                );
+                rooms
+                    .command(game, *id, seat, ClientMessage::Send { payload })
+                    .unwrap();
+            }
+        }
+        for (_, seat) in seats {
+            let mut events = seat.unwrap().events;
+            for message in &expected {
+                assert_eq!(&events.try_recv().unwrap(), message);
+            }
+        }
+    }
+
+    #[test]
     fn rooms_isolate_games_relay_messages_and_remove_empty_rooms() {
         let mut rooms = Rooms::default();
         let (game, host_id, guest_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
@@ -690,7 +826,7 @@ mod tests {
         assert_eq!(event_json["members"], json!([guest_id]));
         assert_eq!(event_json["host_id"], json!(guest_id));
         rooms.leave(guest_id, &mut guest);
-        assert!(rooms.0.is_empty());
+        assert!(rooms.by_code.is_empty());
     }
 
     #[test]
@@ -864,7 +1000,7 @@ mod tests {
             .unwrap();
         assert_eq!(err, "metadata_too_large");
         assert!(membership.is_none());
-        assert!(rooms.0.is_empty());
+        assert!(rooms.by_code.is_empty());
 
         let created = rooms.command(
             game,

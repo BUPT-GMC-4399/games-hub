@@ -112,6 +112,8 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `GET` | `/multiplayer/ws` | 票据鉴权 | 升级为 WebSocket 联机连接（须来自 `Origin: null` 沙盒 iframe） |
 | `GET` | `/multiplayer/voice` | 语音票据鉴权 | 试玩页专用 WebSocket，校验 Origin 与 Host，跟随配对的游戏连接进出房间，详见[房间语音](/multiplayer/#房间语音) |
 
+联机票据和握手结构保持不变。`create.max_players` 接受从 2 到服务器配置上限的整数。上限默认 4，管理员可设为 8。超出范围时返回 `error.code = "invalid_capacity"`，可在原连接上降低人数重试。加入已满的房间会返回 `room_full`。实际房间容量以 `room.max_players` 为准，详见[建房与兼容处理](/multiplayer/#兼容不同容量的服务器)。
+
 ## 社交互动、看板与管理
 
 | 方法 | 路径 | 登录 | 说明 |

@@ -7,6 +7,7 @@ type Frame = RefObject<HTMLIFrameElement | null>;
 type Room = { code: string; player_id: string; session: string; socket: WebSocket };
 const PLAYER_ID_BYTES = 36;
 const FRAME_BYTES = 640; // 20 ms of 16 kHz mono PCM
+const MAX_PEERS = 7; // Eight seats, no local echo.
 
 export function RoomVoice({ ticket, frame }: { ticket: string; frame: Frame }) {
   const [room, setRoom] = useState<Room | null>(null);
@@ -98,10 +99,14 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
         }
         return;
       }
-      if (!(data instanceof ArrayBuffer) || data.byteLength !== PLAYER_ID_BYTES + FRAME_BYTES) return;
+      const context = audio.current;
+      if (context?.state !== 'running' || !(data instanceof ArrayBuffer) ||
+          data.byteLength !== PLAYER_ID_BYTES + FRAME_BYTES) return;
       const id = decoder.decode(new Uint8Array(data, 0, PLAYER_ID_BYTES));
       const gain = volumes.current.get(id) ?? 1;
-      node.current.port.postMessage({ id, gain, pcm: new Int16Array(data, PLAYER_ID_BYTES) }, [data]);
+      node.current.port.postMessage({
+        id, gain, pcm: new Int16Array(data, PLAYER_ID_BYTES), time: context.currentTime,
+      }, [data]);
     }
 
     // Games can restrict an already enabled mic, never acquire one.
@@ -116,9 +121,10 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
       }
       if (data.volumes && typeof data.volumes === 'object') {
         volumes.current.clear();
-        for (const [id, value] of Object.entries(data.volumes).slice(0, 3)) {
-          if (typeof value === 'number' && Number.isFinite(value)) {
+        for (const [id, value] of Object.entries(data.volumes).slice(0, MAX_PEERS + 1)) {
+          if (id !== player_id && typeof value === 'number' && Number.isFinite(value)) {
             volumes.current.set(id, Math.max(0, Math.min(1, value)));
+            if (volumes.current.size === MAX_PEERS) break;
           }
         }
       }
@@ -157,8 +163,14 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
       if (audio.current !== context) return;
       const processor = new AudioWorkletNode(context, 'room-voice', {
         channelCount: 1, channelCountMode: 'explicit', outputChannelCount: [1],
+        processorOptions: { maxPeers: MAX_PEERS },
       });
       node.current = processor;
+      context.onstatechange = () => {
+        if (node.current === processor && context.state !== 'running') {
+          processor.port.postMessage({ type: 'flush' });
+        }
+      };
       processor.onprocessorerror = () => {
         if (node.current !== processor) return;
         leave();
@@ -166,7 +178,7 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
       };
       processor.port.onmessage = ({ data }) => {
         // Drop delayed speech rather than building up a backlog on a slow link.
-        if (node.current === processor && source.current && gate.current &&
+        if (node.current === processor && source.current && gate.current && context.state === 'running' &&
             socket.readyState === WebSocket.OPEN && socket.bufferedAmount < FRAME_BYTES * 5 &&
             context.currentTime - data.time < 0.12) {
           socket.send(data.pcm);
