@@ -153,11 +153,11 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
 
 使用 HTTPS 或本机 localhost 打开试玩页。平台只把音频转发给同房间已加入语音的其他玩家，房间中途加入的玩家也可以收听。声音经过服务器实时中继，服务端不录音。自建后端的房间需要额外接入平台房间才能使用这项能力。
 
-### 按键说话和距离衰减
+### 按键说话、距离衰减与空间音频
 
 试玩页使用浏览器默认采样率连接麦克风和扬声器。音频线程在收发时转换采样率，网络仍传输 16 kHz 单声道音频。麦克风断开时会自动关麦，重新连接设备后可再次点击「开麦」。
 
-普通房间语音无需改动游戏。游戏需要控制发言时机时，可以监听试玩页发送的 `games-hub:voice-state`。事件包含游戏连接的 `player_id`、房间码 `code`、是否加入语音 `joined`、玩家是否开麦 `mic` 和当前是否允许发送语音 `transmitting`。首次收到状态时同步游戏规则，此后按玩法变化更新。
+普通房间语音无需改动游戏。游戏需要控制发言时机或空间音频时，可以监听试玩页发送的 `games-hub:voice-state`。事件包含游戏连接的 `player_id`、房间码 `code`、是否加入语音 `joined`、玩家是否开麦 `mic`、当前是否允许发送语音 `transmitting`，以及 `spatial: true`（表示当前试玩页支持 3D 空间音频）。首次收到状态时同步游戏规则，此后按玩法变化更新。
 
 ```js
 // 例：按住 V 对讲，松开按键、窗口失焦或角色死亡时停止发言。
@@ -185,7 +185,7 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => { held = false; updateTalk(); });
 // 在角色死亡和复活时更新 alive 并调用 updateTalk()。
 
-// 按需传入其他成员的 player_id 和距离，20 个游戏单位之外静音。
+// 简单模式：按需传入其他成员的 player_id 和距离，20 个游戏单位之外静音。
 function updateDistances(players) {
   if (!roomVoice) return;
   const { player_id, code } = roomVoice;
@@ -193,12 +193,46 @@ function updateDistances(players) {
     [id, Math.max(0, 1 - distance / 20)]));
   window.parent.postMessage({ type: 'games-hub:voice', player_id, code, volumes }, '*');
 }
+
+// 空间音频模式：传入本地听者位姿（右手系 +X 右 / +Y 上 / -Z 前）与其他玩家的 3D 坐标。
+function updateSpatialVoice(listener, players) {
+  if (!roomVoice?.spatial) return;
+  const { player_id, code } = roomVoice;
+  window.parent.postMessage({
+    type: 'games-hub:voice',
+    player_id,
+    code,
+    spatial: {
+      panningModel: 'HRTF',       // 可选：'HRTF'（默认）或 'equalpower'
+      distanceModel: 'inverse',   // 可选：'inverse'（默认）、'linear'、'exponential'
+      refDistance: 2,             // 参考距离，默认 1
+      maxDistance: 40,            // 最大衰减距离，默认 10000
+      rolloffFactor: 1.5,         // 衰减系数，默认 1
+      listener: {
+        position: [listener.x, listener.y, listener.z],
+        forward: [listener.fx, listener.fy, listener.fz],
+        up: [listener.ux, listener.uy, listener.uz],
+      },
+      peers: Object.fromEntries(players.map((p) => [
+        p.id,
+        {
+          position: [p.x, p.y, p.z],
+          gain: p.occluded ? 0.35 : 1, // 可选：0~1 额外遮挡/通道增益，会与 volumes 相乘
+        },
+      ])),
+    },
+  }, '*');
+}
 ```
 
-试玩页只处理当前沙盒窗口发来的、与当前 `player_id` 和 `code` 匹配的控制消息。点击游戏画面后，游戏才能收到键盘事件。以下两个控制字段可按需提供。
+试玩页只处理当前沙盒窗口发来的、与当前 `player_id` 和 `code` 匹配的控制消息。点击游戏画面后，游戏才能收到键盘事件。以下控制字段可按需提供：
 
 - `transmit` 默认为 `true`。`false` 暂停发送，`true` 仅在玩家已主动开麦时恢复发送。游戏无法申请权限、代替玩家加入语音或读取音频流。
 - `volumes` 按其他玩家的 `player_id` 设置本地音量，每次传入完整映射，取值为 0 到 1。省略的玩家按原音量播放，传 `{}` 恢复全部音量。距离衰减在收听端生效，不提供私密频道隔离。
+- `spatial` 开启平台级 Web Audio 3D 空间音频（默认使用 `HRTF` 双耳定位，坐标系与 WebGL / Three.js 右手系一致）。
+  - 可随时高频更新 `listener`（省略 `peers` 时会保留上次的队友位置），或同时更新 `peers`（传 `peers: {}` 清除所有队友空间定位）；传 `spatial: null` 或 `spatial: { enabled: false }` 恢复普通单声道播放。
+  - 每个队友除 `position: [x, y, z]` 外，还可选提供 `orientation: [ox, oy, oz]`、`coneInnerAngle`、`coneOuterAngle`、`coneOuterGain` 与 `gain`（`0..1`，适合做墙体遮挡衰减，会与 `volumes` 叠加）。2D 游戏可直接把平面坐标映射为 `[x, 0, y]` 并固定 `listener.up = [0, 1, 0]`。
+  - 未在 `spatial.peers` 中提供坐标的队友自动走直通播放，不影响兼容旧游戏。
 
 ### 部署与流量
 

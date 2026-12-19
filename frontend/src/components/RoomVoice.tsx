@@ -1,6 +1,12 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Headphones, Mic, MicOff, PhoneOff } from 'lucide-react';
 import { reserveMic } from './microphone';
+import {
+  MAX_SPATIAL_PEERS,
+  SpatialVoiceMixer,
+  parseSpatialConfig,
+  type SpatialConfig,
+} from './spatialVoice';
 import processorUrl from './voice-processor.js?url&no-inline';
 
 type Frame = RefObject<HTMLIFrameElement | null>;
@@ -58,10 +64,12 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
   const [error, setError] = useState('');
   const audio = useRef<AudioContext | null>(null);
   const node = useRef<AudioWorkletNode | null>(null);
+  const mixer = useRef<SpatialVoiceMixer | null>(null);
   const source = useRef<MediaStreamAudioSourceNode | null>(null);
   const micLease = useRef<ReturnType<typeof reserveMic>>(null);
   const gate = useRef(true);
   const volumes = useRef(new Map<string, number>());
+  const spatial = useRef<SpatialConfig | null>(null);
 
   function mute() {
     source.current?.disconnect();
@@ -74,6 +82,8 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
 
   function leave() {
     mute();
+    mixer.current?.close();
+    mixer.current = null;
     if (node.current) {
       node.current.port.close();
       node.current.disconnect();
@@ -100,8 +110,9 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
       }
       if (!(data instanceof ArrayBuffer) || data.byteLength !== PLAYER_ID_BYTES + FRAME_BYTES) return;
       const id = decoder.decode(new Uint8Array(data, 0, PLAYER_ID_BYTES));
-      const gain = volumes.current.get(id) ?? 1;
-      node.current.port.postMessage({ id, gain, pcm: new Int16Array(data, PLAYER_ID_BYTES) }, [data]);
+      const slot = mixer.current?.ensurePeer(id) ?? 0;
+      const gain = mixer.current ? 1 : (volumes.current.get(id) ?? 1);
+      node.current.port.postMessage({ id, slot, gain, pcm: new Int16Array(data, PLAYER_ID_BYTES) }, [data]);
     }
 
     // Games can restrict an already enabled mic, never acquire one.
@@ -116,10 +127,24 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
       }
       if (data.volumes && typeof data.volumes === 'object') {
         volumes.current.clear();
-        for (const [id, value] of Object.entries(data.volumes).slice(0, 3)) {
+        for (const [id, value] of Object.entries(data.volumes).slice(0, MAX_SPATIAL_PEERS)) {
           if (typeof value === 'number' && Number.isFinite(value)) {
             volumes.current.set(id, Math.max(0, Math.min(1, value)));
           }
+        }
+        mixer.current?.setVolumes(volumes.current);
+      }
+      if ('spatial' in data) {
+        const parsed = parseSpatialConfig(data.spatial, player_id);
+        if (parsed) {
+          spatial.current = parsed.enabled
+            ? {
+                ...parsed,
+                listener: parsed.listener ?? spatial.current?.listener,
+                peers: parsed.peers ?? spatial.current?.peers,
+              }
+            : null;
+          mixer.current?.setSpatial(spatial.current);
         }
       }
     }
@@ -138,7 +163,7 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
   useLayoutEffect(() => {
     frame.current?.contentWindow?.postMessage({
       type: 'games-hub:voice-state', code, player_id, joined,
-      mic: mic === 'on', transmitting: mic === 'on' && allowed,
+      mic: mic === 'on', transmitting: mic === 'on' && allowed, spatial: true,
     }, '*');
   }, [frame, code, player_id, joined, mic, allowed]);
 
@@ -156,9 +181,17 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
       await Promise.all([context.resume(), context.audioWorklet.addModule(processorUrl)]);
       if (audio.current !== context) return;
       const processor = new AudioWorkletNode(context, 'room-voice', {
-        channelCount: 1, channelCountMode: 'explicit', outputChannelCount: [1],
+        channelCount: 1,
+        channelCountMode: 'explicit',
+        numberOfInputs: 1,
+        numberOfOutputs: MAX_SPATIAL_PEERS,
+        outputChannelCount: Array(MAX_SPATIAL_PEERS).fill(1),
       });
       node.current = processor;
+      const spatialMixer = new SpatialVoiceMixer(context, processor, MAX_SPATIAL_PEERS);
+      spatialMixer.setVolumes(volumes.current);
+      spatialMixer.setSpatial(spatial.current);
+      mixer.current = spatialMixer;
       processor.onprocessorerror = () => {
         if (node.current !== processor) return;
         leave();
@@ -172,7 +205,6 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
           socket.send(data.pcm);
         }
       };
-      processor.connect(context.destination);
       socket.send(JSON.stringify({ type: 'join', session }));
     } catch {
       leave();
