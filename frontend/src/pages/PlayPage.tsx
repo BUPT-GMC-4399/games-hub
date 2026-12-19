@@ -33,6 +33,11 @@ import { GameRecorder, supportsRecording } from '../components/GameRecorder';
 import { listenForPlayerData, type SharePrompt } from '../playerData';
 import { ShareDialog } from '../components/ShareDialog';
 import { listenForRuntimeEvents } from '../runtime';
+import {
+  lockGameKeyboard,
+  shouldBlockBrowserShortcut,
+  unlockGameKeyboard,
+} from '../playShortcuts';
 
 interface PlayPageProps {
   slug: string;
@@ -72,10 +77,13 @@ export function PlayPage({
   });
   const loadingAccount = useRef(authLoading);
   const [expanded, setExpanded] = useState(false);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
+  const [gameFocused, setGameFocused] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [pendingAction, setPendingAction] = useState(false);
   const [actionError, setActionError] = useState('');
+  const stageRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const playRequest = useRef<ReturnType<typeof api.recordPlay> | null>(null);
   const detailRequest = useRef<Promise<GameDetail> | null>(null);
@@ -260,8 +268,36 @@ export function PlayPage({
     });
   }
 
-  function toggleFullscreen() {
+  function exitNativeFullscreen() {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    }
+  }
+
+  function toggleExpandedOnly() {
     setExpanded((current) => !current);
+    focusGame();
+  }
+
+  function toggleFullscreen() {
+    const stage = stageRef.current;
+    if (document.fullscreenElement) {
+      exitNativeFullscreen();
+      setExpanded(false);
+      focusGame();
+      return;
+    }
+    if (expanded) {
+      setExpanded(false);
+      focusGame();
+      return;
+    }
+    setExpanded(true);
+    if (stage?.requestFullscreen) {
+      void stage.requestFullscreen().catch(() => {
+        // Fall back to viewport CSS expansion if native fullscreen is unavailable.
+      });
+    }
     focusGame();
   }
 
@@ -273,42 +309,121 @@ export function PlayPage({
   useLayoutEffect(() => {
     const native = window.matchMedia('(display-mode: fullscreen)');
     // The browser can consume F11 before delivering a keydown to the page.
-    const syncBrowserMode = () => setExpanded(native.matches);
-    syncBrowserMode();
-    native.addEventListener('change', syncBrowserMode);
-    return () => native.removeEventListener('change', syncBrowserMode);
+    const syncFullscreen = () => {
+      const inElementFs = !!stageRef.current && document.fullscreenElement === stageRef.current;
+      setNativeFullscreen(inElementFs);
+      setExpanded(inElementFs || native.matches);
+    };
+    syncFullscreen();
+    native.addEventListener('change', syncFullscreen);
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => {
+      native.removeEventListener('change', syncFullscreen);
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+    };
   }, []);
+
+  // Lock disruptive browser-reserved keys (e.g. Ctrl+W) while in native fullscreen
+  // with no modal dialog open, and immediately release when leaving gameplay.
+  useLayoutEffect(() => {
+    const blockedByDialog = consoleOpen || !!sharePrompt;
+    if (!nativeFullscreen || blockedByDialog || error) {
+      unlockGameKeyboard();
+      return;
+    }
+    let active = true;
+    const syncLock = () => {
+      if (!active) return;
+      if (document.hidden) unlockGameKeyboard();
+      else void lockGameKeyboard();
+    };
+    syncLock();
+    document.addEventListener('visibilitychange', syncLock);
+    window.addEventListener('focus', syncLock);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', syncLock);
+      window.removeEventListener('focus', syncLock);
+      unlockGameKeyboard();
+    };
+  }, [nativeFullscreen, consoleOpen, sharePrompt, error]);
+
+  // In windowed mode browsers forbid blocking Ctrl+W via preventDefault; prompt
+  // before unload only while the player is actively focused inside the game frame.
+  useLayoutEffect(() => {
+    if (error || !playUrl) return;
+    const onFocusIn = () => {
+      setGameFocused(document.activeElement === iframeRef.current);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target !== iframeRef.current) setGameFocused(false);
+    };
+    const onVisibility = () => {
+      if (document.hidden) setGameFocused(false);
+    };
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      if (gameFocused || document.activeElement === iframeRef.current) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    document.addEventListener('focusin', onFocusIn, true);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('focusin', onFocusIn, true);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [error, playUrl, gameFocused]);
 
   useLayoutEffect(() => {
     if (error) return;
     function handleKey(event: KeyboardEvent) {
-      if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
+      if (event.isComposing ||
           document.querySelector('dialog[open]:not([aria-labelledby="console-title"])')) return;
-      if (event.key === 'F11' && !event.shiftKey) {
-        if (!event.repeat) toggleFullscreen();
-      } else if (playUrl && event.code === 'Backquote' && event.shiftKey) {
-        if (!consoleOpen && event.target instanceof HTMLElement &&
-            (event.target.isContentEditable || event.target.matches('input, textarea'))) return;
+      if (!event.ctrlKey && !event.altKey && !event.metaKey) {
+        if (event.key === 'F11' && !event.shiftKey) {
+          if (!event.repeat) toggleExpandedOnly();
+          return;
+        }
+        if (playUrl && event.code === 'Backquote' && event.shiftKey) {
+          if (!consoleOpen && event.target instanceof HTMLElement &&
+              (event.target.isContentEditable || event.target.matches('input, textarea'))) return;
+          event.preventDefault();
+          if (event.repeat) return;
+          if (consoleOpen) closeConsole();
+          else setConsoleOpen(true);
+          return;
+        }
+      }
+      if (!consoleOpen && !sharePrompt &&
+          (gameFocused || expanded || document.activeElement === iframeRef.current) &&
+          shouldBlockBrowserShortcut(event)) {
         event.preventDefault();
-        if (event.repeat) return;
-        if (consoleOpen) closeConsole();
-        else setConsoleOpen(true);
       }
     }
-    function handleGameKey(event: MessageEvent) {
+    function handleGameMessage(event: MessageEvent) {
       const frame = iframeRef.current;
-      if (!frame || event.origin !== 'null' || event.source !== frame.contentWindow ||
-          document.activeElement !== frame || document.querySelector('dialog[open]')) return;
-      if (event.data?.type === 'games-hub:fullscreen') toggleFullscreen();
+      if (!frame || event.origin !== 'null' || event.source !== frame.contentWindow) return;
+      if (event.data?.type === 'games-hub:focus' && typeof event.data.active === 'boolean') {
+        setGameFocused(event.data.active);
+        return;
+      }
+      if (document.activeElement !== frame || document.querySelector('dialog[open]')) return;
+      if (event.data?.type === 'games-hub:fullscreen') toggleExpandedOnly();
       if (event.data?.type === 'games-hub:console') setConsoleOpen(true);
     }
     window.addEventListener('keydown', handleKey, true);
-    window.addEventListener('message', handleGameKey);
+    window.addEventListener('message', handleGameMessage);
     return () => {
       window.removeEventListener('keydown', handleKey, true);
-      window.removeEventListener('message', handleGameKey);
+      window.removeEventListener('message', handleGameMessage);
     };
-  }, [playUrl, error, consoleOpen]);
+  }, [playUrl, error, consoleOpen, sharePrompt, gameFocused, expanded]);
 
   function handleShare() {
     navigator.clipboard
@@ -385,6 +500,7 @@ export function PlayPage({
             type="button"
             onClick={toggleFullscreen}
             aria-keyshortcuts="F11"
+            title="全屏游玩并在支持 Keyboard Lock 的浏览器中锁定 Ctrl+W 等快捷键"
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 text-xs font-semibold text-white transition hover:bg-violet-500"
           >
             <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -395,6 +511,7 @@ export function PlayPage({
 
       {/* Sandboxed Play Stage */}
       <div
+        ref={stageRef}
         data-expanded={expanded}
         className="game-stage relative flex flex-col overflow-hidden rounded-2xl border border-violet-400/25 bg-black shadow-2xl shadow-violet-950/50"
       >
@@ -422,13 +539,21 @@ export function PlayPage({
         {voiceTicket && (
           <RoomVoice key={voiceTicket} ticket={voiceTicket} frame={iframeRef} />
         )}
+        {sharePrompt && <ShareDialog prompt={sharePrompt} />}
+        {consoleOpen && (
+          <PlayConsole
+            key={stageGame.play_url}
+            game={stageGame}
+            frame={iframeRef}
+            signedIn={!!user}
+            onLogin={() => {
+              exitNativeFullscreen();
+              onOpenAuth('login');
+            }}
+            onClose={closeConsole}
+          />
+        )}
       </div>
-
-      {sharePrompt && <ShareDialog prompt={sharePrompt} />}
-      {consoleOpen && (
-        <PlayConsole key={stageGame.play_url} game={stageGame} frame={iframeRef} signedIn={!!user}
-          onLogin={() => onOpenAuth('login')} onClose={closeConsole} />
-      )}
 
       {/* Title, Actions, Creator & Comments */}
       {actionError && <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{actionError}</p>}
