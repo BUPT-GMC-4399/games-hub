@@ -64,8 +64,7 @@ export function listenForPlayerData(
   frame: HTMLIFrameElement,
   url: string,
   getDetail: () => Promise<GameDetail> | null,
-  getPlayer: () => Promise<string | null | undefined>,
-  markLocalAccess: () => void,
+  getPlayer: (isLocal: boolean, signal: AbortSignal) => Promise<string | null | undefined>,
   prompt: (request: SharePrompt | null) => void,
 ) {
   const jobs = new Set<AbortController>();
@@ -80,16 +79,13 @@ export function listenForPlayerData(
     check(input && typeof input === 'object' && !Array.isArray(input));
     const { kind, action, category, id, offset, playerId, data } = input;
     const { signal } = job;
-    const [game, player] = await Promise.all([getDetail(), getPlayer()]);
+    const [game, player] = await Promise.all([getDetail(), getPlayer(kind === 'local', signal)]);
     signal.throwIfAborted();
     check(game && game.play_url === url, '请刷新游戏');
     const publicRead = kind === 'shared' && (action === 'list' || action === 'load');
     if (!publicRead) {
       check(player !== undefined, '无法确认登录状态，暂时只能浏览公开内容。请先导出未保存的草稿，再刷新页面。');
-      if (kind === 'local') {
-        markLocalAccess();
-        return localData(game.id, player, input, signal);
-      }
+      if (kind === 'local') return localData(game.id, player, input, signal);
       check(player, kind === 'shared' ? '请先登录 Games Hub。登录会切换草稿，请先导出访客草稿，登录后再导入。' : '请先登录 Games Hub');
     }
     // Forward exactly the parsed fields we reviewed, never a second interpretation
@@ -154,7 +150,7 @@ export function listenForPlayerData(
     prompt(null);
     signal.throwIfAborted();
     check(accepted, '已取消操作');
-    return send();
+    return api.playerData(game.id, player ?? null, JSON.stringify(input), signal, 'confirmed');
   }
 
   async function receive(event: MessageEvent) {

@@ -63,7 +63,7 @@ export function PlayPage({
   const [accountEpoch, setAccountEpoch] = useState(0);
   const authLoading = authStatus === 'loading';
   const account = useRef<string | null | undefined>(user?.id);
-  const accessedLocal = useRef(false);
+  const accessedGuestLocal = useRef(false);
   const [sharePrompt, setSharePrompt] = useState<SharePrompt | null>(null);
   const [initialAuth] = useState(() => {
     let resolve!: () => void;
@@ -123,19 +123,23 @@ export function PlayPage({
   useLayoutEffect(() => {
     const frame = iframeRef.current;
     if (!frame || !playUrl || error) return;
-    return listenForPlayerData(frame, playUrl, () => detailRequest.current, async () => {
+    return listenForPlayerData(frame, playUrl, () => detailRequest.current, async (isLocal, signal) => {
       // A game can load its save before the navbar has resolved /auth/me.
       if (loadingAccount.current) await initialAuth.ready;
+      signal.throwIfAborted();
+      // Bind guest access when we capture the identity. Game details may
+      // still be loading when the player signs in from a cached game card.
+      if (isLocal && account.current === null) accessedGuestLocal.current = true;
       return account.current;
-    }, () => { accessedLocal.current = true; }, setSharePrompt);
+    }, setSharePrompt);
   }, [playUrl, iframeKey, error, accountEpoch, initialAuth]);
 
   // Reload on logout/account switch. On guest sign-in, reload only games
   // already using local data so guest drafts never become account drafts.
   useLayoutEffect(() => {
     const next = authStatus === 'ready' ? user?.id ?? null : undefined;
-    if ((account.current || accessedLocal.current) && account.current !== next) {
-      accessedLocal.current = false;
+    if ((account.current || accessedGuestLocal.current) && account.current !== next) {
+      accessedGuestLocal.current = false;
       setAccountEpoch(epoch => epoch + 1);
     }
     // Signing in during a guest session refreshes the detail. Count this

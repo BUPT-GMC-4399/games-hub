@@ -123,6 +123,15 @@ pub async fn data(
             }
             Some(user)
         };
+    // A v0.4.0 tab may still forward arbitrary JSON using just the account
+    // header. Only a player page with the sharing dialog adds this marker.
+    if matches!(
+        &request,
+        PlayerRequest::Shared(shared::Command::Publish { .. } | shared::Command::Delete { .. })
+    ) && req.header("x-games-hub-share-confirmed") != Some("1")
+    {
+        return Err(AppError::forbidden("请刷新试玩页并确认公开或下架"));
+    }
     let mut tx = state.db.begin().await?;
     sqlx::query("SELECT id FROM games WHERE id = $1 AND status = 'published' FOR SHARE")
         .bind(game)
@@ -406,6 +415,11 @@ mod tests {
                     .header("cookie", &self.cookies[index])
                     .header("x-games-hub-player", self.ids[index].to_string());
             }
+            if payload["kind"] == "shared"
+                && matches!(payload["action"].as_str(), Some("publish" | "delete"))
+            {
+                builder = builder.header("x-games-hub-share-confirmed", "1");
+            }
             builder.body(text)
         }
     }
@@ -486,6 +500,29 @@ mod tests {
             .unwrap();
         assert_eq!(send(0, game, load).await.status(), StatusCode::NOT_FOUND);
         assert_eq!(body(recent(&cookies[0]).await).await["items"], json!([]));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a local PostgreSQL DATABASE_URL"]
+    async fn legacy_player_cannot_publish_or_delete_shared_data(db: sqlx::PgPool) {
+        let f = fixture(db).await;
+        let app = endpoint(f.state.clone(), Arc::new(Multiplayer::new()));
+        let legacy = |payload| {
+            let mut req = f.request(Some(0), f.game, payload);
+            req.headers_mut().remove("x-games-hub-share-confirmed");
+            app.get_response(req)
+        };
+        let publish = json!({"kind":"shared","action":"publish","category":"deck","title":"A","data":{"a":1}});
+        assert_eq!(
+            legacy(publish.clone()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        let saved = body(app.get_response(f.request(Some(0), f.game, publish)).await).await;
+        let id = &saved["item"]["id"];
+        let delete = json!({"kind":"shared","action":"delete","category":"deck","id":id});
+        assert_eq!(legacy(delete).await.status(), StatusCode::FORBIDDEN);
+        let load = json!({"kind":"shared","action":"load","category":"deck","id":id});
+        assert_eq!(body(legacy(load).await).await["data"]["a"], 1);
     }
 
     #[sqlx::test(migrations = "./migrations")]

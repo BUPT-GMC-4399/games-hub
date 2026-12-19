@@ -68,6 +68,8 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 
 ### 公开题库和回放
 
+试玩页仅在玩家确认 `publish` 或 `delete` 后附加 `X-Games-Hub-Share-Confirmed: 1`。这两种共享操作缺少该标记时返回 403，请刷新旧版试玩页。该标记用于识别支持确认流程的试玩页，不能替代登录校验或录音授权。私有存档的删除操作无需该标记。
+
 所有请求都包含 `kind: "shared"`、`category` 和 `action`。题库使用 `category: "deck"`，每账号每游戏最多公开 20 本，每本 128 KiB。回放使用 `category: "replay"`，最多公开 5 份，每份 1 MiB。公开快照独立于私有条目，发布后不可就地修改，删除会释放名额。
 
 | action | 其他字段 | 响应 |

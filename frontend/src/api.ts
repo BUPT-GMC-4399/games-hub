@@ -347,10 +347,14 @@ export const api = {
     }),
   history: (offset: number, signal: AbortSignal) =>
     request<HistoryPage>(`/api/dashboard/history?offset=${offset}`, { signal }),
-  playerData: <T = unknown>(gameId: string, playerId: string | null, body: string, signal?: AbortSignal) =>
+  playerData: <T = unknown>(gameId: string, playerId: string | null, body: string, signal?: AbortSignal, share?: 'confirmed') =>
     request<T>(`/api/player-data/${encodeURIComponent(gameId)}`, {
       method: 'POST', signal, body,
-      headers: { 'Content-Type': 'application/json', ...(playerId ? { 'X-Games-Hub-Player': playerId } : {}) },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(playerId ? { 'X-Games-Hub-Player': playerId } : {}),
+        ...(share === 'confirmed' ? { 'X-Games-Hub-Share-Confirmed': '1' } : {}),
+      },
     }),
   dashboard: () => request<GameCardItem[]>('/api/dashboard'),
   gameFeedback: (gameId: string, offset: number) => {

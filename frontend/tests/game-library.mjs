@@ -18,7 +18,7 @@ const item = {
   created_at: new Date().toISOString(), updated_at: new Date().toISOString(), author_username: 'test',
   author_display_name: '测试', author_avatar_hue: 210, author_follower_count: 0, author_id: 'author',
 };
-const game = `<!doctype html><meta charset="utf-8"><button id="submit">提交请求</button>
+const game = (loadLocal) => `<!doctype html><meta charset="utf-8"><button id="submit">提交请求</button>
 <script src="/games-hub-player.js"></script>
 <script>
   function query(request) {
@@ -30,7 +30,7 @@ const game = `<!doctype html><meta charset="utf-8"><button id="submit">提交请
       window.parent.postMessage({type:'games-hub:player-data',payload},'*',[port2])
     })
   }
-  window.onBoot = GamesHubPlayer.local.load('draft')
+  window.onBoot = (${loadLocal} ? GamesHubPlayer.local.load('draft') : GamesHubPlayer.saves.list())
     .then(result => ({ok:true,result}), e => ({ok:false,error:e.message}))
   document.querySelector('#submit').onclick = () => {
     const { category, title, data, playerId, action, id } = window.task
@@ -52,6 +52,7 @@ const requests = [], errors = [];
 let account = user;
 let auth;
 let authFailure;
+let loadLocal = true;
 let loads = 0;
 
 async function setup() {
@@ -63,10 +64,10 @@ async function setup() {
     const url = new URL(req.url());
     if (url.origin !== origin) return route.abort();
     const path = url.pathname;
-    if (path === '/play/fixture') return route.fulfill({ path: resolve(process.argv[2] || 'dist', 'index.html') });
+    if (path === '/' || path === '/play/fixture') return route.fulfill({ path: resolve(process.argv[2] || 'dist', 'index.html') });
     if (path === item.play_url) {
       loads++;
-      return route.fulfill({ body: game, contentType: 'text/html; charset=utf-8',
+      return route.fulfill({ body: game(loadLocal), contentType: 'text/html; charset=utf-8',
         headers: { 'content-security-policy': 'sandbox allow-scripts allow-pointer-lock allow-forms allow-downloads' } });
     }
     if (path === '/api/auth/me' && auth) await auth.promise;
@@ -97,6 +98,7 @@ async function setup() {
     }
     const mocks = {
       '/api/auth/config': {}, '/api/auth/me': { user: account }, '/api/auth/logout': { user: null },
+      '/api/games': { items: [item], total: 1 },
       '/api/games/fixture': item, '/api/games/fixture/play': { play_count: 1 }, '/api/games/fixture/comments': [],
     };
     if (Object.hasOwn(mocks, path)) return route.fulfill({ json: mocks[path] });
@@ -251,6 +253,10 @@ try {
   assert.equal((await done()).result.removed, true);
   assert.equal(requests.at(-1).headers['x-games-hub-player'], user.id);
   assert.equal(requests.at(-1).body.action, 'delete');
+  for (const { body, headers } of requests) {
+    const confirmed = body.kind === 'shared' && ['publish', 'delete'].includes(body.action);
+    assert.equal(headers['x-games-hub-share-confirmed'], confirmed ? '1' : undefined);
+  }
   assert(requests.every(r => r.method === 'POST' && r.headers['x-games-hub-player'] === user.id));
   console.log('Consent, concurrent prompt, denial, publish with actor, quota failure, verified removal passed');
 
@@ -359,6 +365,7 @@ try {
     const start = libraryCount + 1 + index * 5;
     const group = requests.slice(start,start+5);
     assert(group.every(r=>r.headers['x-games-hub-player'] === user.id));
+    assert(group.every(r=>r.headers['x-games-hub-share-confirmed'] === undefined));
     assert.deepEqual(group.map(r=>r.body),[
       {kind,action:'list'}, {kind,action:'load',slot:'slot'},
       {kind,action:'save',slot:'slot',data:{chapter:1},version:null},
@@ -374,6 +381,45 @@ try {
   assert.deepEqual(errors, []);
   console.log('SDK local, shared and private methods, unmodified save/custom wire format and request limits passed');
   console.log('Guest-to-account login, recovery and late /auth/me failure after a successful login passed');
+
+  // The explore card starts a frame before the detail request completes.
+  // Hold that request until the signed-in refresh has returned.
+  account = null;
+  auth = authFailure = undefined;
+  const firstDetail = Promise.withResolvers();
+  await page.route(origin + '/api/games/fixture', async route => {
+    await firstDetail.promise;
+    await route.fallback();
+  }, { times: 1 });
+  await page.goto(origin + '/');
+  await page.evaluate(() => {
+    window.addEventListener('message', ({ data }) => {
+      if (data?.type === 'games-hub:player-data') window.draftRequested = true;
+    });
+  });
+  await page.getByRole('button', { name: '开始试玩 ' + item.title }).click();
+  await page.waitForFunction(() => window.draftRequested);
+  const guestLoads = loads;
+  try {
+    await login();
+    await page.locator('h1').filter({ hasText: item.title }).waitFor();
+  } finally {
+    firstDetail.resolve();
+  }
+  assert.equal((await boot()).result.value, draft, 'late guest read must not reach the signed-in frame');
+  assert.equal(loads, guestLoads + 1);
+  assert.equal((await query({ kind: 'local', action: 'load', slot: 'draft' })).result.value, draft);
+
+  account = null;
+  loadLocal = false;
+  await load();
+  assert.match((await boot()).error, /登录/);
+  const cloudLoads = loads;
+  await login();
+  assert.equal((await query({ kind: 'save', action: 'list' })).ok, true);
+  assert.equal(loads, cloudLoads, 'cloud-only games must survive guest sign-in');
+  assert.deepEqual(errors, []);
+  console.log('Guest draft pending during sign-in is isolated, cloud-only game stays mounted');
 } finally {
   await browser.close();
 }
