@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Bug, Camera, CheckCircle2, ImagePlus, Lightbulb, Send, Terminal, X } from 'lucide-react';
+import { Bug, Camera, CheckCircle2, Lightbulb, Send, Terminal, X } from 'lucide-react';
 import { api, type FeedbackKind, type GameCardItem } from '../api';
 
 interface PlayConsoleProps {
@@ -8,25 +8,6 @@ interface PlayConsoleProps {
   signedIn: boolean;
   onLogin: () => void;
   onClose: () => void;
-}
-
-async function resizeScreenshot(file: File) {
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 16 * 1024 ** 2) {
-    throw new Error('请选择 16 MiB 以内的 PNG、JPEG 或 WebP 图片。');
-  }
-  const image = await createImageBitmap(file);
-  try {
-    const scale = Math.min(1, 1600 / Math.max(image.width, image.height), Math.sqrt(1e6 / (image.width * image.height)));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.floor(image.width * scale));
-    canvas.height = Math.max(1, Math.floor(image.height * scale));
-    canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('无法转换截图。')), 'image/png');
-    });
-  } finally {
-    image.close();
-  }
 }
 
 export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayConsoleProps) {
@@ -39,22 +20,29 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
-  const imageRequest = useRef(0);
+  const [retry, setRetry] = useState(0);
+  const ready = !capturing || retry > 0;
   const bug = kind === 'bug';
 
   useEffect(() => {
     const modal = dialog.current!;
-    modal.showModal();
-    const request = ++imageRequest.current;
+    // A focus change can redraw or pause the frame before the capture request arrives.
+    if (ready) modal.showModal();
+    return () => modal.close();
+  }, [ready]);
+
+  useEffect(() => {
+    let active = true;
     const { port1, port2 } = new MessageChannel();
     const timeout = window.setTimeout(() => {
       port1.close();
-      if (request === imageRequest.current) setCapturing(false);
+      active = false;
+      setCapturing(false);
     }, 1800);
     port1.onmessage = ({ data }) => {
       window.clearTimeout(timeout);
       port1.close();
-      if (request !== imageRequest.current) return;
+      if (!active) return;
       if (data instanceof Blob && data.type === 'image/png' && data.size > 0 && data.size <= 4 * 1024 ** 2) {
         setImage(data);
       }
@@ -65,9 +53,9 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
     return () => {
       window.clearTimeout(timeout);
       port1.close();
-      modal.close();
+      active = false;
     };
-  }, [frame]);
+  }, [frame, retry]);
 
   useEffect(() => {
     if (!image) return;
@@ -75,22 +63,6 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
     setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [image]);
-
-  async function chooseImage(file: File) {
-    const request = ++imageRequest.current;
-    setCapturing(true);
-    setError('');
-    try {
-      const png = await resizeScreenshot(file);
-      if (request === imageRequest.current) setImage(png);
-    } catch (err) {
-      if (request === imageRequest.current) {
-        setError(err instanceof Error ? err.message : '无法读取截图，请换一张图片。');
-      }
-    } finally {
-      if (request === imageRequest.current) setCapturing(false);
-    }
-  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -115,13 +87,6 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
       aria-labelledby="console-title"
       className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-violet-300/25 bg-[#151428] text-slate-100 shadow-2xl shadow-black/60 backdrop:bg-[#060612]/75 backdrop:backdrop-blur-sm"
       onCancel={(e) => { e.preventDefault(); onClose(); }}
-      onPaste={(e) => {
-        const file = e.clipboardData.files[0];
-        if (bug && !sending && !sent && file) {
-          e.preventDefault();
-          void chooseImage(file);
-        }
-      }}
     >
       <header className="flex items-center gap-3 border-b border-violet-300/15 px-5 py-4">
         <Terminal className="size-6 shrink-0 text-violet-300" aria-hidden />
@@ -171,22 +136,18 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
             <div>
               <div className="mb-2 flex items-center justify-between gap-2 text-sm">
                 <span className="inline-flex items-center gap-2"><Camera className="size-4" aria-hidden />游戏截图</span>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded text-xs font-medium text-violet-300 hover:text-violet-200 focus-within:outline-2">
-                  <ImagePlus className="size-4" aria-hidden />{image ? '替换截图' : '选择图片'}
-                  <input className="sr-only" type="file" disabled={sending} accept="image/png,image/jpeg,image/webp"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) void chooseImage(file);
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
+                {!capturing && !image && (
+                  <button type="button" className="cursor-pointer text-xs text-violet-300 hover:text-white"
+                    onClick={() => { setCapturing(true); setRetry(n => n + 1); }}>
+                    重新截取当前画面
+                  </button>
+                )}
               </div>
               {preview && !capturing ? (
                 <img src={preview} alt="待提交的游戏截图" className="max-h-52 w-full rounded-lg border border-white/10 bg-black object-contain" />
               ) : (
                 <p role="status" className="rounded-lg border border-dashed border-violet-300/25 px-4 py-6 text-center text-sm text-slate-400">
-                  {capturing ? '正在截取游戏画面…' : '未能自动截图，请粘贴截图或选择图片。'}
+                  {capturing ? '正在截取游戏画面…' : '无法读取游戏画面，请重试或返回游戏重新打开控制台。'}
                 </p>
               )}
             </div>

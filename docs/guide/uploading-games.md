@@ -56,7 +56,7 @@ my-game.zip
 
 ### 路径必须使用相对路径
 
-发布后，作品的静态文件托管在 `play_url` 所在的版本目录中，例如 `/play-files/r2-<bundle_id>/`。
+发布后，作品的静态文件托管在 `play_url` 所在的版本目录中，例如 `/play-files/r3-<bundle_id>/`。
 
 ::: danger 避免以 `/` 开头的根绝对路径
 如果在 `index.html` 中写 `<script src="/assets/main.js">`，浏览器会向站点根目录请求 `/assets/main.js`，导致 `404`。

@@ -336,6 +336,7 @@ export function PlayPage({
           </button>
           <button
             type="button"
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => setConsoleOpen(true)}
             aria-haspopup="dialog"
             title="运行时控制台 (Shift + `)"
@@ -372,7 +373,8 @@ export function PlayPage({
         />
         {expanded && (
           <div className="absolute right-3 top-3 flex gap-1 rounded-xl border border-white/15 bg-black/70 p-1 text-white opacity-50 transition-opacity hover:opacity-100 focus-within:opacity-100">
-            <button type="button" aria-label="运行时控制台" title="运行时控制台 (Shift + `)" onClick={() => setConsoleOpen(true)}
+            <button type="button" aria-label="运行时控制台" title="运行时控制台 (Shift + `)"
+              onMouseDown={(event) => event.preventDefault()} onClick={() => setConsoleOpen(true)}
               className="cursor-pointer rounded-lg p-2 hover:bg-white/15"><Terminal className="size-4" aria-hidden /></button>
             <button type="button" aria-label="退出全屏游玩" title="退出全屏游玩 (F11)" onClick={toggleFullscreen}
               className="cursor-pointer rounded-lg p-2 hover:bg-white/15"><Minimize2 className="size-4" aria-hidden /></button>

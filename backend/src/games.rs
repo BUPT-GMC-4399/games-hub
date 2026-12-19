@@ -38,11 +38,17 @@ const MAX_GAME_TAGS: usize = 3;
 const COPY_BUFFER_BYTES: usize = 128 * 1024;
 const IMMUTABLE_ASSET: &str = "public, max-age=31536000, immutable";
 // Bump when the injected script changes. Keep old, immutable raw URLs untouched.
-const RUNTIME_PREFIX: &str = "r2-";
-const RUNTIME_V1: &str = concat!("<script>", include_str!("play-runtime.js"), "</script>");
+const RUNTIME_PREFIX: &str = "r3-";
+const RUNTIME_V1: &str = concat!("<script>", include_str!("play-runtime-v2.js"), "</script>");
 const RUNTIME: &str = concat!(
     "<script>",
     include_str!("play-runtime.js"),
+    include_str!("play-diagnostics.js"),
+    "</script>"
+);
+const RUNTIME_V2: &str = concat!(
+    "<script>",
+    include_str!("play-runtime-v2.js"),
     include_str!("play-diagnostics.js"),
     "</script>"
 );
@@ -1318,6 +1324,8 @@ pub async fn serve_play_file(
 ) -> AppResult<Response> {
     let (version, runtime) = if let Some(id) = key.strip_prefix(RUNTIME_PREFIX) {
         (Some(id), Some(RUNTIME))
+    } else if let Some(id) = key.strip_prefix("r2-") {
+        (Some(id), Some(RUNTIME_V2))
     } else if let Some(id) = key.strip_prefix("r1-") {
         (Some(id), Some(RUNTIME_V1))
     } else {
@@ -1683,7 +1691,7 @@ mod tests {
         let original = fetch_public_game(&db, "neon-drift", None).await.unwrap();
         let id = original.item.id;
         let old_url = original.play_url.unwrap();
-        assert!(old_url.starts_with("/play-files/r2-"));
+        assert!(old_url.starts_with("/play-files/r3-"));
         let alias = format!("/play-files/{id}/index.html");
         let previous_version = format!("/play-files/v-{id}/index.html");
         let replacement = Uuid::new_v4();
@@ -1697,7 +1705,15 @@ mod tests {
             .data(state);
         let load =
             |path: &str| app.get_response(Request::builder().uri(path.parse().unwrap()).finish());
-        let v1 = load(&old_url.replace("/r2-", "/r1-"))
+        let v2 = load(&old_url.replace("/r3-", "/r2-"))
+            .await
+            .into_body()
+            .into_string()
+            .await
+            .unwrap();
+        assert!(v2.contains("games-hub:runtime"));
+        assert!(!v2.contains("foreignObject"));
+        let v1 = load(&old_url.replace("/r3-", "/r1-"))
             .await
             .into_body()
             .into_string()
