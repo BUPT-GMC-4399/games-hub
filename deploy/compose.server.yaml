@@ -50,6 +50,7 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       MCP_ALLOWED_HOST: ${APP_DOMAIN}
       ADMIN_USERNAMES: ${ADMIN_USERNAMES:-}
+      MULTIPLAYER_MAX_PLAYERS: "${MULTIPLAYER_MAX_PLAYERS:-4}"
       RUST_LOG: ${RUST_LOG:-info}
     healthcheck:
       test: ["CMD", "/games-hub", "--healthcheck"]

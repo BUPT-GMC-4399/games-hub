@@ -34,7 +34,7 @@ features:
     link: /guide/sandbox-and-security
     linkText: 了解沙盒边界
   - title: 内置房间联机服务
-    details: 通过 MessageChannel 换取一次性联机票据，接入 WebSocket 房间广播，无需自建服务器即可实现 2–4 人联机。
+    details: 通过 MessageChannel 换取一次性联机票据，接入 WebSocket 房间广播。房间默认最多 4 人，管理员可开放至 8 人。
     link: /multiplayer/
     linkText: 接入联机协议
   - title: MCP 作品管理

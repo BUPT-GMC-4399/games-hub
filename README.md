@@ -14,7 +14,7 @@
 - **上传与发布**。网页端接受单文件 `.html` / `.htm`（最大 40 MiB）和静态 `.zip` 工程包（最大 80 MiB）。在「我的看板」保存草稿、修改封面和介绍、替换包体或公开发布。[上传与打包规范](docs/guide/uploading-games.md) · [引擎导出指南](docs/guide/engines-and-export.md)
 - **GitHub Release 导入**。绑定 GitHub 账号和自己名下的公开仓库后，可在「我的看板」导入最大 60 MiB 的 Release ZIP 附件。更新沿用原试玩链接和互动数据，七天内可回滚包体。[导入步骤](docs/guide/uploading-games.md#从-github-release-导入) · [发布 Skill](.agents/README.md#发布-skill)
 - **玩家数据**。登录后在「我的看板 → 游玩历史」继续游玩、导入导出个人存档和自定义内容。游戏可使用同一套[玩家数据接口](docs/guide/player-data.md)保存本机草稿，并让玩家主动公开题库与对局回放。个人存档的用法见[单文件示例](examples/player-data.html)。
-- **沙盒试玩与联机**。按 F11 切换全屏，按 <kbd>Shift</kbd> + <kbd>&#96;</kbd> 打开控制台，向作者提交建议或附截图的 Bug 报告。作者在「我的看板 → 玩家反馈」查看。平台的 2–4 人 WebSocket 房间支持语音，玩家可选择仅收听或开麦。[联机接入指南](docs/multiplayer/index.md)
+- **沙盒试玩与联机**。按 F11 切换全屏，按 <kbd>Shift</kbd> + <kbd>&#96;</kbd> 打开控制台，向作者提交建议或附截图的 Bug 报告。作者在「我的看板 → 玩家反馈」查看。WebSocket 房间默认支持 2–4 人，管理员可开放至 8 人。玩家可选择仅收听或开麦。[联机接入指南](docs/multiplayer/index.md)
 - **创作者社区**。玩家可点赞、评论和关注创作者。作者可以管理作品评论，在「我的看板」查看作品统计，在「个人配置」编辑资料。站点启用 GitHub OAuth 后也可使用 GitHub 登录。[使用指南](docs/guide/getting-started.md)
 - **MCP**。匿名搜索已发布作品，或凭个人 MCP 令牌上传、编辑和发布自己的作品。[MCP 接入说明](docs/mcp/index.md)
 
@@ -116,6 +116,7 @@ npm run dev
 | `COOKIE_SECURE` | `false` | 是否为会话 Cookie 启用 `Secure` 属性（生产 HTTPS 下为 `true`） |
 | `MCP_ALLOWED_HOST` | *未设置* | 额外允许接入 `/mcp` 的主机名，例如 `games.example.com`。本地回环地址始终允许，生产 Compose 使用 `APP_DOMAIN`。 |
 | `ADMIN_USERNAMES` | *未设置* | 逗号分隔的用户名列表，启动时为已存在的对应账号授予管理员权限 |
+| `MULTIPLAYER_MAX_PLAYERS` | `4` | 全站单房人数上限，可设为 `4` 或 `8`。更改后重启应用，已有游戏仍使用各自申请的房间容量。启用前请评估[语音和中继负载](docs/multiplayer/index.md#部署与流量) |
 | `RUST_LOG` | `info` | `tracing` 日志输出级别 |
 
 ## 安全与沙盒边界

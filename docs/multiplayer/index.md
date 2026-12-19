@@ -1,6 +1,6 @@
 # 游戏房间联机协议
 
-Games Hub 内置了轻量级 WebSocket 房间联机中继服务。创作者无需自行搭建后端服务器，只需在沙盒游戏内接入本协议，即可为已发布作品提供 2–4 人的实时房间联机能力。
+Games Hub 内置 WebSocket 房间中继。沙盒游戏按需申请房间，默认支持 2–4 人，管理员可将上限调整到 8 人。已有游戏按原请求建房，例如双人游戏的房间仍只接纳两人。
 
 游戏代码负责玩法逻辑、回合顺序、状态同步与胜负判定；Games Hub 负责鉴权、房间码管理、成员变动广播与消息转发。
 
@@ -99,7 +99,7 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
 | 消息格式 | 说明 |
 | :--- | :--- |
 | `{"type":"connect","ticket":"<uuid>"}` | 建连后的首条鉴权消息 |
-| `{"type":"create","max_players":2,"public":false,"metadata":{...}}` | 创建新房间，`max_players` 范围为 `2` 至 `4`；`public`（可选，默认 `false`）决定是否在大厅公开展示；`metadata`（可选，默认 `null`）为房间自定义 JSON 元数据（序列化后不超过 `1 KiB`） |
+| `{"type":"create","max_players":2,"public":false,"metadata":{...}}` | 创建房间。`max_players` 为 2 至站点上限（4 或 8）的整数。`public` 默认 `false`，决定大厅是否展示该房间。`metadata` 默认为 `null`，序列化后最多 1 KiB |
 | `{"type":"list_rooms"}` | 查询当前作品下所有公开（`public: true`）且未满员的房间列表 |
 | `{"type":"join","code":"ABCD2345"}` | 加入当前作品下的指定房间（8 位房间码，自动忽略首尾空格并转大写） |
 | `{"type":"send","payload":{...}}` | 向房间内**所有成员（包含发送者自身）**广播任意 JSON `payload` |
@@ -123,7 +123,7 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
 | `invalid_ticket` | 首条消息非法、票据不存在、已过期（超过 30 秒）或已被使用 |
 | `already_connected` | 已完成握手后重复发送 `connect` |
 | `already_in_room` | 当前连接已在某个房间内，尝试重复 `create` 或 `join` |
-| `invalid_capacity` | `create` 的 `max_players` 不在 `2..=4` 范围内 |
+| `invalid_capacity` | 建房人数小于 2 或大于站点上限，尚未进入房间，可使用原连接重试 |
 | `metadata_too_large` | `create` 携带的 `metadata` 序列化后超过 `1 KiB`（1024 字节） |
 | `rooms_full` | 服务端活跃房间数已达上限（128 个） |
 | `room_not_found` | 房间码不存在，或该房间属于另一款作品 |
@@ -136,7 +136,7 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
 
 | 参数 | 上限 / 行为 |
 | :--- | :--- |
-| 房间人数 | `2` – `4` 人 |
+| 房间人数 | 默认 2–4 人，管理员启用大房间后为 2–8 人 |
 | 房间码格式 | 8 位字符，字符集 `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`（剔除易混淆字符 `0/O/1/I`） |
 | 房间元数据体积 | `metadata` 序列化后最大 `1 KiB`（1024 字节） |
 | 单条消息体积 | 最大 `8 KiB`（8192 字节） |
@@ -146,6 +146,39 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
 | 房间持久化 | 房间状态仅保存在当前服务进程内存中；玩家断线即自动离房，最后一人离开后房间关闭，服务重启时对局结束 |
 
 如需在离房后分享回放，请保留成功建房或加入时的 `ready.player_id`，并在本局完成时调用 [GamesHubPlayer.shared.remember](/guide/player-data#参局凭据)。登记仅记录账号、游戏与连接编号的关联。平台不会自动保存房间消息或录制房间语音。
+
+### 兼容不同容量的服务器
+
+需要 8 人且支持小房间的游戏可以先请求 8 人，仅在建房收到 `invalid_capacity` 时回退一次。以下函数在收到 `ready` 后调用，复用当前连接和语音会话。只支持 8 人玩法的游戏应提示玩家当前站点不支持该人数。
+
+```js
+function createParty(ws, onCreated, onError) {
+  let capacity = 8
+  const create = () => ws.send(JSON.stringify({ type: 'create', max_players: capacity }))
+  function handle({ data }) {
+    const msg = JSON.parse(data)
+    if (msg.type === 'error' && msg.code === 'invalid_capacity' && capacity === 8) {
+      capacity = 4
+      create()
+      return
+    }
+    if (msg.type !== 'room' && msg.type !== 'error') return
+    ws.removeEventListener('message', handle)
+    if (msg.type === 'room') onCreated(msg.code, msg.max_players)
+    else onError(msg.code)
+  }
+  ws.addEventListener('message', handle)
+  create()
+}
+```
+
+房间列表和入房通知中的 `max_players` 是该房间的固定容量。游戏自行管理的机器人或题库人数限制不会改变平台容量。大厅和开局检查应使用实际容量与游戏规则允许人数的较小值。
+
+### 分片传输与回执
+
+每条连接仍为每秒 60 条消息，单条 8 KiB 包括 JSON 外层和编码开销。中继会把每条消息广播给所有成员，发送者收到自己的回送只代表中继已经接收。发送录音等较大内容时，建议按实测编码长度分片，限制并发批次，给计时、投票和回执留出额度。分片带上轮次与序号，等待当前成员收齐后再开始播放。超时只补缺片，并为断线玩家提供重连或跳过机制。
+
+游戏广播队列按房间共享，2–4 人房间保留 32 条，5–8 人房间保留 128 条。队列溢出时跟不上进度的游戏连接会断开。游戏应合并过时的状态更新，并在重连时同步完整状态。
 
 ## 房间语音
 
@@ -198,13 +231,24 @@ function updateDistances(players) {
 试玩页只处理当前沙盒窗口发来的、与当前 `player_id` 和 `code` 匹配的控制消息。点击游戏画面后，游戏才能收到键盘事件。以下两个控制字段可按需提供。
 
 - `transmit` 默认为 `true`。`false` 暂停发送，`true` 仅在玩家已主动开麦时恢复发送。游戏无法申请权限、代替玩家加入语音或读取音频流。
-- `volumes` 按其他玩家的 `player_id` 设置本地音量，每次传入完整映射，取值为 0 到 1。省略的玩家按原音量播放，传 `{}` 恢复全部音量。距离衰减在收听端生效，不提供私密频道隔离。
+- `volumes` 按其他玩家的 `player_id` 设置本地音量，一次提交最多 7 位队友的完整映射，取值为 0 到 1。省略的玩家按原音量播放，传 `{}` 恢复全部音量。距离衰减在收听端生效，不提供私密频道隔离。
 
 ### 部署与流量
 
 反向代理需向同一后端进程转发 `/multiplayer/ws` 和 `/multiplayer/voice`，保留外部 Host、Origin 和 WebSocket 升级头。试玩页保管独立的一次性 `voice_ticket`。服务端根据配对游戏连接的实际房间分配语音会话，每次入房都会更新会话。每个试玩页跟随最近一次成功签发的联机票据，建议同一连接完成查房、进房和退房。
 
-语音采用独立的 WebSocket，不占用游戏消息额度。音频为 16 kHz 单声道 16 位 PCM，每 20 ms 发送 640 字节。开麦时每人上行约 32 KB/s，四人同时开麦时每人下行约 96 KB/s，均未计协议开销。网络拥塞时语音可能延迟或断续。
+服务器从环境变量 `MULTIPLAYER_MAX_PLAYERS` 读取单房上限，允许 `4`（默认）或 `8`，配置值非法时启动报错。使用仓库的 Compose 模板时，在服务器的 `.env` 设置 `MULTIPLAYER_MAX_PLAYERS=8` 并重建应用容器即可开放。恢复为 `4` 并重建即可关闭。请在无活跃房间时操作，重启会结束所有内存中的对局。
+
+语音采用独立的 WebSocket，不占用游戏消息额度。音频为 16 kHz 单声道 16 位 PCM，每 20 ms 发送 640 字节。每份音频向其余听众各转发一次。下表按所有成员都加入并同时开麦估算，使用十进制 KB/s，仅计原始音频。
+
+| 人数 | 每人上行 | 每人下行 | 服务器单房上行（发给玩家） | 每秒转发帧数 |
+| --- | ---: | ---: | ---: | ---: |
+| 4 | 32 KB/s | 96 KB/s | 384 KB/s | 600 |
+| 8 | 32 KB/s | 224 KB/s | 1,792 KB/s | 2,800 |
+
+每个下行帧还带有 36 字节的发送者编号。8 人同时开麦时，服务器单房发出约 15.14 Mbit/s，尚未计入 WebSocket、TLS、代理及游戏消息。仅一人发言时，原始音频下行合计约 224 KB/s。启用前请在目标硬件上同时测试多个房间，关注 CPU、内存、出口带宽、消息积压和断线率。全站连接和房间数上限不代表可同时承载的满麦房间数。
+
+语音广播与游戏广播使用独立队列。5–8 人房的语音队列为 64 帧，2–4 人房为 32 帧。服务器跳过排队超过 160 ms 的语音，浏览器为每位发言者最多排队 6 帧，并在音频上下文挂起时清空缓存。网络拥塞时可能短暂断音。游戏可使用 `transmit` 在轮流发言时暂停其他人的发送。
 
 ## 最小客户端封装示例
 

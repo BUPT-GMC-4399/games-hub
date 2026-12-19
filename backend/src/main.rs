@@ -289,6 +289,8 @@ async fn main() -> Result<()> {
         .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
         .unwrap_or(false);
 
+    let multiplayer =
+        multiplayer::Multiplayer::configured(env::var("MULTIPLAYER_MAX_PLAYERS").ok().as_deref())?;
     std::fs::create_dir_all(data_dir.join("games"))?;
     std::fs::create_dir_all(data_dir.join("covers"))?;
 
@@ -424,7 +426,7 @@ async fn main() -> Result<()> {
         })
         .data(state)
         .data(Arc::new(runtime::Tickets::default()))
-        .data(Arc::new(multiplayer::Multiplayer::new()));
+        .data(Arc::new(multiplayer));
 
     let addr = format!("0.0.0.0:{port}");
     tracing::info!("games-hub listening on http://{addr}");

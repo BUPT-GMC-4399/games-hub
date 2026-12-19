@@ -5,6 +5,7 @@ use tokio::time::timeout_at;
 
 const FRAME_BYTES: usize = 640; // 20 ms of 16 kHz, mono, signed 16-bit PCM
 const MAX_VOICE_MESSAGES_PER_SECOND: u32 = 80;
+const MAX_AUDIO_AGE: Duration = Duration::from_millis(160);
 
 pub(super) struct Hub {
     tickets: Mutex<HashMap<Uuid, (Instant, watch::Receiver<Location>)>>,
@@ -59,13 +60,13 @@ pub(super) enum Location {
 #[derive(Clone)]
 pub(super) struct Room(broadcast::Sender<Event>);
 
-impl Default for Room {
-    fn default() -> Self {
-        Self(broadcast::channel(32).0)
-    }
-}
-
 impl Room {
+    pub(super) fn new(large: bool) -> Self {
+        // Eight microphones at 50 frames/s share this ring. Keep ~160 ms
+        // at full load. The age guard also bounds latency with fewer talkers.
+        Self(broadcast::channel(if large { 64 } else { 32 }).0)
+    }
+
     pub(super) fn seat(&self, code: &str, player: Uuid) -> Location {
         Location::Seated {
             room: self.clone(),
@@ -79,7 +80,7 @@ impl Room {
 #[derive(Clone)]
 enum Event {
     Presence,
-    Audio(Uuid, Arc<[u8]>),
+    Audio(Uuid, Instant, Arc<[u8]>),
 }
 
 #[derive(Deserialize)]
@@ -92,6 +93,7 @@ enum Command {
 struct Call {
     room: Room,
     player: Uuid,
+    prefix: String,
     events: Option<broadcast::Receiver<Event>>,
 }
 
@@ -121,13 +123,21 @@ impl Call {
         Some(Self {
             room: room.clone(),
             player: *player,
+            prefix: player.to_string(),
             events: Some(events),
         })
     }
 
     fn publish(&self, pcm: Vec<u8>) {
         if pcm.len() == FRAME_BYTES {
-            let _ = self.room.0.send(Event::Audio(self.player, pcm.into()));
+            // Reuse the sender prefix and packet across all listeners.
+            let mut frame = Vec::with_capacity(36 + FRAME_BYTES);
+            frame.extend_from_slice(self.prefix.as_bytes());
+            frame.extend_from_slice(&pcm);
+            let _ = self
+                .room
+                .0
+                .send(Event::Audio(self.player, Instant::now(), frame.into()));
         }
     }
 
@@ -141,11 +151,10 @@ impl Call {
                             .to_string(),
                     );
                 }
-                Ok(Event::Audio(from, pcm)) if from != self.player => {
-                    let mut frame = Vec::with_capacity(36 + FRAME_BYTES);
-                    frame.extend_from_slice(from.to_string().as_bytes());
-                    frame.extend_from_slice(&pcm);
-                    return Message::Binary(frame);
+                Ok(Event::Audio(from, at, frame))
+                    if from != self.player && at.elapsed() <= MAX_AUDIO_AGE =>
+                {
+                    return Message::Binary(frame.to_vec());
                 }
                 Ok(Event::Audio(..)) => continue,
                 Err(broadcast::error::RecvError::Closed) => unreachable!("call retains sender"),
@@ -290,7 +299,7 @@ mod tests {
         tx.send_replace(Location::Lobby);
         let mut rx = take.await.unwrap();
         assert!(hub.take(token).await.is_none());
-        tx.send_replace(Room::default().seat("ABCD2345", Uuid::new_v4()));
+        tx.send_replace(Room::new(false).seat("ABCD2345", Uuid::new_v4()));
         rx.changed().await.unwrap();
         assert!(matches!(&*rx.borrow(), Location::Seated { code, .. } if code == "ABCD2345"));
         drop(tx);
@@ -310,7 +319,7 @@ mod tests {
 
     #[test]
     fn leaving_and_rejoining_the_same_room_requires_new_consent() {
-        let room = Room::default();
+        let room = Room::new(false);
         let player = Uuid::new_v4();
         let previous = room.seat("ABCD2345", player);
         let current = room.seat("ABCD2345", player);
@@ -320,8 +329,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn eight_speakers_reach_seven_peers_each_and_skip_stale_audio() {
+        let room = Room::new(true);
+        let mut calls: Vec<_> = (0..8)
+            .map(|_| {
+                let seat = room.seat("ABCD2345", Uuid::new_v4());
+                Call::join(&seat, session(&seat)).unwrap()
+            })
+            .collect();
+        for call in &mut calls {
+            while call.events.as_mut().unwrap().try_recv().is_ok() {}
+        }
+        assert!(
+            room.0
+                .send(Event::Audio(
+                    Uuid::new_v4(),
+                    Instant::now() - MAX_AUDIO_AGE - Duration::from_millis(1),
+                    vec![0; 36 + FRAME_BYTES].into(),
+                ))
+                .is_ok()
+        );
+        let ids: Vec<_> = calls.iter().map(|c| c.player.to_string()).collect();
+        for i in 0..6 {
+            for call in &calls {
+                call.publish(vec![i; FRAME_BYTES]);
+            }
+        }
+        for (own, call) in calls.iter_mut().enumerate() {
+            for i in 0..6 {
+                for (index, id) in ids.iter().enumerate() {
+                    if index == own {
+                        continue;
+                    }
+                    let Message::Binary(frame) =
+                        timeout(SOCKET_TIMEOUT, call.next()).await.unwrap()
+                    else {
+                        panic!("unexpected voice event");
+                    };
+                    assert_eq!(&frame[..36], id.as_bytes());
+                    assert_eq!(&frame[36..], &[i; FRAME_BYTES]);
+                }
+            }
+            assert!(futures_util::poll!(std::pin::pin!(call.next())).is_pending());
+        }
+    }
+
+    #[tokio::test]
     async fn audio_only_reaches_other_listeners_in_the_same_room() {
-        let room = Room::default();
+        let room = Room::new(false);
         let host_id = Uuid::new_v4();
         let join = |room: &Room, id| {
             let seat = room.seat("ABCD2345", id);
@@ -329,7 +384,7 @@ mod tests {
         };
         let mut host = join(&room, host_id);
         let mut guest = join(&room, Uuid::new_v4());
-        let mut outsider = join(&Room::default(), Uuid::new_v4());
+        let mut outsider = join(&Room::new(false), Uuid::new_v4());
         for call in [&mut host, &mut guest, &mut outsider] {
             while call.events.as_mut().unwrap().try_recv().is_ok() {}
         }

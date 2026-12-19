@@ -2,29 +2,51 @@
 // in integer ticks so 44.1 kHz and render block boundaries don't cause drift.
 const WIRE_RATE = 16000;
 const FRAME = 320; // 20 ms
+const MAX_FRAMES = 6; // At most 120 ms queued per speaker.
+const RELEASE = 1 / (sampleRate * 0.1); // Recover full gain over 100 ms.
 
 class RoomVoiceProcessor extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
     this.capture = new Int16Array(FRAME);
     this.used = 0;
+    this.maxPeers = options?.processorOptions?.maxPeers ?? 7;
+    this.mixGain = 1;
     this.peers = new Map();
     this.port.onmessage = ({ data }) => {
-      if (data.type === 'gate') {
-        this.enabled = data.enabled;
+      if (data.type === 'gate' || data.type === 'flush') {
+        if (data.type === 'gate') this.enabled = data.enabled;
+        else {
+          this.peers.clear();
+          this.mixGain = 1;
+        }
         this.used = 0;
         this.ticks = 0;
         this.sum = 0;
         return;
       }
-      const { id, pcm, gain } = data;
+      const { id, pcm, gain, time = currentTime } = data;
+      if (currentTime - time >= MAX_FRAMES * FRAME / WIRE_RATE) return;
+      if (gain === 0) {
+        this.peers.delete(id);
+        return;
+      }
       let peer = this.peers.get(id);
       if (!peer) {
+        // A replacement may start before the previous player's queue drains.
+        if (this.peers.size === this.maxPeers) {
+          let oldest;
+          for (const item of this.peers.values()) {
+            if (!oldest || item.last < oldest.last) oldest = item;
+          }
+          this.peers.delete(oldest.id);
+        }
         // Give each speaker a small independent jitter buffer.
-        peer = { queue: [], offset: 0, start: currentFrame + sampleRate * 0.04 };
+        peer = { id, queue: [], offset: 0, start: currentFrame + sampleRate * 0.04 };
         this.peers.set(id, peer);
       }
-      if (peer.queue.length >= 6) {
+      peer.last = currentFrame;
+      if (peer.queue.length >= MAX_FRAMES) {
         peer.queue.shift();
         peer.offset = 0;
       }
@@ -71,6 +93,14 @@ class RoomVoiceProcessor extends AudioWorkletProcessor {
         }
       }
       if (!peer.queue.length) this.peers.delete(id);
+    }
+    // Fast peak limiter. Keep quiet voices at their original level and
+    // preserve the relative volume of overlapping speakers during peaks.
+    for (let i = 0; i < output.length; i++) {
+      this.mixGain = Math.min(1, this.mixGain + RELEASE);
+      const level = Math.abs(output[i]);
+      if (level * this.mixGain > 1) this.mixGain = 1 / level;
+      output[i] *= this.mixGain;
     }
     return true;
   }
