@@ -47,3 +47,27 @@ for (const sampleRate of [16000, 44100, 48000, 96000]) {
     assert.ok(render(128, 0).every(v => v === 0));
   });
 }
+
+test('voice processor isolates speakers onto independent output slots for spatialization', () => {
+  const sampleRate = 48000;
+  let processor;
+  const context = {
+    sampleRate, currentFrame: 0, currentTime: 0,
+    AudioWorkletProcessor: class { port = { postMessage() {} }; },
+    registerProcessor: (_, Processor) => { processor = new Processor(); },
+  };
+  runInNewContext(source, context);
+  const frameA = new Int16Array(320).fill(16384); // 0.5
+  const frameB = new Int16Array(320).fill(-8192); // -0.25
+  processor.port.onmessage({ data: { id: 'peer-a', slot: 0, gain: 1, pcm: frameA } });
+  processor.port.onmessage({ data: { id: 'peer-b', slot: 2, gain: 1, pcm: frameB } });
+  context.currentFrame += sampleRate * 0.04;
+
+  const out0 = new Float32Array(128);
+  const out1 = new Float32Array(128);
+  const out2 = new Float32Array(128);
+  processor.process([[]], [[out0], [out1], [out2]]);
+  assert.ok(out0.every(v => v === 0.5));
+  assert.ok(out1.every(v => v === 0));
+  assert.ok(out2.every(v => v === -0.25));
+});

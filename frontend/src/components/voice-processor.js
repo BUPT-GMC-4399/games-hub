@@ -17,11 +17,11 @@ class RoomVoiceProcessor extends AudioWorkletProcessor {
         this.sum = 0;
         return;
       }
-      const { id, pcm, gain } = data;
+      const { id, pcm, gain = 1, slot = 0 } = data;
       let peer = this.peers.get(id);
       if (!peer) {
         // Give each speaker a small independent jitter buffer.
-        peer = { queue: [], offset: 0, start: currentFrame + sampleRate * 0.04 };
+        peer = { queue: [], offset: 0, start: currentFrame + sampleRate * 0.04, slot: 0 };
         this.peers.set(id, peer);
       }
       if (peer.queue.length >= 6) {
@@ -29,7 +29,8 @@ class RoomVoiceProcessor extends AudioWorkletProcessor {
         peer.offset = 0;
       }
       peer.queue.push(pcm);
-      peer.gain = gain;
+      peer.gain = typeof gain === 'number' ? gain : 1;
+      peer.slot = Number.isInteger(slot) && slot >= 0 ? slot : 0;
     };
   }
 
@@ -55,9 +56,10 @@ class RoomVoiceProcessor extends AudioWorkletProcessor {
       }
     }
 
-    const output = outputs[0][0];
     for (const [id, peer] of this.peers) {
       if (currentFrame < peer.start) continue;
+      const output = outputs[peer.slot < outputs.length ? peer.slot : 0]?.[0];
+      if (!output) continue;
       for (let i = 0; i < output.length && peer.queue.length; i++) {
         const index = Math.floor(peer.offset / sampleRate);
         const a = peer.queue[0][index];
