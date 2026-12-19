@@ -22,6 +22,46 @@
   addEventListener('keydown', shortcut, true);
   addEventListener('keyup', shortcut, true);
 
+  // Prevent disruptive browser shortcuts while gameplay is focused without
+  // stopping propagation so the game still receives Ctrl+W / Ctrl+A / Tab etc.
+  const ctrlBlocked = new Set([
+    'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyT', 'KeyN',
+    'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'KeyO', 'KeyP', 'KeyU',
+    'Tab', 'Equal', 'Minus', 'Digit0', 'NumpadAdd', 'NumpadSubtract', 'Numpad0',
+  ]);
+  const ctrlShiftBlocked = new Set(['KeyW', 'KeyT', 'KeyN', 'KeyR']);
+  const altBlocked = new Set(['ArrowLeft', 'ArrowRight', 'Home']);
+  const plainBlocked = new Set(['F1', 'F3', 'F5', 'F6', 'F7', 'Tab']);
+  function isEditable(target) {
+    return !!target && (target.isContentEditable ||
+      (typeof target.matches === 'function' && target.matches('input, textarea, select')));
+  }
+  function blockBrowserShortcut(event) {
+    if (!event.isTrusted || event.isComposing || isEditable(event.target)) return;
+    const primary = event.ctrlKey || event.metaKey;
+    const shouldBlock = (primary && !event.altKey)
+      ? (event.shiftKey ? ctrlShiftBlocked.has(event.code) : ctrlBlocked.has(event.code))
+      : (event.altKey && !primary)
+        ? altBlocked.has(event.code)
+        : (!primary && !event.altKey && plainBlocked.has(event.key));
+    if (shouldBlock) event.preventDefault();
+  }
+  addEventListener('keydown', blockBrowserShortcut, false);
+
+  let focusActive = false;
+  function notifyFocus(active) {
+    if (active === focusActive) return;
+    focusActive = active;
+    parent.postMessage({ type: 'games-hub:focus', active }, location.origin);
+  }
+  addEventListener('focus', () => notifyFocus(true));
+  addEventListener('pointerdown', () => notifyFocus(true), true);
+  addEventListener('blur', () => notifyFocus(!!document.pointerLockElement));
+  document.addEventListener('pointerlockchange', () => {
+    notifyFocus(!!document.pointerLockElement || document.hasFocus());
+  });
+  addEventListener('pagehide', () => notifyFocus(false));
+
   function surface(width, height) {
     const scale = Math.min(1, 1600 / Math.max(width, height), Math.sqrt(1e6 / (width * height)));
     const canvas = document.createElement('canvas');

@@ -8,7 +8,7 @@ Games Hub 托管来自社区创作者的任意 HTML/JS/WASM 游戏代码。为�
 
 ```html
 <iframe
-  src="/play-files/r3-<bundle_id>/<entry_file>"
+  src="/play-files/r4-<bundle_id>/<entry_file>"
   sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"
   allow="fullscreen; gamepad"
 ></iframe>
@@ -22,7 +22,9 @@ Games Hub 托管来自社区创作者的任意 HTML/JS/WASM 游戏代码。为�
 
 试玩页使用 `play_url` 指向的版本目录。服务器在这个目录的 HTML 响应中插入试玩脚本，保留原始上传文件。主页面只接受当前沙盒发来的指定消息。打开控制台时，游戏沙盒在本地合成画布和 HTML 画面，通过临时消息端口返回 PNG 预览。复杂页面可能只保留主画布，跨域素材可能缺失。提交 Bug 报告时才会上传截图。
 
-## 第一人称视角与运行日志
+## 第一人称视角、快捷键防护与运行日志
+
+游戏聚焦期间，试玩脚本会在冒泡阶段拦截常见浏览器快捷键（如 `Ctrl+W/A/S/D/R/F/P/Tab`、`Alt+←/→`、`F5` 等），同时不阻止事件传递给游戏监听，也不影响文本框输入和开发者工具。点击「全屏游玩」进入原生全屏时，支持 Keyboard Lock API 的浏览器（如 Chrome、Edge）会进一步锁定 `Ctrl+W` 等浏览器保留快捷键，防止蹲下前进误关标签页；窗口模式下若焦点仍在游戏内，误触关页会弹出离开确认提示。
 
 游戏调用无参数的 `requestPointerLock()` 时，试玩脚本优先申请原始鼠标输入，浏览器不支持时回退到普通锁定。游戏显式传递的选项保持原样。锁定期间，脚本会过滤刚锁定或调整窗口后的异常大位移，以及连续移动中的突变和反向回跳。关闭控制台后，按游戏提示点击画面或继续按钮重新锁定鼠标。
 
