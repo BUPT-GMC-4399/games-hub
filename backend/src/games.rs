@@ -1288,16 +1288,35 @@ pub async fn record_play(
     Data(state): Data<&AppState>,
     Data(tickets): Data<&std::sync::Arc<crate::runtime::Tickets>>,
     PathParam(slug): PathParam<String>,
+    jar: &CookieJar,
     req: &Request,
 ) -> AppResult<Json<PlayResp>> {
+    let player = current_user_opt(state, jar).await?;
+    let mut tx = state.db.begin().await?;
     let (play_count, game_id, bundle): (i64, Uuid, Option<Uuid>) = sqlx::query_as(
         "UPDATE games SET play_count = play_count + 1
          WHERE slug = $1 AND status = 'published' RETURNING play_count, id, bundle_id",
     )
     .bind(&slug)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::not_found("game not found"))?;
+    // Only the play page supplies the runtime header. Ignore anonymous visits
+    // and simple POSTs from forms inside untrusted game frames.
+    if let Some(player) = player
+        && req.header("x-games-hub-runtime").is_some()
+    {
+        sqlx::query(
+            "INSERT INTO play_history (user_id,game_id) VALUES ($1,$2)
+             ON CONFLICT (user_id,game_id) DO UPDATE
+             SET plays=play_history.plays+1, last_played_at=clock_timestamp()",
+        )
+        .bind(player.id)
+        .bind(game_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
     let runtime_ticket = match bundle {
         Some(id) if req.header("x-games-hub-runtime") == Some(&format!("{RUNTIME_PREFIX}{id}")) => {
             tickets.issue(game_id, id).await

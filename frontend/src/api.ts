@@ -275,6 +275,19 @@ async function sendGameForm(
   });
 }
 
+export interface HistoryPage {
+  items: { game_id: string; slug: string; title: string; plays: number; last_played_at: string }[];
+  has_more: boolean;
+}
+
+export type PlayerKind = 'save' | 'custom';
+export interface PlayerSlot {
+  slot: string;
+  version: string;
+  updated_at: string;
+  bytes: number;
+}
+
 export const api = {
   authConfig: () => request<PublicAuthConfig>('/api/auth/config'),
   me: () => request<{ user: UserPublic | null }>('/api/auth/me'),
@@ -331,6 +344,13 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password }),
+    }),
+  history: (offset: number, signal: AbortSignal) =>
+    request<HistoryPage>(`/api/dashboard/history?offset=${offset}`, { signal }),
+  playerData: <T = unknown>(gameId: string, playerId: string, body: string, signal?: AbortSignal) =>
+    request<T>(`/api/player-data/${encodeURIComponent(gameId)}`, {
+      method: 'POST', signal, body,
+      headers: { 'Content-Type': 'application/json', 'X-Games-Hub-Player': playerId },
     }),
   dashboard: () => request<GameCardItem[]>('/api/dashboard'),
   gameFeedback: (gameId: string, offset: number) => {

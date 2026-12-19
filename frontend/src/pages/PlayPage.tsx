@@ -30,12 +30,14 @@ import { PlayConsole } from '../components/PlayConsole';
 import { Avatar } from '../components/Navbar';
 import { RoomVoice } from '../components/RoomVoice';
 import { GameRecorder, supportsRecording } from '../components/GameRecorder';
+import { listenForPlayerData } from '../playerData';
 import { listenForRuntimeEvents } from '../runtime';
 
 interface PlayPageProps {
   slug: string;
   card?: GameCardItem;
   user: UserPublic | null;
+  authLoading: boolean;
   onNavigate: (path: string) => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onEditGame: (game: GameDetail) => void;
@@ -46,6 +48,7 @@ export function PlayPage({
   slug,
   card,
   user,
+  authLoading,
   onNavigate,
   onOpenAuth,
   onEditGame,
@@ -58,6 +61,7 @@ export function PlayPage({
   const [recordingSession, setRecordingSession] = useState(0);
   const [accountEpoch, setAccountEpoch] = useState(0);
   const account = useRef(user?.id);
+  const loadingAccount = useRef(authLoading);
   const [expanded, setExpanded] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -105,14 +109,28 @@ export function PlayPage({
       if (detail?.play_url !== playUrl) return null;
       return (await playRequest.current)?.runtime_ticket;
     });
-  }, [playUrl, iframeKey, error]);
+  }, [playUrl, iframeKey, error, accountEpoch]);
+
+  useLayoutEffect(() => {
+    const frame = iframeRef.current;
+    if (!frame || !playUrl || error) return;
+    return listenForPlayerData(frame, playUrl, () => detailRequest.current, async () => {
+      // A game can load its save before the navbar has resolved /auth/me.
+      if (loadingAccount.current) return (await api.me()).user?.id;
+      return account.current;
+    });
+  }, [playUrl, iframeKey, error, accountEpoch]);
 
   // A game can request a ticket before /auth/me resolves. Only invalidate
   // the ticket listener on logout or a change of an already known account.
   useLayoutEffect(() => {
     if (account.current && account.current !== user?.id) setAccountEpoch(epoch => epoch + 1);
+    // Signing in during a guest session refreshes the detail. Count this
+    // player's first visit even if the guest visit was already recorded.
+    if (user && !loadingAccount.current && account.current !== user.id) playRequest.current = null;
     account.current = user?.id;
-  }, [user?.id]);
+    loadingAccount.current = authLoading;
+  }, [user?.id, authLoading]);
 
   useLayoutEffect(() => {
     setVoiceTicket(null);
@@ -363,7 +381,7 @@ export function PlayPage({
       >
         <iframe
           ref={iframeRef}
-          key={`${stageGame.play_url}-${iframeKey}`}
+          key={`${stageGame.play_url}-${iframeKey}-${accountEpoch}`}
           src={stageGame.play_url}
           title={stageGame.title}
           sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"

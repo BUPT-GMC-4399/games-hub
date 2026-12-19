@@ -36,7 +36,7 @@ Games Hub 托管来自社区创作者的任意 HTML/JS/WASM 游戏代码。为�
 
 | API / 能力 | 沙盒内表现 | 建议做法 |
 | :--- | :--- | :--- |
-| `localStorage` / `sessionStorage` | 访问会抛出 `SecurityError` | 用 `try / catch` 包裹读写并回退到内存态，避免游戏初始化崩溃 |
+| `localStorage` / `sessionStorage` | 访问会抛出 `SecurityError` | 接入[云存档和自定义内容](/guide/player-data)，游客可回退到内存态 |
 | `document.cookie` / `IndexedDB` | 不可用或抛错 | 同上，做好降级处理 |
 | `fetch('./data/level1.json')` | 正常工作 | 使用相对路径加载同包内的 JSON、贴图、音频与 WASM |
 | ES Modules (`<script type="module">`) | 正常工作 | 配合相对路径与服务端 `ACAO: *` 正常加载 |

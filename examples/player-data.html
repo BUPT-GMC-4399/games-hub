@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Games Hub 存档示例</title>
+<style>
+  body { margin: 0; display: grid; place-items: center; min-height: 100vh; background: #121225; color: white; font: 16px system-ui; }
+  main { max-width: 28rem; padding: 1.5rem; }
+  h1 { color: var(--accent, #c4b5fd); }
+  button, input { cursor: pointer; padding: .55rem; border: 0; border-radius: .5rem; font: inherit; }
+  input { padding: 0; vertical-align: middle; }
+  button { background: #ddd6fe; color: #211944; }
+  button:disabled { opacity: .6; }
+  output { display: block; margin-top: 1rem; }
+</style>
+<main>
+  <h1>第 <span id="level">1</span> 关</h1>
+  <button id="next">下一关并存档</button>
+  <button id="reload">重新读取</button>
+  <p><label>标题颜色 <input id="color" type="color" value="#c4b5fd"></label>
+    <button id="apply">保存配色</button></p>
+  <output id="status"></output>
+</main>
+<script src="/games-hub-player.js"></script>
+<script>
+  const { saves, custom } = GamesHubPlayer;
+  const level = document.querySelector('#level');
+  const color = document.querySelector('#color');
+  const message = document.querySelector('#status');
+  let progress, palette;
+
+  async function run(action) {
+    document.querySelectorAll('button, input').forEach(element => element.disabled = true);
+    try {
+      await action();
+      document.documentElement.style.setProperty('--accent', color.value);
+      message.textContent = '已同步。可重开游戏检查数据是否恢复。';
+    } catch (err) {
+      message.textContent = err.message + '。登录后或遇到版本冲突时，请重新读取。';
+    } finally {
+      document.querySelectorAll('button, input').forEach(element => element.disabled = false);
+    }
+  }
+
+  function load() {
+    return run(async () => {
+      [progress, palette] = await Promise.all([saves.load('进度'), custom.load('配色')]);
+      const stage = progress?.data?.level;
+      level.textContent = Number.isSafeInteger(stage) && stage > 0 ? stage : 1;
+      const accent = palette?.data?.accent;
+      color.value = typeof accent === 'string' && /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#c4b5fd';
+    });
+  }
+  document.querySelector('#next').onclick = () => run(async () => {
+    const next = Number(level.textContent) + 1;
+    progress = await saves.save('进度', { level: next }, progress?.version);
+    level.textContent = next;
+  });
+  document.querySelector('#apply').onclick = () => run(async () => {
+    palette = await custom.save('配色', { accent: color.value }, palette?.version);
+  });
+  document.querySelector('#reload').onclick = load;
+  load();
+</script>
+</html>
