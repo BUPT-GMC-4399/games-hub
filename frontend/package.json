@@ -7,6 +7,7 @@
     "dev": "vite --host 127.0.0.1 --port 5173",
     "check": "tsc --noEmit",
     "test:recorder": "node tests/game-recorder.mjs",
+    "test:library": "node tests/game-library.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173"
   },

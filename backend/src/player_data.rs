@@ -1,3 +1,7 @@
+mod shared;
+
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use poem::{
     IntoResponse, Request, Response, handler,
@@ -12,19 +16,22 @@ use uuid::Uuid;
 use crate::{
     auth::require_user,
     error::{AppError, AppResult},
+    multiplayer::Multiplayer,
     state::AppState,
 };
 
 const MAX_BYTES: usize = 256 * 1024;
-pub const MAX_REQUEST_BYTES: usize = MAX_BYTES + 2048;
+const MAX_PRIVATE_REQUEST_BYTES: usize = MAX_BYTES + 2048;
+pub const MAX_REQUEST_BYTES: usize = shared::MAX_REPLAY_BYTES + 4096;
 const SLOTS: i64 = 32;
 const PAGE_SIZE: i64 = 10;
 
 #[derive(Deserialize)]
-pub struct PlayerRequest {
-    kind: String,
-    #[serde(flatten)]
-    operation: Operation,
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum PlayerRequest {
+    Save(Operation),
+    Custom(Operation),
+    Shared(shared::Command),
 }
 
 #[derive(Deserialize)]
@@ -85,20 +92,46 @@ fn conflict() -> AppError {
 #[handler]
 pub async fn data(
     Data(state): Data<&AppState>,
+    Data(multiplayer): Data<&Arc<Multiplayer>>,
     jar: &CookieJar,
     Path(game): Path<Uuid>,
     req: &Request,
-    Json(PlayerRequest { kind, operation }): Json<PlayerRequest>,
+    Json(request): Json<PlayerRequest>,
 ) -> AppResult<Response> {
-    let user = require_user(state, jar).await?.id;
-    // Reject stale tabs after an account switch, and simple cross-origin forms.
-    if req.header("x-games-hub-player") != Some(&user.to_string()) {
-        return Err(AppError::forbidden("登录状态已变化，请刷新页面"));
+    // SizeLimit already requires a Content-Length. Only the new shared commands
+    // have a larger envelope to support replay audio.
+    if !matches!(request, PlayerRequest::Shared(_))
+        && req
+            .header("content-length")
+            .and_then(|n| n.parse::<usize>().ok())
+            .is_some_and(|n| n > MAX_PRIVATE_REQUEST_BYTES)
+    {
+        return Err(AppError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "请求超过 258 KiB",
+        ));
     }
-    if !matches!(kind.as_str(), "save" | "custom") {
-        return Err(AppError::bad_request("未知数据类型"));
+    let header = req.header("x-games-hub-player");
+    let viewer =
+        if header.is_none() && matches!(&request, PlayerRequest::Shared(cmd) if cmd.read_only()) {
+            None
+        } else {
+            let user = require_user(state, jar).await?.id;
+            // Reject stale tabs after an account switch, and simple cross-origin forms.
+            if header != Some(&user.to_string()) {
+                return Err(AppError::forbidden("登录状态已变化，请刷新页面"));
+            }
+            Some(user)
+        };
+    // A v0.4.0 tab may still forward arbitrary JSON using just the account
+    // header. Only a player page with the sharing dialog adds this marker.
+    if matches!(
+        &request,
+        PlayerRequest::Shared(shared::Command::Publish { .. } | shared::Command::Delete { .. })
+    ) && req.header("x-games-hub-share-confirmed") != Some("1")
+    {
+        return Err(AppError::forbidden("请刷新试玩页并确认公开或下架"));
     }
-    let slot = operation.slot()?;
     let mut tx = state.db.begin().await?;
     sqlx::query("SELECT id FROM games WHERE id = $1 AND status = 'published' FOR SHARE")
         .bind(game)
@@ -106,6 +139,17 @@ pub async fn data(
         .await?
         .ok_or_else(|| AppError::not_found("作品不存在"))?;
 
+    let (kind, operation) = match request {
+        PlayerRequest::Shared(command) => {
+            let result = command.execute(&mut tx, multiplayer, game, viewer).await?;
+            tx.commit().await?;
+            return Ok(private(result));
+        }
+        PlayerRequest::Save(op) => ("save", op),
+        PlayerRequest::Custom(op) => ("custom", op),
+    };
+    let user = viewer.ok_or_else(|| AppError::unauthorized("请先登录"))?;
+    let slot = operation.slot()?;
     let result = match &operation {
         Operation::List => {
             let rows = sqlx::query_as::<_, Slot>(
@@ -115,7 +159,7 @@ pub async fn data(
             )
             .bind(user)
             .bind(game)
-            .bind(&kind)
+            .bind(kind)
             .fetch_all(&mut *tx)
             .await?;
             json!(rows)
@@ -127,7 +171,7 @@ pub async fn data(
             )
             .bind(user)
             .bind(game)
-            .bind(&kind)
+            .bind(kind)
             .bind(slot)
             .fetch_optional(&mut *tx)
             .await?;
@@ -156,7 +200,7 @@ pub async fn data(
                 )
                 .bind(user)
                 .bind(game)
-                .bind(&kind)
+                .bind(kind)
                 .bind(slot)
                 .bind(payload)
                 .bind(next)
@@ -177,7 +221,7 @@ pub async fn data(
                 )
                 .bind(user)
                 .bind(game)
-                .bind(&kind)
+                .bind(kind)
                 .fetch_one(&mut *tx)
                 .await?;
                 if count >= SLOTS {
@@ -189,7 +233,7 @@ pub async fn data(
                 )
                 .bind(user)
                 .bind(game)
-                .bind(&kind)
+                .bind(kind)
                 .bind(slot)
                 .bind(payload)
                 .bind(next)
@@ -204,7 +248,7 @@ pub async fn data(
         Operation::Delete { version, .. } => {
             let removed = sqlx::query(
                 "DELETE FROM game_saves WHERE user_id=$1 AND game_id=$2 AND kind=$3 AND slot=$4 AND version=$5"
-            ).bind(user).bind(game).bind(&kind).bind(slot).bind(version).execute(&mut *tx).await?;
+            ).bind(user).bind(game).bind(kind).bind(slot).bind(version).execute(&mut *tx).await?;
             if removed.rows_affected() == 0 {
                 return Err(conflict());
             }
@@ -257,9 +301,11 @@ mod tests {
     use super::*;
     use crate::{auth, games, github_games::GithubGames, runtime::Tickets, state::AppConfig};
     use poem::{
-        Endpoint, EndpointExt, Route, get, http::Method, middleware::CookieJarManager, post,
+        Endpoint, EndpointExt, Route, get,
+        http::Method,
+        middleware::{CookieJarManager, SizeLimit},
+        post,
     };
-    use std::sync::Arc;
 
     #[test]
     fn rejects_invalid_slot_names() {
@@ -290,9 +336,16 @@ mod tests {
         response.into_body().into_json().await.unwrap()
     }
 
-    #[sqlx::test(migrations = "./migrations")]
-    #[ignore = "requires a local PostgreSQL DATABASE_URL"]
-    async fn isolated_slots_conflicts_and_history(db: sqlx::PgPool) {
+    struct Fixture {
+        _tmp: tempfile::TempDir,
+        state: AppState,
+        ids: [Uuid; 3],
+        cookies: Vec<String>,
+        game: Uuid,
+        other: Uuid,
+    }
+
+    async fn fixture(db: sqlx::PgPool) -> Fixture {
         let tmp = tempfile::tempdir().unwrap();
         let state = AppState {
             db: db.clone(),
@@ -305,7 +358,7 @@ mod tests {
                 cookie_secure: false,
             }),
         };
-        let ids = [Uuid::new_v4(), Uuid::new_v4()];
+        let ids = std::array::from_fn(|_| Uuid::new_v4());
         let mut cookies = vec![];
         for id in ids {
             sqlx::query(
@@ -325,24 +378,60 @@ mod tests {
             sqlx::query("INSERT INTO games(id,bundle_id,author_id,slug,title,kind) VALUES($1,$1,$2,$3,$3,'single_html')")
                 .bind(id).bind(ids[1]).bind(slug).execute(&db).await.unwrap();
         }
-        let app = Route::new()
-            .at("/data/:id", post(data))
+        Fixture {
+            _tmp: tmp,
+            state,
+            ids,
+            cookies,
+            game,
+            other,
+        }
+    }
+
+    fn endpoint(state: AppState, multiplayer: Arc<Multiplayer>) -> impl Endpoint {
+        Route::new()
+            .at(
+                "/data/:id",
+                post(data).with(SizeLimit::new(MAX_REQUEST_BYTES)),
+            )
             .at("/history", get(history))
             .at("/play/:slug", post(games::record_play))
             .with(CookieJarManager::new())
             .data(state)
-            .data(Arc::new(Tickets::default()));
-        let send = |player: usize, game: Uuid, payload: Value| {
-            app.get_response(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri(format!("/data/{game}").parse().unwrap())
-                    .header("content-type", "application/json")
-                    .header("cookie", &cookies[player])
-                    .header("x-games-hub-player", ids[player].to_string())
-                    .body(payload.to_string()),
-            )
-        };
+            .data(multiplayer)
+            .data(Arc::new(Tickets::default()))
+    }
+
+    impl Fixture {
+        fn request(&self, player: Option<usize>, game: Uuid, payload: Value) -> Request {
+            let text = payload.to_string();
+            let mut builder = Request::builder()
+                .method(Method::POST)
+                .uri(format!("/data/{game}").parse().unwrap())
+                .header("content-type", "application/json")
+                .header("content-length", text.len());
+            if let Some(index) = player {
+                builder = builder
+                    .header("cookie", &self.cookies[index])
+                    .header("x-games-hub-player", self.ids[index].to_string());
+            }
+            if payload["kind"] == "shared"
+                && matches!(payload["action"].as_str(), Some("publish" | "delete"))
+            {
+                builder = builder.header("x-games-hub-share-confirmed", "1");
+            }
+            builder.body(text)
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a local PostgreSQL DATABASE_URL"]
+    async fn isolated_slots_conflicts_and_history(db: sqlx::PgPool) {
+        let f = fixture(db.clone()).await;
+        let (game, other, cookies) = (f.game, f.other, &f.cookies);
+        let app = endpoint(f.state.clone(), Arc::new(Multiplayer::new()));
+        let send =
+            |player: usize, game, payload| app.get_response(f.request(Some(player), game, payload));
         let create = json!({"kind":"save","action":"save","slot":"测试","data":{"level":2}});
         let load = json!({"kind":"save","action":"load","slot":"测试"});
         let first = body(send(0, game, create.clone()).await).await;
@@ -411,5 +500,229 @@ mod tests {
             .unwrap();
         assert_eq!(send(0, game, load).await.status(), StatusCode::NOT_FOUND);
         assert_eq!(body(recent(&cookies[0]).await).await["items"], json!([]));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a local PostgreSQL DATABASE_URL"]
+    async fn legacy_player_cannot_publish_or_delete_shared_data(db: sqlx::PgPool) {
+        let f = fixture(db).await;
+        let app = endpoint(f.state.clone(), Arc::new(Multiplayer::new()));
+        let legacy = |payload| {
+            let mut req = f.request(Some(0), f.game, payload);
+            req.headers_mut().remove("x-games-hub-share-confirmed");
+            app.get_response(req)
+        };
+        let publish = json!({"kind":"shared","action":"publish","category":"deck","title":"A","data":{"a":1}});
+        assert_eq!(
+            legacy(publish.clone()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        let saved = body(app.get_response(f.request(Some(0), f.game, publish)).await).await;
+        let id = &saved["item"]["id"];
+        let delete = json!({"kind":"shared","action":"delete","category":"deck","id":id});
+        assert_eq!(legacy(delete).await.status(), StatusCode::FORBIDDEN);
+        let load = json!({"kind":"shared","action":"load","category":"deck","id":id});
+        assert_eq!(body(legacy(load).await).await["data"]["a"], 1);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a local PostgreSQL DATABASE_URL"]
+    async fn shared_snapshots_are_explicit_and_independent_of_private_slots(db: sqlx::PgPool) {
+        let f = fixture(db.clone()).await;
+        let app = endpoint(f.state.clone(), Arc::new(Multiplayer::new()));
+        let send = |player, payload| app.get_response(f.request(player, f.game, payload));
+        let call = |payload| send(Some(0), payload);
+        let guest = |payload| send(None, payload);
+        let list = json!({"kind":"shared","category":"deck","action":"list"});
+        let custom = json!({"kind":"custom","action":"save","slot":"A","data":{"draft":true}});
+        let publish = json!({"kind":"shared","category":"deck","action":"publish","title":"A","data":{"story":"甲"}});
+        assert_eq!(
+            guest(custom.clone()).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            guest(publish.clone()).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let mut stale = f.request(Some(0), f.game, publish.clone());
+        stale
+            .headers_mut()
+            .insert("x-games-hub-player", f.ids[1].to_string().parse().unwrap());
+        assert_eq!(
+            app.get_response(stale).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        let mut no_header = f.request(Some(0), f.game, publish.clone());
+        no_header.headers_mut().remove("x-games-hub-player");
+        assert_eq!(
+            app.get_response(no_header).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        // The larger public request envelope must not relax the original private limit.
+        let padded = json!({"kind":"custom","action":"list","ignored":"x".repeat(MAX_PRIVATE_REQUEST_BYTES)});
+        assert_eq!(call(padded).await.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let saved = body(call(custom).await).await;
+        assert_eq!(body(guest(list.clone()).await).await["items"], json!([]));
+        let published = body(call(publish.clone()).await).await;
+        let id = &published["item"]["id"];
+        assert_eq!(published["item"]["mine"], true);
+        assert_eq!(call(publish.clone()).await.status(), StatusCode::CONFLICT);
+        body(
+            call(json!({"kind":"custom","action":"delete","slot":"A","version":saved["version"]}))
+                .await,
+        )
+        .await;
+        let load = json!({"kind":"shared","category":"deck","action":"load","id":id});
+        let detail = body(guest(load.clone()).await).await;
+        assert_eq!(detail["data"], publish["data"]);
+        assert_eq!(detail["item"]["mine"], false);
+        assert!(!detail.to_string().contains(&f.ids[0].to_string()));
+        assert_eq!(
+            app.get_response(f.request(None, f.other, load.clone()))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        let delete = json!({"kind":"shared","category":"deck","action":"delete","id":id});
+        assert_eq!(
+            send(Some(1), delete.clone()).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(call(delete).await.status(), StatusCode::OK);
+        assert_eq!(guest(load).await.status(), StatusCode::NOT_FOUND);
+        sqlx::query("UPDATE games SET status='draft' WHERE id=$1")
+            .bind(f.game)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(guest(list).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(call(publish).await.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a local PostgreSQL DATABASE_URL"]
+    async fn public_deck_pages_have_independent_owner_quotas(db: sqlx::PgPool) {
+        let f = fixture(db).await;
+        let app = endpoint(f.state.clone(), Arc::new(Multiplayer::new()));
+        let send = |player, payload| app.get_response(f.request(player, f.game, payload));
+        let deck = |n: i32| json!({"kind":"shared","category":"deck","action":"publish","title":"A","data":{"n":n}});
+        let page = |offset: u32| json!({"kind":"shared","category":"deck","action":"list","offset":offset});
+        for (owner, count) in [20, 20, 11].into_iter().enumerate() {
+            for n in 0..count {
+                body(send(Some(owner), deck(n)).await).await;
+            }
+        }
+        assert_eq!(send(Some(0), deck(20)).await.status(), StatusCode::CONFLICT);
+        let first = body(send(None, page(0)).await).await;
+        assert_eq!(first["items"].as_array().unwrap().len(), 50);
+        assert!(
+            first["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["mine"] == false)
+        );
+        assert_eq!(first["used"], 0);
+        assert_eq!(first["more"], true);
+        let last = body(send(Some(2), page(50)).await).await;
+        assert_eq!(last["items"].as_array().unwrap().len(), 1);
+        assert_eq!(last["used"], 11);
+        assert_eq!(last["limit"], 20);
+        assert_eq!(last["more"], false);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a local PostgreSQL DATABASE_URL"]
+    async fn replay_participation_survives_restart_and_quota_is_atomic(db: sqlx::PgPool) {
+        let f = fixture(db).await;
+        let mp = Arc::new(Multiplayer::new());
+        let app = endpoint(f.state.clone(), Arc::clone(&mp));
+        let restarted = endpoint(f.state.clone(), Arc::new(Multiplayer::new()));
+        let player = Uuid::new_v4();
+        let remember =
+            json!({"kind":"shared","category":"replay","action":"remember","playerId":player});
+        let replay = |n: i32| json!({"kind":"shared","category":"replay","action":"publish","title":"回放","playerId":player,"data":{"round":n}});
+        let call = |payload| app.get_response(f.request(Some(0), f.game, payload));
+        let later = |payload| restarted.get_response(f.request(Some(0), f.game, payload));
+        assert_eq!(call(remember.clone()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(call(replay(0)).await.status(), StatusCode::FORBIDDEN);
+        mp.remember_player(player, f.game, f.ids[0]).await;
+        let mut large = replay(0);
+        large["data"]["clip"] = json!("x".repeat(720_024));
+        let saved = body(call(large).await).await;
+        assert_eq!(later(replay(1)).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            body(call(remember.clone()).await).await,
+            json!({"remembered":true})
+        );
+        for (user, game) in [(0, f.other), (1, f.game)] {
+            assert_eq!(
+                app.get_response(f.request(Some(user), game, remember.clone()))
+                    .await
+                    .status(),
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                restarted
+                    .get_response(f.request(Some(user), game, replay(1)))
+                    .await
+                    .status(),
+                StatusCode::FORBIDDEN
+            );
+        }
+        for n in 1..4 {
+            body(later(replay(n)).await).await;
+        }
+        let (x, y) = tokio::join!(later(replay(4)), later(replay(5)));
+        let mut statuses = [x.status(), y.status()];
+        statuses.sort();
+        assert_eq!(statuses, [StatusCode::OK, StatusCode::CONFLICT]);
+        let page = body(
+            later(json!({"kind":"shared","category":"replay","action":"list","offset":1})).await,
+        )
+        .await;
+        assert_eq!(page["used"], 5);
+        assert_eq!(page["limit"], 5);
+        assert_eq!(page["items"].as_array().unwrap().len(), 4);
+        assert!(page["items"][0].get("data").is_none());
+        let remove =
+            json!({"kind":"shared","category":"replay","action":"delete","id":saved["item"]["id"]});
+        body(later(remove).await).await;
+        body(later(replay(6)).await).await;
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a local PostgreSQL DATABASE_URL"]
+    async fn receipt_retention_is_bounded_per_game_and_account(db: sqlx::PgPool) {
+        let f = fixture(db.clone()).await;
+        let mp = Arc::new(Multiplayer::new());
+        let app = endpoint(f.state.clone(), Arc::clone(&mp));
+        let ids: [Uuid; 22] = std::array::from_fn(|_| Uuid::new_v4());
+        let record = |id| {
+            app.get_response(f.request(
+                Some(0),
+                f.game,
+                json!({"kind":"shared","category":"replay","action":"remember","playerId":id}),
+            ))
+        };
+        for id in ids {
+            mp.remember_player(id, f.game, f.ids[0]).await;
+        }
+        for &id in &ids[..20] {
+            body(record(id).await).await;
+        }
+        body(record(ids[0]).await).await;
+        let (a, b, c) = tokio::join!(record(ids[20]), record(ids[21]), record(ids[21]));
+        for result in [a, b, c] {
+            body(result).await;
+        }
+        let retained: Vec<Uuid> =
+            sqlx::query_scalar("SELECT player_id FROM replay_participation ORDER BY sequence_no")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        assert_eq!(retained.len(), 20);
+        assert_eq!(&retained[..18], &ids[2..20]);
+        assert!(retained.contains(&ids[20]) && retained.contains(&ids[21]));
     }
 }

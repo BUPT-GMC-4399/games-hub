@@ -39,12 +39,23 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH: usize = 8;
+const PARTICIPATION_TTL: Duration = Duration::from_secs(6 * 3600);
+const PARTICIPATION_LIMIT: usize = 4096;
 
 pub struct Multiplayer {
     tickets: Mutex<HashMap<Uuid, Ticket>>,
+    recent: Mutex<HashMap<Uuid, Participation>>,
     rooms: Mutex<Rooms>,
     connections: Arc<Semaphore>,
     voice: voice::Hub,
+}
+
+// A ready.player_id alone proves nothing. Only a successful create/join
+// establishes that this session's account participated in this game.
+struct Participation {
+    game: Uuid,
+    user: Uuid,
+    at: Instant,
 }
 
 struct Ticket {
@@ -58,6 +69,7 @@ impl Multiplayer {
     pub fn new() -> Self {
         Self {
             tickets: Mutex::default(),
+            recent: Mutex::default(),
             rooms: Mutex::default(),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             voice: voice::Hub::new(),
@@ -70,6 +82,32 @@ impl Multiplayer {
             .await
             .remove(&token)
             .filter(|ticket| ticket.expires_at > Instant::now())
+    }
+
+    pub(crate) async fn remember_player(&self, player: Uuid, game: Uuid, user: Uuid) {
+        let mut recent = self.recent.lock().await;
+        if recent.len() >= PARTICIPATION_LIMIT && !recent.contains_key(&player) {
+            recent.retain(|_, entry| entry.at.elapsed() < PARTICIPATION_TTL);
+            if recent.len() >= PARTICIPATION_LIMIT
+                && let Some((&oldest, _)) = recent.iter().min_by_key(|(_, entry)| entry.at)
+            {
+                recent.remove(&oldest);
+            }
+        }
+        recent.insert(
+            player,
+            Participation {
+                game,
+                user,
+                at: Instant::now(),
+            },
+        );
+    }
+
+    pub(crate) async fn participated(&self, player: Uuid, game: Uuid, user: Uuid) -> bool {
+        self.recent.lock().await.get(&player).is_some_and(|entry| {
+            entry.game == game && entry.user == user && entry.at.elapsed() < PARTICIPATION_TTL
+        })
     }
 }
 
@@ -418,7 +456,13 @@ async fn run_connection(multiplayer: &Multiplayer, mut socket: WebSocketStream) 
     } else {
         None
     };
-    let Some(Ticket { game_id, voice, .. }) = ticket else {
+    let Some(Ticket {
+        game_id,
+        user_id,
+        voice,
+        ..
+    }) = ticket
+    else {
         send(
             &mut socket,
             Message::Text(
@@ -480,7 +524,12 @@ async fn run_connection(multiplayer: &Multiplayer, mut socket: WebSocketStream) 
                             Err(_) => Err("invalid_message"),
                         };
                         match event {
-                            Ok(Some(event)) => Message::Text(event.encode()),
+                            Ok(Some(event)) => {
+                                if matches!(event, ServerMessage::Room { .. }) {
+                                    multiplayer.remember_player(player_id, game_id, user_id).await;
+                                }
+                                Message::Text(event.encode())
+                            }
                             Ok(None) => continue,
                             Err(code) => Message::Text(ServerMessage::Error { code }.encode()),
                         }
@@ -522,6 +571,27 @@ async fn run_connection(multiplayer: &Multiplayer, mut socket: WebSocketStream) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn participation_is_scoped_expiring_and_bounded() {
+        let multiplayer = Multiplayer::new();
+        let (player, game, user) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        assert!(!multiplayer.participated(player, game, user).await);
+        multiplayer.remember_player(player, game, user).await;
+        assert!(multiplayer.participated(player, game, user).await);
+        assert!(!multiplayer.participated(player, Uuid::new_v4(), user).await);
+        assert!(!multiplayer.participated(player, game, Uuid::new_v4()).await);
+        multiplayer.recent.lock().await.get_mut(&player).unwrap().at -= PARTICIPATION_TTL;
+        assert!(!multiplayer.participated(player, game, user).await);
+        for _ in 0..=PARTICIPATION_LIMIT {
+            multiplayer
+                .remember_player(Uuid::new_v4(), game, user)
+                .await;
+        }
+        let recent = multiplayer.recent.lock().await;
+        assert_eq!(recent.len(), PARTICIPATION_LIMIT);
+        assert!(!recent.contains_key(&player));
+    }
 
     #[tokio::test]
     async fn tickets_are_single_use_and_expire() {

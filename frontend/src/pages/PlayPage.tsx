@@ -30,14 +30,15 @@ import { PlayConsole } from '../components/PlayConsole';
 import { Avatar } from '../components/Navbar';
 import { RoomVoice } from '../components/RoomVoice';
 import { GameRecorder, supportsRecording } from '../components/GameRecorder';
-import { listenForPlayerData } from '../playerData';
+import { listenForPlayerData, type SharePrompt } from '../playerData';
+import { ShareDialog } from '../components/ShareDialog';
 import { listenForRuntimeEvents } from '../runtime';
 
 interface PlayPageProps {
   slug: string;
   card?: GameCardItem;
   user: UserPublic | null;
-  authLoading: boolean;
+  authStatus: 'loading' | 'ready' | 'failed';
   onNavigate: (path: string) => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onEditGame: (game: GameDetail) => void;
@@ -48,7 +49,7 @@ export function PlayPage({
   slug,
   card,
   user,
-  authLoading,
+  authStatus,
   onNavigate,
   onOpenAuth,
   onEditGame,
@@ -60,7 +61,15 @@ export function PlayPage({
   const [voiceTicket, setVoiceTicket] = useState<string | null>(null);
   const [recordingSession, setRecordingSession] = useState(0);
   const [accountEpoch, setAccountEpoch] = useState(0);
-  const account = useRef(user?.id);
+  const authLoading = authStatus === 'loading';
+  const account = useRef<string | null | undefined>(user?.id);
+  const accessedGuestLocal = useRef(false);
+  const [sharePrompt, setSharePrompt] = useState<SharePrompt | null>(null);
+  const [initialAuth] = useState(() => {
+    let resolve!: () => void;
+    const ready = new Promise<void>(done => { resolve = done; });
+    return { ready, resolve };
+  });
   const loadingAccount = useRef(authLoading);
   const [expanded, setExpanded] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -114,23 +123,32 @@ export function PlayPage({
   useLayoutEffect(() => {
     const frame = iframeRef.current;
     if (!frame || !playUrl || error) return;
-    return listenForPlayerData(frame, playUrl, () => detailRequest.current, async () => {
+    return listenForPlayerData(frame, playUrl, () => detailRequest.current, async (isLocal, signal) => {
       // A game can load its save before the navbar has resolved /auth/me.
-      if (loadingAccount.current) return (await api.me()).user?.id;
+      if (loadingAccount.current) await initialAuth.ready;
+      signal.throwIfAborted();
+      // Bind guest access when we capture the identity. Game details may
+      // still be loading when the player signs in from a cached game card.
+      if (isLocal && account.current === null) accessedGuestLocal.current = true;
       return account.current;
-    });
-  }, [playUrl, iframeKey, error, accountEpoch]);
+    }, setSharePrompt);
+  }, [playUrl, iframeKey, error, accountEpoch, initialAuth]);
 
-  // A game can request a ticket before /auth/me resolves. Only invalidate
-  // the ticket listener on logout or a change of an already known account.
+  // Reload on logout/account switch. On guest sign-in, reload only games
+  // already using local data so guest drafts never become account drafts.
   useLayoutEffect(() => {
-    if (account.current && account.current !== user?.id) setAccountEpoch(epoch => epoch + 1);
+    const next = authStatus === 'ready' ? user?.id ?? null : undefined;
+    if ((account.current || accessedGuestLocal.current) && account.current !== next) {
+      accessedGuestLocal.current = false;
+      setAccountEpoch(epoch => epoch + 1);
+    }
     // Signing in during a guest session refreshes the detail. Count this
     // player's first visit even if the guest visit was already recorded.
     if (user && !loadingAccount.current && account.current !== user.id) playRequest.current = null;
-    account.current = user?.id;
+    account.current = next;
     loadingAccount.current = authLoading;
-  }, [user?.id, authLoading]);
+    if (!authLoading) initialAuth.resolve();
+  }, [user?.id, authLoading, authStatus, initialAuth]);
 
   useLayoutEffect(() => {
     setVoiceTicket(null);
@@ -406,6 +424,7 @@ export function PlayPage({
         )}
       </div>
 
+      {sharePrompt && <ShareDialog prompt={sharePrompt} />}
       {consoleOpen && (
         <PlayConsole key={stageGame.play_url} game={stageGame} frame={iframeRef} signedIn={!!user}
           onLogin={() => onOpenAuth('login')} onClose={closeConsole} />
