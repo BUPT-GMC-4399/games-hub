@@ -150,7 +150,8 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
     }
     setJoining(true);
     try {
-      const context = new AudioContext({ sampleRate: 16000, latencyHint: 'interactive' });
+      // Firefox requires the default device rate for MediaStream input.
+      const context = new AudioContext({ latencyHint: 'interactive' });
       audio.current = context;
       await Promise.all([context.resume(), context.audioWorklet.addModule(processorUrl)]);
       if (audio.current !== context) return;
@@ -159,6 +160,7 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
       });
       node.current = processor;
       processor.onprocessorerror = () => {
+        if (node.current !== processor) return;
         leave();
         setError('音频处理已中断，请重新加入语音。');
       };
@@ -190,13 +192,16 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
     setMic('pending');
     setError('');
     try {
-      const stream = await lease.ready;
+      const [stream] = await Promise.all([lease.ready, audio.current!.resume()]);
       if (!stream || node.current !== processor || micLease.current !== lease) return;
       const input = audio.current!.createMediaStreamSource(stream);
       input.connect(processor);
       source.current = input;
       stream.getAudioTracks()[0].onended = () => {
-        if (source.current === input) mute();
+        if (source.current === input) {
+          mute();
+          setError('麦克风已断开，请检查设备后重新开麦。');
+        }
       };
       processor.port.postMessage({ type: 'gate', enabled: gate.current });
       setMic('on');
