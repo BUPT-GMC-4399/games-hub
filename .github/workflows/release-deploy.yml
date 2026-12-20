@@ -229,7 +229,7 @@ jobs:
           name: games-hub-release-payload
           path: payload
 
-      - name: Configure SSH through Cloudflare Tunnel
+      - name: Configure SSH access
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
@@ -240,12 +240,6 @@ jobs:
           [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]+$ ]]
           [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
           [[ "$DEPLOY_SSH_HOST_KEY" =~ ^ssh-ed25519[[:blank:]][A-Za-z0-9+/=]+$ ]]
-          cloudflared="$RUNNER_TEMP/cloudflared"
-          curl -fsSL --retry 3 --output "$cloudflared" \
-            https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64
-          printf '%s  %s\n' 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef "$cloudflared" \
-            | sha256sum --check --status
-          chmod 0755 "$cloudflared"
           install -m 700 -d ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
           printf '%s %s\n' "$DEPLOY_HOST" "$DEPLOY_SSH_HOST_KEY" > ~/.ssh/known_hosts
@@ -257,7 +251,6 @@ jobs:
               IdentitiesOnly yes
               BatchMode yes
               StrictHostKeyChecking yes
-              ProxyCommand "$cloudflared" access ssh --hostname %h
           EOF
           chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts ~/.ssh/config
 
