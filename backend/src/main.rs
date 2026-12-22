@@ -385,6 +385,7 @@ async fn main() -> Result<()> {
                 .patch(games::update_game)
                 .delete(games::delete_game),
         )
+        .at("/api/native/:id/:sha256", get(games::download_exe))
         .at("/api/games/:slug/play", post(games::record_play))
         .at("/api/runtime-logs", post(runtime::report).with(SizeLimit::new(runtime::MAX_BYTES)))
         .at("/api/games/:slug/multiplayer-ticket", post(multiplayer::issue_ticket))

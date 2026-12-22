@@ -92,7 +92,7 @@ export function AuthModal({ initialMode, authConfig, onClose, onSuccess }: AuthM
             <h2 id="auth-modal-title" className="font-heading text-lg font-bold text-slate-50">
               {mode === 'login' ? '欢迎回到 Games Hub' : '加入网页游戏创作者社区'}
             </h2>
-            <p className="text-xs text-slate-400">上传单 HTML / ZIP 游戏，点赞评论并关注作者</p>
+            <p className="text-xs text-slate-400">上传 HTML、ZIP 或 EXE，下载 Windows 游戏，参与评论</p>
           </div>
         </div>
 

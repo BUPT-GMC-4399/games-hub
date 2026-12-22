@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Download,
   Check,
   FileCode2,
   FolderArchive,
@@ -20,6 +21,7 @@ import {
   api,
   avatarUrl,
   formatBytes,
+  nativeUrl,
   formatRelativeTime,
   type GameCardItem,
   type GameDetail,
@@ -98,7 +100,7 @@ export function PlayPage({
       .then((detail) => {
         if (cancelled) return;
         setGame(detail);
-        if (!playRequest.current) {
+        if (detail.play_url && !playRequest.current) {
           playRequest.current = api.recordPlay(slug, detail.play_url);
           playRequest.current
             .then(({ play_count }) => {
@@ -461,6 +463,8 @@ export function PlayPage({
     );
   }
 
+  const native = stageGame.kind === 'windows_exe';
+  const download = nativeUrl(stageGame);
   const isOwner = user?.id === stageGame.author_id;
   const isSingle = stageGame.kind === 'single_html';
 
@@ -476,7 +480,7 @@ export function PlayPage({
           返回广场
         </button>
 
-        <div className="flex flex-wrap items-center gap-2">
+        {!native && <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setIframeKey((k) => k + 1)}
@@ -506,10 +510,23 @@ export function PlayPage({
             <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
             全屏游玩 <kbd className="hidden text-violet-100 sm:inline">F11</kbd>
           </button>
-        </div>
+        </div>}
       </div>
 
-      {/* Sandboxed Play Stage */}
+      {native ? (
+        <section className="flex flex-wrap items-center gap-7 rounded-2xl border border-violet-300/20 bg-[#151428] p-6 sm:p-9">
+          {stageGame.cover_url && <img className="aspect-video w-full rounded-xl object-cover sm:w-64" src={stageGame.cover_url} alt="" />}
+          <div className="min-w-0 flex-1 space-y-3">
+            <p className="text-xs font-semibold tracking-widest text-violet-300">WINDOWS · EXE · {formatBytes(stageGame.file_size_bytes)}</p>
+            <h1 className="break-words text-2xl font-bold text-white">{stageGame.title}</h1>
+            <p className="text-sm leading-6 text-slate-300">可在桌面端游戏库中下载并加入频道语音。EXE 会在本机运行，请核实作者和文件来源。</p>
+            <div className="break-all font-mono text-xs text-slate-400">SHA-256 · {stageGame.entry_file.slice(0, 64)}</div>
+            {user && download ? <a href={download} download className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 font-semibold text-white hover:bg-violet-500">
+              <Download size={18} />下载 Windows 版</a> :
+              <button disabled={!!user} onClick={() => onOpenAuth('login')} className="rounded-xl bg-violet-600 px-5 py-3 text-white">{user ? '下载暂不可用' : '登录后下载'}</button>}
+          </div>
+        </section>
+      ) : (
       <div
         ref={stageRef}
         data-expanded={expanded}
@@ -518,7 +535,7 @@ export function PlayPage({
         <iframe
           ref={iframeRef}
           key={`${stageGame.play_url}-${iframeKey}-${accountEpoch}`}
-          src={stageGame.play_url}
+          src={stageGame.play_url ?? undefined}
           title={stageGame.title}
           sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"
           allow="fullscreen; gamepad"
@@ -555,6 +572,7 @@ export function PlayPage({
         )}
       </div>
 
+      )}
       {/* Title, Actions, Creator & Comments */}
       {actionError && <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{actionError}</p>}
       {game && <div className="mt-6 grid gap-6 lg:grid-cols-12">
@@ -570,12 +588,12 @@ export function PlayPage({
                         : 'border border-amber-400/35 bg-amber-500/15 text-amber-200'
                     }`}
                   >
-                    {isSingle ? (
+                    {native ? <Download size={14} /> : isSingle ? (
                       <FileCode2 className="h-3 w-3" aria-hidden="true" />
                     ) : (
                       <FolderArchive className="h-3 w-3" aria-hidden="true" />
                     )}
-                    {isSingle ? '单 HTML' : 'ZIP 工程'} · {formatBytes(game.file_size_bytes)}
+                    {native ? 'Windows EXE' : isSingle ? '单 HTML' : 'ZIP 工程'} · {formatBytes(game.file_size_bytes)}
                   </span>
                   <span className="text-xs text-slate-400">
                     更新于 {formatRelativeTime(game.updated_at)}
@@ -605,10 +623,10 @@ export function PlayPage({
                   {game.like_count}
                 </button>
 
-                <span className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-violet-300/14 bg-[#101022] px-3.5 text-sm text-slate-300 font-mono-num">
+                {!native && <span className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-violet-300/14 bg-[#101022] px-3.5 text-sm text-slate-300 font-mono-num">
                   <Play className="h-4 w-4 text-violet-300" aria-hidden="true" />
                   {game.play_count}
-                </span>
+                </span>}
 
                 <button
                   type="button"
@@ -746,11 +764,16 @@ export function PlayPage({
           </div>
 
           <div className="rounded-2xl border border-violet-300/12 bg-[#121124] p-4 text-xs leading-5 text-slate-400">
+            {native ? <>
+              <div className="font-semibold text-slate-200">运行前检查</div>
+              <p className="mt-1">Windows 程序可以访问本机文件。请只运行可信作者的作品。文件指纹用于核对下载内容，不能保证程序安全。</p>
+            </> : <>
             <div className="font-semibold text-slate-200">试玩快捷键</div>
             <p className="mt-1">
               点击游戏画面后按 <kbd>F11</kbd> 切换全屏，按 <kbd>Shift + `</kbd> 提交建议或报告 Bug。
               游戏在隔离沙盒中运行，无法读取你的登录态。
             </p>
+            </>}
           </div>
         </aside>
       </div>}

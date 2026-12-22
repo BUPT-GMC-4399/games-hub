@@ -124,7 +124,7 @@ export interface GameCardItem {
   status: GameStatus;
   title: string;
   summary: string;
-  kind: 'single_html' | 'zip_bundle';
+  kind: 'single_html' | 'zip_bundle' | 'windows_exe';
   category: string;
   tags: string[];
   cover_file: string | null;
@@ -142,7 +142,7 @@ export interface GameCardItem {
   author_avatar_hue: number;
   author_avatar_version: string | null;
   /** Versioned by both bundle and runtime. Keep relative navigation inside this directory. */
-  play_url: string;
+  play_url: string | null;
   cover_url: string | null;
 }
 
@@ -216,7 +216,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export const GAME_UPLOAD_LIMITS_MIB = { html: 40, zip: 80, cover: 5 } as const;
+export function nativeUrl(game: GameCardItem) {
+  if (game.kind !== 'windows_exe' || !/^[0-9a-f]{64}\.exe$/.test(game.entry_file)) return null;
+  return `/api/native/${game.id}/${game.entry_file.slice(0, 64)}`;
+}
+
+export const GAME_UPLOAD_LIMITS_MIB = { html: 40, zip: 80, exe: 80, cover: 5 } as const;
 
 export interface McpToken {
   id: string;
@@ -238,7 +243,8 @@ async function sendGameForm(
   const game = form.get('game_file');
   const cover = form.get('cover_file');
   const html = game instanceof File && /\.html?$/i.test(game.name);
-  const limit = html ? GAME_UPLOAD_LIMITS_MIB.html : GAME_UPLOAD_LIMITS_MIB.zip;
+  const limit = html ? GAME_UPLOAD_LIMITS_MIB.html
+    : game instanceof File && /\.exe$/i.test(game.name) ? GAME_UPLOAD_LIMITS_MIB.exe : GAME_UPLOAD_LIMITS_MIB.zip;
   if (game instanceof File && game.size > limit * 1024 ** 2) {
     throw new Error(`游戏文件不能超过 ${limit} MiB。`);
   }

@@ -1,6 +1,6 @@
 # 游戏房间联机协议
 
-Games Hub 内置了轻量级 WebSocket 房间联机中继服务。创作者无需自行搭建后端服务器，只需在沙盒游戏内接入本协议，即可为已发布作品提供 2–4 人的实时房间联机能力。
+Games Hub 内置了轻量级 WebSocket 房间联机中继服务。创作者无需自行搭建后端服务器，只需在沙盒游戏内接入本协议，即可为已发布作品提供 2–8 人的实时房间联机能力。
 
 游戏代码负责玩法逻辑、回合顺序、状态同步与胜负判定；Games Hub 负责鉴权、房间码管理、成员变动广播与消息转发。
 
@@ -99,7 +99,7 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
 | 消息格式 | 说明 |
 | :--- | :--- |
 | `{"type":"connect","ticket":"<uuid>"}` | 建连后的首条鉴权消息 |
-| `{"type":"create","max_players":2,"public":false,"metadata":{...}}` | 创建新房间，`max_players` 范围为 `2` 至 `4`；`public`（可选，默认 `false`）决定是否在大厅公开展示；`metadata`（可选，默认 `null`）为房间自定义 JSON 元数据（序列化后不超过 `1 KiB`） |
+| `{"type":"create","max_players":2,"public":false,"metadata":{...}}` | 创建新房间，`max_players` 范围为 `2` 至 `8`；`public`（可选，默认 `false`）决定是否在大厅公开展示；`metadata`（可选，默认 `null`）为房间自定义 JSON 元数据（序列化后不超过 `1 KiB`） |
 | `{"type":"list_rooms"}` | 查询当前作品下所有公开（`public: true`）且未满员的房间列表 |
 | `{"type":"join","code":"ABCD2345"}` | 加入当前作品下的指定房间（8 位房间码，自动忽略首尾空格并转大写） |
 | `{"type":"send","payload":{...}}` | 向房间内**所有成员（包含发送者自身）**广播任意 JSON `payload` |
@@ -123,7 +123,7 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
 | `invalid_ticket` | 首条消息非法、票据不存在、已过期（超过 30 秒）或已被使用 |
 | `already_connected` | 已完成握手后重复发送 `connect` |
 | `already_in_room` | 当前连接已在某个房间内，尝试重复 `create` 或 `join` |
-| `invalid_capacity` | `create` 的 `max_players` 不在 `2..=4` 范围内 |
+| `invalid_capacity` | `create` 的 `max_players` 不在 `2..=8` 范围内 |
 | `metadata_too_large` | `create` 携带的 `metadata` 序列化后超过 `1 KiB`（1024 字节） |
 | `rooms_full` | 服务端活跃房间数已达上限（128 个） |
 | `room_not_found` | 房间码不存在，或该房间属于另一款作品 |
@@ -136,7 +136,7 @@ function requestMultiplayerTicket(timeoutMs = 8000) {
 
 | 参数 | 上限 / 行为 |
 | :--- | :--- |
-| 房间人数 | `2` – `4` 人 |
+| 房间人数 | `2` – `8` 人 |
 | 房间码格式 | 8 位字符，字符集 `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`（剔除易混淆字符 `0/O/1/I`） |
 | 房间元数据体积 | `metadata` 序列化后最大 `1 KiB`（1024 字节） |
 | 单条消息体积 | 最大 `8 KiB`（8192 字节） |

@@ -303,7 +303,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
   function suggestTitle(file: File | undefined) {
     const title = titleInput.current;
     if (file && title && !title.value.trim()) {
-      title.value = file.name.replace(/\.(html?|zip)$/i, '').replace(/[_-]+/g, ' ').slice(0, 80);
+      title.value = file.name.replace(/\.(html?|zip|exe)$/i, '').replace(/[_-]+/g, ' ').slice(0, 80);
     }
   }
 
@@ -407,7 +407,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                 <option value="published">已发布</option>
               </select>
               <span id="game-status-hint" className={hintClass}>
-                {status === 'draft' ? '草稿仅作者可见。' : '保存后，其他用户可以打开并试玩。'}
+                {status === 'draft' ? '草稿仅作者可见。' : '保存后，玩家可以试玩网页游戏或登录下载 Windows 游戏。'}
               </span>
             </label>
             <label
@@ -432,12 +432,12 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
               游戏文件
               {game?.kind && (
                 <span className={hintClass}>
-                  当前为 {game.kind === 'zip_bundle' ? 'ZIP 工程包' : 'HTML 文件'} · {formatBytes(game.file_size_bytes)}
+                  当前为 {game.kind === 'windows_exe' ? 'Windows EXE' : game.kind === 'zip_bundle' ? 'ZIP 工程包' : 'HTML 文件'} · {formatBytes(game.file_size_bytes)}
                 </span>
               )}
-              <input ref={gameInput} type="file" name="game_file" accept=".html,.htm,.zip" required={status === 'published' && !game?.kind} aria-describedby="game-file-hint" className={fileClass} onChange={(e) => suggestTitle(e.target.files?.[0])} />
+              <input ref={gameInput} type="file" name="game_file" accept=".html,.htm,.zip,.exe" required={status === 'published' && !game?.kind} aria-describedby="game-file-hint" className={fileClass} onChange={(e) => suggestTitle(e.target.files?.[0])} />
               <span id="game-file-hint" className={hintClass}>
-                选择或拖入文件。HTML 最大 {GAME_UPLOAD_LIMITS_MIB.html} MiB，ZIP 最大 {GAME_UPLOAD_LIMITS_MIB.zip} MiB。
+                选择或拖入文件。HTML 最大 {GAME_UPLOAD_LIMITS_MIB.html} MiB，ZIP 和独立 EXE 最大 {GAME_UPLOAD_LIMITS_MIB.zip} MiB。EXE 需自带运行资源，发布后登录可下载。
               </span>
             </label>
           </section>

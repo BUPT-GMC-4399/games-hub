@@ -1,4 +1,4 @@
-import { FileCode2, FolderArchive, Heart, MessageCircle, Play } from 'lucide-react';
+import { Download, FileCode2, FolderArchive, Heart, MessageCircle, Play } from 'lucide-react';
 import { avatarUrl, type GameCardItem } from '../api';
 import { Avatar } from './Navbar';
 
@@ -49,7 +49,7 @@ function GeneratedCover({ title, slug, kind }: { title: string; slug: string; ki
           {initials}
         </span>
         <span className="rounded-full border border-white/15 bg-black/30 px-2.5 py-0.5 text-[11px] font-medium text-slate-200 backdrop-blur">
-          {kind === 'single_html' ? 'Single HTML' : 'Web Bundle'}
+          {kind === 'windows_exe' ? 'Windows EXE' : kind === 'single_html' ? 'Single HTML' : 'Web Bundle'}
         </span>
       </div>
     </div>
@@ -57,6 +57,7 @@ function GeneratedCover({ title, slug, kind }: { title: string; slug: string; ki
 }
 
 export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
+  const native = game.kind === 'windows_exe';
   const isSingle = game.kind === 'single_html';
   return (
     <article className="group relative flex flex-col overflow-hidden rounded-2xl border border-violet-300/14 bg-[#17162C] transition duration-200 hover:-translate-y-0.5 hover:border-violet-400/45 hover:bg-[#1D1B36] hover:shadow-xl hover:shadow-violet-950/50">
@@ -64,7 +65,7 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
         type="button"
         onClick={() => onOpenGame(game)}
         className="relative aspect-[16/10] w-full cursor-pointer overflow-hidden bg-[#111022] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400"
-        aria-label={`开始试玩 ${game.title}`}
+        aria-label={`${native ? "查看下载" : "开始试玩"} ${game.title}`}
       >
         {game.cover_url ? (
           <img
@@ -87,17 +88,17 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
                 : 'border border-amber-400/35 bg-amber-500/20 text-amber-200'
             }`}
           >
-            {isSingle ? (
+            {native ? <Download size={13} /> : isSingle ? (
               <FileCode2 className="h-3 w-3" aria-hidden="true" />
             ) : (
               <FolderArchive className="h-3 w-3" aria-hidden="true" />
             )}
-            {isSingle ? '单 HTML' : 'ZIP 工程'}
+            {native ? 'Windows EXE' : isSingle ? '单 HTML' : 'ZIP 工程'}
           </span>
         </div>
 
         <span className="pointer-events-none absolute bottom-3 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-rose-500 text-white opacity-0 shadow-lg shadow-rose-600/40 transition duration-200 group-hover:opacity-100">
-          <Play className="ml-0.5 h-4 w-4 fill-current" aria-hidden="true" />
+          {native ? <Download className="size-4" aria-hidden /> : <Play className="ml-0.5 h-4 w-4 fill-current" aria-hidden="true" />}
         </span>
       </button>
 
@@ -138,10 +139,10 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
           </button>
 
           <div className="flex shrink-0 items-center gap-3 text-xs text-slate-400 font-mono-num">
-            <span className="inline-flex items-center gap-1" title="游玩次数">
+            {!native && <span className="inline-flex items-center gap-1" title="游玩次数">
               <Play className="h-3.5 w-3.5 text-violet-300/80" aria-hidden="true" />
               {game.play_count}
-            </span>
+            </span>}
             <span
               className={`inline-flex items-center gap-1 ${game.liked_by_me ? 'text-rose-400' : ''}`}
               title="点赞数"

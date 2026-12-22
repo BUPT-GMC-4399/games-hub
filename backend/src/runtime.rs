@@ -312,7 +312,10 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri("/play/demo".parse().unwrap())
-                    .header("x-games-hub-runtime", format!("r3-{bundle}"))
+                    .header(
+                        "x-games-hub-runtime",
+                        format!("{}{bundle}", games::RUNTIME_PREFIX),
+                    )
                     .finish(),
             )
         };

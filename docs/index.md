@@ -21,8 +21,8 @@ hero:
       link: /mcp/
 
 features:
-  - title: 多格式即传即玩
-    details: 支持单文件 .html / .htm（最大 40 MiB）与多文件 .zip 工程包（最大 80 MiB），自动剥离单层目录并定位入口页。
+  - title: 上传与分发
+    details: 支持 HTML 和 ZIP 网页游戏试玩。独立 Windows EXE 最大 80 MiB，登录后可下载。
     link: /guide/uploading-games
     linkText: 查看上传规范
   - title: 主流引擎无缝导出
@@ -34,7 +34,7 @@ features:
     link: /guide/sandbox-and-security
     linkText: 了解沙盒边界
   - title: 内置房间联机服务
-    details: 通过 MessageChannel 换取一次性联机票据，接入 WebSocket 房间广播，无需自建服务器即可实现 2–4 人联机。
+    details: 通过 MessageChannel 换取一次性联机票据，接入 WebSocket 房间广播，无需自建服务器即可实现 2–8 人联机。
     link: /multiplayer/
     linkText: 接入联机协议
   - title: MCP 作品管理
