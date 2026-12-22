@@ -13,7 +13,7 @@ import { ProfilePage } from './pages/ProfilePage';
 
 type Route =
   | { page: 'explore' }
-  | { page: 'play'; slug: string; card?: GameCardItem }
+  | { page: 'play'; slug: string; card?: GameCardItem; desktop?: boolean }
   | { page: 'profile'; username: string }
   | { page: 'manage'; gameKey: string }
   | { page: 'admin' }
@@ -26,8 +26,8 @@ function parseRoute(pathname: string): Route {
   if (/^\/(?:dashboard|manage\/games)\/?$/.test(pathname)) return { page: 'dashboard' };
   const manageMatch = /^\/manage\/games\/(new|[0-9a-f-]{36})\/?$/.exec(pathname);
   if (manageMatch) return { page: 'manage', gameKey: manageMatch[1] };
-  const playMatch = /^\/play\/([^/]+)\/?$/.exec(pathname);
-  if (playMatch) return { page: 'play', slug: decodeRouteSegment(playMatch[1]) };
+  const playMatch = /^\/(desktop\/)?play\/([^/]+)\/?$/.exec(pathname);
+  if (playMatch) return { page: 'play', desktop: !!playMatch[1], slug: decodeRouteSegment(playMatch[2]) };
   const userMatch = /^\/u\/([^/]+)\/?$/.exec(pathname);
   if (userMatch) return { page: 'profile', username: decodeRouteSegment(userMatch[1]) };
   return { page: 'explore' };
@@ -147,6 +147,27 @@ export function App() {
 
   const requiresLogin = route.page === 'admin' || route.page === 'settings' || route.page === 'dashboard';
 
+  const player = route.page === 'play' && (
+    <PlayPage
+      key={route.slug}
+      slug={route.slug}
+      card={route.card}
+      desktop={route.desktop}
+      authStatus={typeof session === 'string' ? session : 'ready'}
+      user={user}
+      refreshKey={refreshKey}
+      onNavigate={navigate}
+      onOpenAuth={(m) => setAuthMode(m)}
+      onEditGame={(g) => navigate(`/manage/games/${g.id}`)}
+    />
+  );
+  if (route.page === 'play' && route.desktop) {
+    if (user) return player;
+    return <main role="status" className="grid h-dvh place-items-center bg-[#101117] text-sm text-slate-300">
+      {authLoading ? '正在验证账号…' : '请在 Games Hub 桌面端重新登录后再启动游戏。'}
+    </main>;
+  }
+
   return (
     <div className="ambient-bg flex min-h-dvh flex-col">
       <Navbar
@@ -197,19 +218,7 @@ export function App() {
         />
       )}
 
-      {route.page === 'play' && (
-        <PlayPage
-          key={route.slug}
-          slug={route.slug}
-          card={route.card}
-          authStatus={typeof session === 'string' ? session : 'ready'}
-          user={user}
-          refreshKey={refreshKey}
-          onNavigate={navigate}
-          onOpenAuth={(m) => setAuthMode(m)}
-          onEditGame={(g) => navigate(`/manage/games/${g.id}`)}
-        />
-      )}
+      {player}
 
       {route.page === 'profile' && (
         <ProfilePage
