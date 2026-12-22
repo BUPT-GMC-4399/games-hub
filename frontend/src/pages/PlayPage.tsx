@@ -41,8 +41,10 @@ import {
   shouldBlockBrowserShortcut,
   unlockGameKeyboard,
 } from '../playShortcuts';
+import { bindDesktopPlayer, sendDesktop } from '../desktopPlayer';
 
 interface PlayPageProps {
+  desktop?: boolean;
   slug: string;
   card?: GameCardItem;
   user: UserPublic | null;
@@ -54,6 +56,7 @@ interface PlayPageProps {
 }
 
 export function PlayPage({
+  desktop = false,
   slug,
   card,
   user,
@@ -277,7 +280,18 @@ export function PlayPage({
     }
   }
 
+  useLayoutEffect(() => {
+    const frame = iframeRef.current;
+    if (desktop && frame && playUrl && !error) {
+      return bindDesktopPlayer(frame, () => setConsoleOpen(true));
+    }
+  }, [desktop, playUrl, iframeKey, error, accountEpoch]);
+
   function toggleExpandedOnly() {
+    if (desktop) {
+      sendDesktop({ type: 'expand' });
+      return;
+    }
     setExpanded((current) => !current);
     focusGame();
   }
@@ -438,6 +452,12 @@ export function PlayPage({
       .catch(() => {});
   }
 
+  if (desktop && (error || !stageGame || !playUrl)) {
+    return <main role="status" className="grid h-dvh place-items-center bg-[#101117] text-sm text-slate-300">
+      {error || (stageGame ? '此作品没有网页版本，请从游戏库下载 Windows 版。' : '正在加载游戏…')}
+    </main>;
+  }
+
   if (!stageGame && !error) {
     return (
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
@@ -463,6 +483,55 @@ export function PlayPage({
       </main>
     );
   }
+
+  const stage = (
+    <div
+      ref={stageRef}
+      data-expanded={desktop || expanded}
+      className="game-stage relative flex flex-col overflow-hidden rounded-2xl border border-violet-400/25 bg-black shadow-2xl shadow-violet-950/50"
+    >
+      <iframe
+        ref={iframeRef}
+        onLoad={desktop ? () => sendDesktop({ type: 'ready' }) : undefined}
+        key={`${stageGame.play_url}-${iframeKey}-${accountEpoch}`}
+        src={stageGame.play_url ?? undefined}
+        title={stageGame.title}
+        sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"
+        allow="fullscreen; gamepad"
+        className="block aspect-video max-h-[74dvh] min-h-[min(15rem,55dvh)] w-full border-0 bg-black sm:min-h-[min(23.75rem,65dvh)]"
+      />
+      {!desktop && expanded && (
+        <div className="absolute right-3 top-3 flex gap-1 rounded-xl border border-white/15 bg-black/70 p-1 text-white opacity-50 transition-opacity hover:opacity-100 focus-within:opacity-100">
+          <button type="button" aria-label="运行时控制台" title="运行时控制台 (Shift + `)"
+            onMouseDown={(event) => event.preventDefault()} onClick={() => setConsoleOpen(true)}
+            className="cursor-pointer rounded-lg p-2 hover:bg-white/15"><Terminal className="size-4" aria-hidden /></button>
+          <button type="button" aria-label="退出全屏游玩" title="退出全屏游玩 (F11)" onClick={toggleFullscreen}
+            className="cursor-pointer rounded-lg p-2 hover:bg-white/15"><Minimize2 className="size-4" aria-hidden /></button>
+        </div>
+      )}
+      {!!recordingSession && game && game.play_url === playUrl && (
+        <GameRecorder key={recordingSession} frame={iframeRef} title={game.title} />
+      )}
+      {voiceTicket && (
+        <RoomVoice key={voiceTicket} ticket={voiceTicket} frame={iframeRef} />
+      )}
+      {sharePrompt && <ShareDialog prompt={sharePrompt} />}
+      {consoleOpen && (
+        <PlayConsole
+          key={stageGame.play_url}
+          game={stageGame}
+          frame={iframeRef}
+          signedIn={!!user}
+          onLogin={() => {
+            exitNativeFullscreen();
+            onOpenAuth('login');
+          }}
+          onClose={closeConsole}
+        />
+      )}
+    </div>
+  );
+  if (desktop) return stage;
 
   const native = stageGame.kind === 'windows_exe';
   const download = nativeUrl(stageGame);
@@ -529,53 +598,7 @@ export function PlayPage({
               <button disabled={!!user} onClick={() => onOpenAuth('login')} className="rounded-xl bg-violet-600 px-5 py-3 text-white">{user ? '下载暂不可用' : '登录后下载'}</button>}
           </div>
         </section>
-      ) : (
-      <div
-        ref={stageRef}
-        data-expanded={expanded}
-        className="game-stage relative flex flex-col overflow-hidden rounded-2xl border border-violet-400/25 bg-black shadow-2xl shadow-violet-950/50"
-      >
-        <iframe
-          ref={iframeRef}
-          key={`${stageGame.play_url}-${iframeKey}-${accountEpoch}`}
-          src={stageGame.play_url ?? undefined}
-          title={stageGame.title}
-          sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"
-          allow="fullscreen; gamepad"
-          className="block aspect-video max-h-[74dvh] min-h-[min(15rem,55dvh)] w-full border-0 bg-black sm:min-h-[min(23.75rem,65dvh)]"
-        />
-        {expanded && (
-          <div className="absolute right-3 top-3 flex gap-1 rounded-xl border border-white/15 bg-black/70 p-1 text-white opacity-50 transition-opacity hover:opacity-100 focus-within:opacity-100">
-            <button type="button" aria-label="运行时控制台" title="运行时控制台 (Shift + `)"
-              onMouseDown={(event) => event.preventDefault()} onClick={() => setConsoleOpen(true)}
-              className="cursor-pointer rounded-lg p-2 hover:bg-white/15"><Terminal className="size-4" aria-hidden /></button>
-            <button type="button" aria-label="退出全屏游玩" title="退出全屏游玩 (F11)" onClick={toggleFullscreen}
-              className="cursor-pointer rounded-lg p-2 hover:bg-white/15"><Minimize2 className="size-4" aria-hidden /></button>
-          </div>
-        )}
-        {!!recordingSession && game && game.play_url === playUrl && (
-          <GameRecorder key={recordingSession} frame={iframeRef} title={game.title} />
-        )}
-        {voiceTicket && (
-          <RoomVoice key={voiceTicket} ticket={voiceTicket} frame={iframeRef} />
-        )}
-        {sharePrompt && <ShareDialog prompt={sharePrompt} />}
-        {consoleOpen && (
-          <PlayConsole
-            key={stageGame.play_url}
-            game={stageGame}
-            frame={iframeRef}
-            signedIn={!!user}
-            onLogin={() => {
-              exitNativeFullscreen();
-              onOpenAuth('login');
-            }}
-            onClose={closeConsole}
-          />
-        )}
-      </div>
-
-      )}
+      ) : stage}
       {/* Title, Actions, Creator & Comments */}
       {actionError && <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{actionError}</p>}
       {game && <div className="mt-6 grid gap-6 lg:grid-cols-12">
