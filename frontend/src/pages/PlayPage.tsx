@@ -28,6 +28,7 @@ import {
   type UserPublic,
 } from '../api';
 import { GameComments } from '../components/GameComments';
+import { WindowsDownload } from '../components/WindowsDownload';
 import { PlayConsole } from '../components/PlayConsole';
 import { Avatar } from '../components/Navbar';
 import { RoomVoice } from '../components/RoomVoice';
@@ -481,6 +482,8 @@ export function PlayPage({
         </button>
 
         {!native && <div className="flex flex-wrap items-center gap-2">
+          {download && <WindowsDownload key={download} game={stageGame} href={download}
+            signedIn={!!user} onLogin={() => onOpenAuth('login')} />}
           <button
             type="button"
             onClick={() => setIframeKey((k) => k + 1)}
@@ -771,7 +774,7 @@ export function PlayPage({
             <div className="font-semibold text-slate-200">试玩快捷键</div>
             <p className="mt-1">
               点击游戏画面后按 <kbd>F11</kbd> 切换全屏，按 <kbd>Shift + `</kbd> 提交建议或报告 Bug。
-              游戏在隔离沙盒中运行，无法读取你的登录态。
+              网页版在隔离沙盒中运行，无法读取你的登录态。
             </p>
             </>}
           </div>

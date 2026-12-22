@@ -275,6 +275,7 @@ impl GameChanges {
             game_file,
             cover_file,
             remove_cover: self.remove_cover,
+            ..Default::default()
         })
     }
 }

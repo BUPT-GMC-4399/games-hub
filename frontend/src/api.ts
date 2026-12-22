@@ -125,6 +125,8 @@ export interface GameCardItem {
   title: string;
   summary: string;
   kind: 'single_html' | 'zip_bundle' | 'windows_exe';
+  windows_entry_file?: string;
+  windows_size_bytes?: number;
   category: string;
   tags: string[];
   cover_file: string | null;
@@ -217,8 +219,9 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export function nativeUrl(game: GameCardItem) {
-  if (game.kind !== 'windows_exe' || !/^[0-9a-f]{64}\.exe$/.test(game.entry_file)) return null;
-  return `/api/native/${game.id}/${game.entry_file.slice(0, 64)}`;
+  const name = game.kind === 'windows_exe' ? game.entry_file : game.windows_entry_file;
+  if (!name || !/^[0-9a-f]{64}\.exe$/.test(name)) return null;
+  return `/api/native/${game.id}/${name.slice(0, 64)}`;
 }
 
 export const GAME_UPLOAD_LIMITS_MIB = { html: 40, zip: 80, exe: 80, cover: 5 } as const;
@@ -241,6 +244,10 @@ async function sendGameForm(
   onProgress: (progress: GameSaveProgress) => void,
 ): Promise<ManagedGame> {
   const game = form.get('game_file');
+  const windows = form.get('windows_file');
+  if (windows instanceof File && (!/\.exe$/i.test(windows.name) || windows.size > GAME_UPLOAD_LIMITS_MIB.exe * 1024 ** 2)) {
+    throw new Error(`请选择不超过 ${GAME_UPLOAD_LIMITS_MIB.exe} MiB 的 Windows EXE 文件。`);
+  }
   const cover = form.get('cover_file');
   const html = game instanceof File && /\.html?$/i.test(game.name);
   const limit = html ? GAME_UPLOAD_LIMITS_MIB.html
@@ -266,7 +273,7 @@ async function sendGameForm(
     }
   }
 
-  const hasFiles = game instanceof File || cover instanceof File;
+  const hasFiles = game instanceof File || windows instanceof File || cover instanceof File;
   onProgress(hasFiles ? { stage: 'uploading' } : { stage: 'saving' });
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();

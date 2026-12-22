@@ -94,6 +94,7 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
               <FolderArchive className="h-3 w-3" aria-hidden="true" />
             )}
             {native ? 'Windows EXE' : isSingle ? '单 HTML' : 'ZIP 工程'}
+            {!native && game.windows_entry_file && <><Download size={13} /> Windows</>}
           </span>
         </div>
 

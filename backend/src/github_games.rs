@@ -747,6 +747,18 @@ pub async fn rollback(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::not_found("暂无可回滚的版本"))?;
+    let conflicts: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM games g JOIN game_bundle_versions v ON v.game_id = g.id
+         WHERE v.bundle_id = $1 AND v.kind = 'windows_exe' AND g.windows_bundle_id IS NOT NULL)",
+    )
+    .bind(previous)
+    .fetch_one(&mut *tx)
+    .await?;
+    if conflicts {
+        return Err(AppError::conflict(
+            "回滚到独立 EXE 前，请先移除当前的 Windows 附件",
+        ));
+    }
     ensure_publishable(&mut tx, previous, user.id).await?;
     if !tokio::fs::try_exists(state.games_dir().join(previous.to_string())).await? {
         return Err(AppError::not_found("回滚包体已不可用"));
@@ -845,7 +857,7 @@ async fn clean_retired_bundles(state: &AppState) -> AppResult<()> {
             false
         } else {
             sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM games WHERE bundle_id = $1)
+                "SELECT EXISTS(SELECT 1 FROM games WHERE bundle_id = $1 OR windows_bundle_id = $1)
                     OR EXISTS(SELECT 1 FROM game_bundle_versions WHERE bundle_id = $1)",
             )
             .bind(id)
@@ -960,6 +972,16 @@ mod tests {
         .execute(&mut *tx)
         .await
         .unwrap();
+        let windows = Uuid::new_v4();
+        sqlx::query(
+            "UPDATE games SET windows_bundle_id = $2, windows_entry_file = repeat('b', 64) || '.exe',
+                    windows_size_bytes = 512 WHERE id = $1",
+        )
+        .bind(game_id)
+        .bind(windows)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
         sqlx::query(
             "INSERT INTO game_bundle_versions
                  (game_id, bundle_id, kind, entry_file, file_size_bytes, repo_id, asset_id, asset_name, sha256)
@@ -988,6 +1010,13 @@ mod tests {
         let rolled_back = game_versions(&mut tx, game_id).await.unwrap();
         assert_eq!(rolled_back.current.unwrap().bundle_id, manual_bundle);
         assert_eq!(rolled_back.previous.unwrap().bundle_id, github_bundle);
+        let attachment: Uuid =
+            sqlx::query_scalar("SELECT windows_bundle_id FROM games WHERE id = $1")
+                .bind(game_id)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+        assert_eq!(attachment, windows);
         activate_version(&mut tx, game_id, github_bundle)
             .await
             .unwrap();
