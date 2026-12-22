@@ -133,7 +133,7 @@ pub async fn issue_ticket(
         .await?
         .ok_or_else(|| AppError::unauthorized("请先登录 Games Hub，再建立或加入房间"))?;
     let game_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM games WHERE slug = $1 AND status = 'published' AND bundle_id IS NOT NULL",
+        "SELECT id FROM games WHERE slug = $1 AND status = 'published' AND kind <> 'windows_exe' AND bundle_id IS NOT NULL",
     )
     .bind(slug)
     .fetch_optional(&state.db)
@@ -318,7 +318,7 @@ impl Rooms {
                 if membership.is_some() {
                     return Err("already_in_room");
                 }
-                if !(2..=4).contains(&max_players) {
+                if !(2..=8).contains(&max_players) {
                     return Err("invalid_capacity");
                 }
                 if let Some(ref meta) = metadata {
@@ -711,6 +711,36 @@ mod tests {
         assert_eq!(encoded["max_players"], 3);
         assert_eq!(encoded["members"], json!([host_id]));
         assert_eq!(encoded["metadata"], Value::Null);
+    }
+
+    #[test]
+    fn eight_player_limit() {
+        let mut rooms = Rooms::default();
+        let game = Uuid::new_v4();
+        let create = |max_players| ClientMessage::Create {
+            max_players,
+            public: false,
+            metadata: None,
+        };
+        assert!(matches!(
+            rooms.command(game, Uuid::new_v4(), &mut None, create(9)),
+            Err("invalid_capacity")
+        ));
+        let Some(ServerMessage::Room { code, .. }) = rooms
+            .command(game, Uuid::new_v4(), &mut None, create(8))
+            .unwrap()
+        else {
+            panic!("room")
+        };
+        for seat in 2..=9 {
+            let joined = rooms.command(
+                game,
+                Uuid::new_v4(),
+                &mut None,
+                ClientMessage::Join { code: code.clone() },
+            );
+            assert_eq!(joined.is_ok(), seat <= 8);
+        }
     }
 
     #[test]

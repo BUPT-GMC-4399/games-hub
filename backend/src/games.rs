@@ -38,7 +38,7 @@ const MAX_GAME_TAGS: usize = 3;
 const COPY_BUFFER_BYTES: usize = 128 * 1024;
 const IMMUTABLE_ASSET: &str = "public, max-age=31536000, immutable";
 // Bump when the injected script changes. Keep old, immutable raw URLs untouched.
-const RUNTIME_PREFIX: &str = "r4-";
+pub(crate) const RUNTIME_PREFIX: &str = "r4-";
 const RUNTIME_V1: &str = concat!("<script>", include_str!("play-runtime-v2.js"), "</script>");
 const RUNTIME: &str = concat!(
     "<script>",
@@ -101,7 +101,7 @@ pub struct GameItem {
 
 impl GameItem {
     fn play_url(&self) -> Option<String> {
-        if self.status == GameStatus::Draft {
+        if self.status == GameStatus::Draft || self.kind.as_deref() == Some("windows_exe") {
             return None;
         }
         let id = self.bundle_id?;
@@ -325,6 +325,7 @@ pub(crate) enum GameUpload {
     Html(Vec<u8>),
     GzipHtml(Vec<u8>),
     Zip { file: fs::File, bytes: u64 },
+    Exe { file: fs::File, bytes: u64 },
 }
 
 impl GameUpload {
@@ -332,6 +333,7 @@ impl GameUpload {
         match self {
             Self::Html(data) => ("html", data.len() as u64),
             Self::GzipHtml(data) => ("html_gzip", data.len() as u64),
+            Self::Exe { bytes, .. } => ("exe", *bytes),
             Self::Zip { bytes, .. } => ("zip", *bytes),
         }
     }
@@ -349,6 +351,7 @@ pub(crate) fn store_game_bundle(upload: GameUpload, dest_dir: &Path) -> AppResul
     let res = match upload {
         GameUpload::Html(bytes) => store_html(&tmp_dir, &bytes),
         GameUpload::GzipHtml(bytes) => store_gzip_html(&tmp_dir, &bytes),
+        GameUpload::Exe { file, bytes } => store_exe(&tmp_dir, file, bytes),
         GameUpload::Zip { file, bytes } => extract_zip_bundle(file, bytes, &tmp_dir),
     };
 
@@ -360,6 +363,103 @@ pub(crate) fn store_game_bundle(upload: GameUpload, dest_dir: &Path) -> AppResul
         let _ = fs::remove_dir_all(&tmp_dir);
     }
     result
+}
+
+// Accept a single Windows application, never unpack or execute it on the server.
+fn store_exe(dir: &Path, mut file: fs::File, bytes: u64) -> AppResult<StoredBundle> {
+    use sha2::{Digest, Sha256};
+    if bytes > MAX_ZIP_BYTES as u64 {
+        return Err(upload_too_large(MAX_ZIP_BYTES));
+    }
+    let invalid = || AppError::bad_request("请选择完整的 Windows EXE 游戏文件，不能上传 DLL");
+    file.rewind()?;
+    let mut dos = [0; 64];
+    file.read_exact(&mut dos).map_err(|_| invalid())?;
+    let offset = u32::from_le_bytes(dos[60..].try_into().unwrap()) as u64;
+    if !dos.starts_with(b"MZ")
+        || offset < 64
+        || offset + 96 > bytes
+        || file.metadata()?.len() != bytes
+    {
+        return Err(invalid());
+    }
+    file.seek(io::SeekFrom::Start(offset))?;
+    let mut header = [0; 96];
+    file.read_exact(&mut header).map_err(|_| invalid())?;
+    let word = |i: usize| u16::from_le_bytes([header[i], header[i + 1]]);
+    let sections = word(6);
+    let optional = word(20);
+    if !header.starts_with(b"PE\0\0")
+        || !(1..=96).contains(&sections)
+        || word(22) & 0x2002 != 2
+        || !matches!(
+            (word(4), word(24)),
+            (0x14c, 0x10b) | (0x8664 | 0xaa64, 0x20b)
+        )
+        || optional < 72
+        || offset + 24 + u64::from(optional) + 40 * u64::from(sections) > bytes
+        || !matches!(word(92), 2 | 3)
+    {
+        return Err(invalid());
+    }
+    file.rewind()?;
+    let mut sha = Sha256::new();
+    io::copy(&mut file, &mut sha)?;
+    let entry_file = format!("{}.exe", hex::encode(sha.finalize()));
+    file.rewind()?;
+    let mut dest = fs::File::create(dir.join(&entry_file))?;
+    if io::copy(&mut file, &mut dest)? != bytes {
+        return Err(invalid());
+    }
+    Ok(StoredBundle {
+        kind: "windows_exe".into(),
+        entry_file,
+        file_size_bytes: bytes as i64,
+    })
+}
+
+#[handler]
+pub async fn download_exe(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    PathParam((id, sha)): PathParam<(Uuid, String)>,
+) -> AppResult<Response> {
+    require_user(state, jar).await?;
+    let missing = || AppError::not_found("该版本已下架或更新，请刷新游戏库");
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(missing());
+    }
+    let name = format!("{sha}.exe");
+    let (bundle, size): (Uuid, i64) = sqlx::query_as(
+        "SELECT bundle_id, file_size_bytes FROM games
+        WHERE id = $1 AND status = 'published' AND kind = 'windows_exe' AND entry_file = $2",
+    )
+    .bind(id)
+    .bind(&name)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(missing)?;
+    let (file, len) = open_asset(&state.games_dir().join(bundle.to_string()).join(name)).await?;
+    if size != len as i64 {
+        return Err(missing());
+    }
+    Ok(Response::builder()
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"games-hub-{}.exe\"", &sha[..12]),
+        )
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CACHE_CONTROL, "private, no-store")
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; sandbox",
+        )
+        .header(header::CONTENT_LENGTH, len)
+        .body(Body::from_async_read(tokio::io::BufReader::with_capacity(
+            COPY_BUFFER_BYTES,
+            file,
+        ))))
 }
 
 fn html_bundle(bytes: usize) -> StoredBundle {
@@ -610,7 +710,7 @@ pub(crate) async fn query_games(
             }
         }
         if let Some(ref kind) = query.kind
-            && matches!(kind.as_str(), "single_html" | "zip_bundle")
+            && matches!(kind.as_str(), "single_html" | "zip_bundle" | "windows_exe")
         {
             qb.push(" AND g.kind = ").push_bind(kind.clone());
         }
@@ -881,7 +981,7 @@ async fn read_bounded_field(
     Ok(buf)
 }
 
-async fn read_zip_upload(field: Field, games_dir: PathBuf) -> AppResult<GameUpload> {
+async fn read_binary_upload(field: Field, games_dir: PathBuf, exe: bool) -> AppResult<GameUpload> {
     let file = tokio::task::spawn_blocking(move || tempfile::tempfile_in(games_dir))
         .await
         .map_err(AppError::internal)??;
@@ -891,10 +991,9 @@ async fn read_zip_upload(field: Field, games_dir: PathBuf) -> AppResult<GameUplo
     let mut buffer = vec![0; COPY_BUFFER_BYTES];
     let mut bytes = 0;
     loop {
-        let read = reader
-            .read(&mut buffer)
-            .await
-            .map_err(|err| upload_read_error("game_zip", bytes, &err))?;
+        let read = reader.read(&mut buffer).await.map_err(|err| {
+            upload_read_error(if exe { "game_exe" } else { "game_zip" }, bytes, &err)
+        })?;
         if read == 0 {
             break;
         }
@@ -905,9 +1004,11 @@ async fn read_zip_upload(field: Field, games_dir: PathBuf) -> AppResult<GameUplo
         file.write_all(&buffer[..read]).await?;
     }
     file.flush().await?;
-    Ok(GameUpload::Zip {
-        file: file.into_inner().into_std().await,
-        bytes,
+    let file = file.into_inner().into_std().await;
+    Ok(if exe {
+        GameUpload::Exe { file, bytes }
+    } else {
+        GameUpload::Zip { file, bytes }
     })
 }
 
@@ -950,10 +1051,11 @@ async fn parse_game_multipart(
                         "html" | "htm" => GameUpload::Html(
                             read_bounded_field(field, "game_html", MAX_HTML_BYTES).await?,
                         ),
-                        "zip" => read_zip_upload(field, state.games_dir()).await?,
+                        "zip" => read_binary_upload(field, state.games_dir(), false).await?,
+                        "exe" => read_binary_upload(field, state.games_dir(), true).await?,
                         _ => {
                             return Err(AppError::bad_request(
-                                "only .html, .htm, or .zip game packages are supported",
+                                "only .html, .htm, .zip or .exe game packages are supported",
                             ));
                         }
                     });
@@ -1307,7 +1409,7 @@ pub async fn record_play(
     let mut tx = state.db.begin().await?;
     let (play_count, game_id, bundle): (i64, Uuid, Option<Uuid>) = sqlx::query_as(
         "UPDATE games SET play_count = play_count + 1
-         WHERE slug = $1 AND status = 'published' RETURNING play_count, id, bundle_id",
+         WHERE slug = $1 AND status = 'published' AND kind <> 'windows_exe' RETURNING play_count, id, bundle_id",
     )
     .bind(&slug)
     .fetch_optional(&mut *tx)
@@ -1364,7 +1466,7 @@ pub async fn serve_play_file(
         sanitize_rel_path(&rel_path).ok_or_else(|| AppError::bad_request("invalid asset path"))?;
     let (game_id, bundle_id): (Uuid, Uuid) = sqlx::query_as(
         "SELECT id, bundle_id FROM games
-         WHERE (bundle_id = $1 OR (id = $1 AND $2)) AND status = 'published'",
+         WHERE (bundle_id = $1 OR (id = $1 AND $2)) AND status = 'published' AND kind <> 'windows_exe'",
     )
     .bind(id)
     .bind(version.is_none())
@@ -1570,6 +1672,141 @@ mod tests {
     use zip::{ZipWriter, write::SimpleFileOptions};
 
     use super::*;
+
+    fn exe_sample() -> Vec<u8> {
+        let mut data = vec![0; 512];
+        data[..2].copy_from_slice(b"MZ");
+        data[60] = 64;
+        data[64..68].copy_from_slice(b"PE\0\0");
+        data[68..70].copy_from_slice(&0x8664u16.to_le_bytes());
+        data[70] = 1;
+        data[84] = 240;
+        data[86] = 2;
+        data[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
+        data[156] = 3;
+        data
+    }
+
+    #[test]
+    fn invalid_native_files_never_become_bundles() {
+        let tmp = tempdir().unwrap();
+        for bad in [0, 60, 64, 70, 86, 88, 156] {
+            let mut data = exe_sample();
+            data[bad] = 0;
+            let mut file = tempfile::tempfile().unwrap();
+            file.write_all(&data).unwrap();
+            let dest = tmp.path().join("invalid");
+            assert!(
+                store_game_bundle(
+                    GameUpload::Exe {
+                        file,
+                        bytes: data.len() as u64
+                    },
+                    &dest
+                )
+                .is_err()
+            );
+            assert!(!dest.exists());
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a local PostgreSQL DATABASE_URL"]
+    async fn native_games_require_login_are_pinned_and_never_play_inline(db: PgPool) {
+        use poem::{
+            Endpoint, EndpointExt, Route, get, http::Method, middleware::CookieJarManager, post,
+        };
+        use sha2::{Digest, Sha256};
+        use std::sync::Arc;
+        let tmp = tempdir().unwrap();
+        let state = AppState {
+            db: db.clone(),
+            http: reqwest::Client::new(),
+            github_games: Arc::new(crate::github_games::GithubGames::new().unwrap()),
+            cfg: Arc::new(crate::state::AppConfig {
+                data_dir: tmp.path().to_owned(),
+                frontend_dir: Default::default(),
+                docs_dir: Default::default(),
+                cookie_secure: false,
+            }),
+        };
+        fs::create_dir_all(state.games_dir()).unwrap();
+        let author = Uuid::new_v4();
+        sqlx::query("INSERT INTO users (id,username,display_name,password_hash) VALUES ($1,'creator','creator','')").bind(author).execute(&db).await.unwrap();
+        let session = crate::auth::new_session(&state, &db, author).await.unwrap();
+        let cookie = format!("{}={}", session.name(), session.value_str());
+        let app = Route::new()
+            .at("/upload", post(upload_game))
+            .at("/native/:id/:sha", get(download_exe))
+            .at("/play-files/:id/*path", get(serve_play_file))
+            .with(CookieJarManager::new())
+            .data(state);
+        let data = exe_sample();
+        let hash = hex::encode(Sha256::digest(&data));
+        let mut body=b"--gh\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nEcho\r\n--gh\r\nContent-Disposition: form-data; name=\"game_file\"; filename=\"echo.EXE\"\r\nContent-Type: application/octet-stream\r\n\r\n".to_vec();
+        body.extend_from_slice(&data);
+        body.extend_from_slice(b"\r\n--gh--\r\n");
+        let upload = app
+            .get_response(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/upload".parse().unwrap())
+                    .header("cookie", &cookie)
+                    .header("content-type", "multipart/form-data; boundary=gh")
+                    .body(body),
+            )
+            .await;
+        assert_eq!(upload.status(), StatusCode::OK);
+        let game = upload
+            .into_body()
+            .into_json::<serde_json::Value>()
+            .await
+            .unwrap();
+        assert_eq!(game["kind"], "windows_exe");
+        assert_eq!(game["entry_file"], format!("{hash}.exe"));
+        assert!(game["play_url"].is_null());
+        let id = game["id"].as_str().unwrap();
+        let path = format!("/native/{id}/{hash}");
+        let get = |url: &str, auth: bool| {
+            let mut req = Request::builder().uri(url.parse().unwrap());
+            if auth {
+                req = req.header("cookie", &cookie);
+            }
+            app.get_response(req.finish())
+        };
+        assert_eq!(get(&path, false).await.status(), StatusCode::UNAUTHORIZED);
+        let res = get(&path, true).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()[header::CONTENT_TYPE],
+            "application/octet-stream"
+        );
+        assert!(
+            res.headers()[header::CONTENT_DISPOSITION]
+                .to_str()
+                .unwrap()
+                .starts_with("attachment;")
+        );
+        assert_eq!(res.into_body().into_vec().await.unwrap(), data);
+        assert_eq!(
+            get(&format!("/play-files/{id}/{hash}.exe"), true)
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get(&format!("/native/{id}/{}", "0".repeat(64)), true)
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        sqlx::query("UPDATE games SET status='draft' WHERE id=$1")
+            .bind(Uuid::parse_str(id).unwrap())
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(get(&path, true).await.status(), StatusCode::NOT_FOUND);
+    }
 
     fn build_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut buf = Cursor::new(Vec::new());
