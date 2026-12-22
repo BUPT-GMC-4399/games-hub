@@ -19,8 +19,22 @@ export function avatarUrl(id: string, version: string | null): string | undefine
   return version ? `/api/avatars/${id}?v=${version}` : undefined;
 }
 
+// Native-only GitHub handoff. Browser sign-in keeps /api/auth/github/start.
+// The desktop application, never a web page, posts the verifier to /exchange.
+export interface DesktopGitHubStart {
+  port: number;
+  state: string;
+  code_challenge: string;
+}
+
+export interface DesktopCodeExchange {
+  code: string;
+  code_verifier: string;
+}
+
 export interface PublicAuthConfig {
   github_enabled: boolean;
+  desktop_github_enabled: boolean;
   github_allow_registration: boolean;
   github_allowed_org: string;
 }

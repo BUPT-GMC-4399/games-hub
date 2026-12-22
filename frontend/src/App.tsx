@@ -43,6 +43,7 @@ function decodeRouteSegment(segment: string): string {
 
 const DEFAULT_AUTH_CONFIG: PublicAuthConfig = {
   github_enabled: false,
+  desktop_github_enabled: false,
   github_allow_registration: true,
   github_allowed_org: '',
 };
