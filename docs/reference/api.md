@@ -52,6 +52,7 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `GET` / `DELETE` | `/api/my-games/:id` | 会话 Cookie（作者） | 按 UUID 查看或删除自己的作品（含草稿） |
 | `PATCH` | `/api/my-games/:id` | 会话 Cookie 或 MCP 令牌（作者） | 按 UUID 更新作品资料或包体（`multipart/form-data`） |
 | `GET` | `/api/my-games/:id/cover/:file` | 是（作者） | 获取自己草稿作品的私有封面图 |
+| `GET` | `/api/native/:id/:sha256` | 是 | 下载已发布的独立 Windows 游戏或网页游戏的 Windows 附件，指纹不带扩展名 |
 
 ## 玩家数据
 
@@ -136,6 +137,10 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `GET` | `/docs` · `/docs/*path` | 纯静态文档站（`/docs` 自动重定向到 `/docs/`，支持干净路径与静态 404 页） |
 | `GET` | `/` · `/*path` | React 单页应用（SPA）静态资源与回退路由 |
 
-游戏列表和详情中的 `play_url` 指向具体包体和运行时版本，当前目录格式为 `/play-files/r3-<bundle_id>/`，原有 `r2-`、`r1-` 和 `v-` 版本地址仍可访问。请使用返回的完整地址，游戏内用相对路径加载资源。分享游戏时请使用 `/play/:slug`。
+网页游戏的 `play_url` 指向具体包体和运行时版本。请使用返回的完整地址，游戏内用相对路径加载资源。分享游戏时请使用 `/play/:slug`。
+
+创建或编辑作品时，使用 `multipart/form-data` 的 `game_file` 上传主文件。网页游戏可用 `windows_file` 同时上传或单独替换 EXE。省略该字段保留现有附件，传 `remove_windows=true` 移除附件。没有网页包时只传 EXE 会创建独立 Windows 游戏。
+
+附带 EXE 的网页作品保留 `single_html` 或 `zip_bundle` 类型，另返回 `windows_entry_file`（小写 SHA-256 加 `.exe`）和 `windows_size_bytes`。独立 Windows 作品使用 `kind=windows_exe`、`entry_file` 和 `file_size_bytes`，没有网页试玩地址。按 `kind=windows_exe` 筛选时包含这两种可下载作品。
 
 已发布的版本资源和公开封面可缓存一年。作品撤回后，已缓存的副本仍可能被读取。兼容旧作品 ID 的可变地址和作者私有封面使用 `no-store`。客户端支持 gzip 时，服务端会压缩传输至少 1 KiB 的文本、JSON、XML、SVG 和 WebAssembly 文件。

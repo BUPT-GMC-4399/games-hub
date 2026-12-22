@@ -85,6 +85,12 @@ pub struct GameItem {
     pub status: GameStatus,
     #[serde(skip)]
     pub bundle_id: Option<Uuid>,
+    #[serde(skip)]
+    pub windows_bundle_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_entry_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_size_bytes: Option<i64>,
     pub file_size_bytes: i64,
     pub play_count: i64,
     pub like_count: i64,
@@ -432,7 +438,10 @@ pub async fn download_exe(
     let name = format!("{sha}.exe");
     let (bundle, size): (Uuid, i64) = sqlx::query_as(
         "SELECT bundle_id, file_size_bytes FROM games
-        WHERE id = $1 AND status = 'published' AND kind = 'windows_exe' AND entry_file = $2",
+        WHERE id = $1 AND status = 'published' AND kind = 'windows_exe' AND entry_file = $2
+        UNION ALL
+        SELECT windows_bundle_id, windows_size_bytes FROM games
+        WHERE id = $1 AND status = 'published' AND windows_entry_file = $2",
     )
     .bind(id)
     .bind(&name)
@@ -709,8 +718,10 @@ pub(crate) async fn query_games(
                     .push(")");
             }
         }
-        if let Some(ref kind) = query.kind
-            && matches!(kind.as_str(), "single_html" | "zip_bundle" | "windows_exe")
+        if query.kind.as_deref() == Some("windows_exe") {
+            qb.push(" AND (g.kind = 'windows_exe' OR g.windows_bundle_id IS NOT NULL)");
+        } else if let Some(ref kind) = query.kind
+            && matches!(kind.as_str(), "single_html" | "zip_bundle")
         {
             qb.push(" AND g.kind = ").push_bind(kind.clone());
         }
@@ -751,6 +762,7 @@ pub(crate) async fn query_games(
     let mut qb = QueryBuilder::<Postgres>::new(
         "SELECT
             g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags,
+            g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
@@ -832,6 +844,7 @@ async fn fetch_game_detail(
     let sql = format!(
         "SELECT
             g.id, g.slug, g.title, g.summary, g.description, g.kind, g.category, g.tags,
+            g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
@@ -949,6 +962,8 @@ pub(crate) struct ParsedGameForm {
     pub category: Option<String>,
     pub tags: Option<String>,
     pub game_file: Option<GameUpload>,
+    pub windows_file: Option<GameUpload>,
+    pub remove_windows: bool,
     pub cover_file: Option<(String, Vec<u8>)>,
 }
 
@@ -1044,6 +1059,19 @@ async fn parse_game_multipart(
             "description" => form.description = Some(field.text().await.unwrap_or_default()),
             "category" => form.category = Some(field.text().await.unwrap_or_default()),
             "tags" => form.tags = Some(field.text().await.unwrap_or_default()),
+            "remove_windows" => {
+                form.remove_windows = matches!(field.text().await.as_deref(), Ok("true"));
+            }
+            "windows_file" => {
+                let filename = field.file_name().unwrap_or_default();
+                if !filename.is_empty() {
+                    if game_extension(filename) != "exe" || form.windows_file.is_some() {
+                        return Err(AppError::bad_request("请仅上传一个 Windows EXE 附件"));
+                    }
+                    form.windows_file =
+                        Some(read_binary_upload(field, state.games_dir(), true).await?);
+                }
+            }
             "game_file" => {
                 let filename = field.file_name().unwrap_or("index.html");
                 if !filename.is_empty() {
@@ -1143,7 +1171,7 @@ pub(crate) async fn save_game(
     state: &AppState,
     author_id: Uuid,
     key: Option<GameKey<'_>>,
-    form: ParsedGameForm,
+    mut form: ParsedGameForm,
 ) -> AppResult<GameDetail> {
     let started = Instant::now();
     let mut tx = state.db.begin().await?;
@@ -1206,10 +1234,29 @@ pub(crate) async fn save_game(
         .or_else(|| previous.map(|game| game.status))
         .unwrap_or(GameStatus::Published);
     let previous_bundle = previous.and_then(|game| game.bundle_id);
+    let previous_windows = previous.and_then(|game| game.windows_bundle_id);
+    if form.remove_windows && form.windows_file.is_some() {
+        return Err(AppError::bad_request("不能同时上传和移除 Windows 附件"));
+    }
+    // A Windows-only submission remains a regular native game, including on drafts.
+    if form.game_file.is_none()
+        && form.windows_file.is_some()
+        && (previous_bundle.is_none()
+            || previous.is_some_and(|g| g.kind.as_deref() == Some("windows_exe")))
+    {
+        form.game_file = form.windows_file.take();
+    }
+    if matches!(form.game_file, Some(GameUpload::Exe { .. }))
+        && (form.windows_file.is_some() || (previous_windows.is_some() && !form.remove_windows))
+    {
+        return Err(AppError::bad_request(
+            "发布独立 EXE 时请先移除网页版的 Windows 附件",
+        ));
+    }
     let previous_cover = previous.and_then(|game| game.cover_file.as_deref());
     if status == GameStatus::Published && previous_bundle.is_none() && form.game_file.is_none() {
         return Err(AppError::bad_request(
-            "please upload an .html or .zip game file before publishing",
+            "发布前请上传 HTML、ZIP 或 Windows EXE",
         ));
     }
 
@@ -1233,7 +1280,7 @@ pub(crate) async fn save_game(
     }
     let remove_cover = form.remove_cover;
     let file_state = state.clone();
-    let (new_bundle, new_cover) = tokio::task::spawn_blocking(move || {
+    let (new_bundle, new_cover, new_windows) = tokio::task::spawn_blocking(move || {
         let cover = form
             .cover_file
             .map(|(name, bytes)| store_cover_image(&name, &bytes, &file_state.covers_dir(), id))
@@ -1246,9 +1293,26 @@ pub(crate) async fn save_game(
                 store_game_bundle(upload, &dest).map(|bundle| (bundle_id, bundle))
             })
             .transpose();
-        match bundle {
-            Ok(bundle) => Ok((bundle, cover)),
+        let stored = bundle.and_then(|primary| {
+            let windows = form
+                .windows_file
+                .map(|upload| {
+                    let id = Uuid::new_v4();
+                    let dest = file_state.games_dir().join(id.to_string());
+                    store_game_bundle(upload, &dest).map(|bundle| (id, bundle))
+                })
+                .transpose()?;
+            Ok((primary, windows))
+        });
+        match stored {
+            Ok((primary, windows)) => Ok((primary, cover, windows)),
             Err(err) => {
+                if let Some(id) = next_bundle {
+                    log_cleanup(
+                        fs::remove_dir_all(file_state.games_dir().join(id.to_string())),
+                        "unpublished game bundle",
+                    );
+                }
                 if let Some(file) = &cover {
                     log_cleanup(fs::remove_file(file_state.covers_dir().join(file)), file);
                 }
@@ -1260,6 +1324,19 @@ pub(crate) async fn save_game(
     .map_err(AppError::internal)??;
 
     let bundle_id = new_bundle.as_ref().map(|(id, _)| *id).or(previous_bundle);
+    let (windows_id, windows_entry, windows_size) = match (&new_windows, previous) {
+        (Some((id, bundle)), _) => (
+            Some(*id),
+            Some(bundle.entry_file.as_str()),
+            Some(bundle.file_size_bytes),
+        ),
+        (None, Some(old)) if !form.remove_windows => (
+            old.windows_bundle_id,
+            old.windows_entry_file.as_deref(),
+            old.windows_size_bytes,
+        ),
+        _ => (None, None, None),
+    };
     let (kind, entry_file, size) = match new_bundle.as_ref() {
         Some((_, bundle)) => (
             Some(bundle.kind.as_str()),
@@ -1279,12 +1356,15 @@ pub(crate) async fn save_game(
         .or(if remove_cover { None } else { previous_cover });
     let write = sqlx::query(
         "INSERT INTO games (id, slug, author_id, title, summary, description, kind, category,
-                            tags, cover_file, entry_file, file_size_bytes, status, bundle_id, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, clock_timestamp())
+                            tags, cover_file, entry_file, file_size_bytes, status, bundle_id,
+                            windows_bundle_id, windows_entry_file, windows_size_bytes, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, clock_timestamp())
          ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title,
              summary = EXCLUDED.summary, description = EXCLUDED.description, kind = EXCLUDED.kind,
              category = EXCLUDED.category, tags = EXCLUDED.tags, cover_file = EXCLUDED.cover_file,
              entry_file = EXCLUDED.entry_file, file_size_bytes = EXCLUDED.file_size_bytes,
+             windows_bundle_id = EXCLUDED.windows_bundle_id, windows_entry_file = EXCLUDED.windows_entry_file,
+             windows_size_bytes = EXCLUDED.windows_size_bytes,
              status = EXCLUDED.status, bundle_id = EXCLUDED.bundle_id, updated_at = EXCLUDED.updated_at",
     )
     .bind(id)
@@ -1301,6 +1381,9 @@ pub(crate) async fn save_game(
     .bind(size)
     .bind(status)
     .bind(bundle_id)
+    .bind(windows_id)
+    .bind(windows_entry)
+    .bind(windows_size)
     .execute(&mut *tx)
     .await;
 
@@ -1321,6 +1404,7 @@ pub(crate) async fn save_game(
         Err(err) => {
             drop(tx);
             cleanup_game_files(state, new_bundle.map(|(id, _)| id), new_cover.as_deref()).await;
+            cleanup_game_files(state, new_windows.map(|(id, _)| id), None).await;
             return Err(err);
         }
     };
@@ -1329,6 +1413,12 @@ pub(crate) async fn save_game(
     let retired_bundle = previous_bundle.filter(|id| !kept_previous && Some(*id) != bundle_id);
     let retired_cover = previous_cover.filter(|file| Some(*file) != cover_file);
     cleanup_game_files(state, retired_bundle, retired_cover).await;
+    cleanup_game_files(
+        state,
+        previous_windows.filter(|id| Some(*id) != windows_id),
+        None,
+    )
+    .await;
     tracing::info!(event = "game_saved", game_id = %id, ?status, bundle_replaced = new_bundle.is_some(), elapsed_ms = started.elapsed().as_millis());
     Ok(saved)
 }
@@ -1394,6 +1484,7 @@ async fn delete_owned_game(
         .await?;
     tx.commit().await?;
     cleanup_game_files(state, game.item.bundle_id, game.item.cover_file.as_deref()).await;
+    cleanup_game_files(state, game.item.windows_bundle_id, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

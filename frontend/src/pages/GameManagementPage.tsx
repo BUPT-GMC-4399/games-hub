@@ -282,6 +282,10 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [removeCover, setRemoveCover] = useState(false);
+  const [removeWindows, setRemoveWindows] = useState(false);
+  const [selectedMain, setSelectedMain] = useState<File>();
+  const windowsInput = useRef<HTMLInputElement>(null);
+  const nativeOnly = selectedMain ? /\.exe$/i.test(selectedMain.name) : game?.kind === 'windows_exe';
   const [dragActive, setDragActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<GameSaveProgress | null>(null);
@@ -311,11 +315,16 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
     event.preventDefault();
     if (busy) return;
     const data = new FormData(event.currentTarget);
-    for (const field of ['game_file', 'cover_file']) {
+    for (const field of ['game_file', 'windows_file', 'cover_file']) {
       const file = data.get(field);
       if (file instanceof File && !file.name) data.delete(field);
     }
     if (removeCover) data.set('remove_cover', 'true');
+    if (removeWindows) data.set('remove_windows', 'true');
+    if (status === 'published' && !game?.kind && !data.has('game_file') && !data.has('windows_file')) {
+      setError('发布前请上传网页游戏或独立 Windows EXE。');
+      return;
+    }
 
     setBusy(true);
     setError('');
@@ -426,6 +435,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                 const selection = new DataTransfer();
                 selection.items.add(file);
                 gameInput.current.files = selection.files;
+                setSelectedMain(file);
                 suggestTitle(file);
               }}
             >
@@ -435,11 +445,26 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                   当前为 {game.kind === 'windows_exe' ? 'Windows EXE' : game.kind === 'zip_bundle' ? 'ZIP 工程包' : 'HTML 文件'} · {formatBytes(game.file_size_bytes)}
                 </span>
               )}
-              <input ref={gameInput} type="file" name="game_file" accept=".html,.htm,.zip,.exe" required={status === 'published' && !game?.kind} aria-describedby="game-file-hint" className={fileClass} onChange={(e) => suggestTitle(e.target.files?.[0])} />
+              <input ref={gameInput} type="file" name="game_file" accept=".html,.htm,.zip,.exe" aria-describedby="game-file-hint" className={fileClass}
+                onChange={e => { setSelectedMain(e.target.files?.[0]); suggestTitle(e.target.files?.[0]); }} />
               <span id="game-file-hint" className={hintClass}>
                 选择或拖入文件。HTML 最大 {GAME_UPLOAD_LIMITS_MIB.html} MiB，ZIP 和独立 EXE 最大 {GAME_UPLOAD_LIMITS_MIB.zip} MiB。EXE 需自带运行资源，发布后登录可下载。
               </span>
             </label>
+            {!nativeOnly && <label className={labelClass}>
+              Windows 版下载（可选）
+              {game?.windows_size_bytes && <span className={hintClass}>当前 EXE · {formatBytes(game.windows_size_bytes)} · 选择新文件可替换</span>}
+              <input ref={windowsInput} name="windows_file" type="file" accept=".exe" className={fileClass}
+                disabled={removeWindows} onChange={e => suggestTitle(e.target.files?.[0])} />
+              <span className={hintClass}>同一作品页可同时试玩网页版和下载 EXE。最大 {GAME_UPLOAD_LIMITS_MIB.exe} MiB，仅提供 EXE 时发布为独立 Windows 游戏。</span>
+            </label>}
+            {game?.windows_entry_file && <label className="flex items-center gap-2 text-sm text-slate-300">
+              <input type="checkbox" checked={removeWindows} onChange={e => {
+                setRemoveWindows(e.target.checked);
+                if (windowsInput.current) windowsInput.current.value = '';
+              }} />
+              保存时移除 Windows 附件
+            </label>}
           </section>
 
           <section aria-labelledby="game-cover" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
