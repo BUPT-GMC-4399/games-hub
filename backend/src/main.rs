@@ -1,5 +1,6 @@
 mod auth;
 mod avatar;
+mod desktop_auth;
 mod error;
 mod feedback;
 mod games;
@@ -341,6 +342,8 @@ async fn main() -> Result<()> {
         .at("/api/dashboard/feedback", get(feedback::inbox))
         .at("/api/dashboard/feedback/:id/screenshot", get(feedback::screenshot))
         .at("/api/feedback/:game_id", post(feedback::submit).with(SizeLimit::new(feedback::MAX_REQUEST_BYTES)))
+        .at("/api/auth/desktop/github/start", get(oauth::desktop_start))
+        .at("/api/auth/desktop/exchange", post(desktop_auth::exchange).with(SizeLimit::new(2048)))
         .at("/api/auth/github/start", get(oauth::github_start))
         .at("/api/auth/github/callback", get(oauth::github_callback))
         .at("/api/auth/github/link", post(oauth::github_link))
@@ -423,6 +426,7 @@ async fn main() -> Result<()> {
             .await
         })
         .data(state)
+        .data(Arc::new(desktop_auth::Codes::default()))
         .data(Arc::new(runtime::Tickets::default()))
         .data(Arc::new(multiplayer::Multiplayer::new()));
 

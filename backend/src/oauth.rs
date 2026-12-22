@@ -1,3 +1,4 @@
+use crate::desktop_auth::{Codes, Start};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use poem::{
@@ -12,6 +13,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::FromRow;
+use std::sync::Arc;
 use url::Url;
 use uuid::Uuid;
 
@@ -41,6 +43,7 @@ struct SiteSettingsRow {
 #[derive(Debug, Serialize)]
 pub struct PublicAuthConfig {
     pub github_enabled: bool,
+    pub desktop_github_enabled: bool,
     pub github_allow_registration: bool,
     pub github_allowed_org: String,
 }
@@ -211,6 +214,7 @@ pub async fn public_auth_config(Data(state): Data<&AppState>) -> AppResult<Json<
     let ready = settings_ready(&s);
     Ok(Json(PublicAuthConfig {
         github_enabled: ready,
+        desktop_github_enabled: ready,
         github_allow_registration: s.github_allow_registration,
         github_allowed_org: s.github_allowed_org,
     }))
@@ -390,6 +394,8 @@ pub async fn update_user_role(
 enum GithubFlow {
     #[default]
     Login,
+    #[serde(skip)]
+    Desktop,
     Link,
     Password,
 }
@@ -398,6 +404,7 @@ impl GithubFlow {
     fn name(self) -> &'static str {
         match self {
             Self::Login => "login",
+            Self::Desktop => "desktop",
             Self::Link => "link",
             Self::Password => "password",
         }
@@ -405,7 +412,7 @@ impl GithubFlow {
 
     fn return_path(self) -> &'static str {
         match self {
-            Self::Login => "/",
+            Self::Login | Self::Desktop => "/",
             Self::Link | Self::Password => "/settings",
         }
     }
@@ -432,6 +439,33 @@ fn callback_url(settings: &SiteSettingsRow, req: &Request) -> String {
 }
 
 #[handler]
+pub async fn desktop_start(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    req: &Request,
+    Query(start): Query<Start>,
+) -> AppResult<Response> {
+    start.validate()?;
+    let settings = load_settings(state).await?;
+    if !settings_ready(&settings) {
+        return Ok(start.failed("unavailable"));
+    }
+    let authorize = github_authorization(
+        state,
+        jar,
+        req,
+        &settings,
+        GithubFlow::Desktop,
+        &start.pack(),
+    );
+    let mut response = redirect_to(authorize.as_str());
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    Ok(response)
+}
+
+#[handler]
 pub async fn github_start(
     Data(state): Data<&AppState>,
     jar: &CookieJar,
@@ -449,6 +483,7 @@ pub async fn github_start(
     }
     let initiating_session = match flow {
         GithubFlow::Login => String::new(),
+        GithubFlow::Desktop => return Err(AppError::bad_request("请使用桌面登录入口")),
         GithubFlow::Link => {
             return Err(AppError::bad_request("请在个人配置中确认密码后绑定 GitHub"));
         }
@@ -563,6 +598,7 @@ fn github_authorization(
 #[handler]
 pub async fn github_callback(
     Data(state): Data<&AppState>,
+    Data(codes): Data<&Arc<Codes>>,
     jar: &CookieJar,
     req: &Request,
     Query(query): Query<GithubCallbackQuery>,
@@ -584,12 +620,31 @@ pub async fn github_callback(
     let expected_state = values.next().filter(|s| !s.is_empty());
     let verifier = values.next();
     let flow = match values.next() {
+        Some("desktop") => GithubFlow::Desktop,
         Some("link") => GithubFlow::Link,
         Some("password") => GithubFlow::Password,
         _ => GithubFlow::Login,
     };
     let session = values.next().filter(|s| !s.is_empty());
-    let failure = |err: &str| redirect_with_query(flow.return_path(), "auth_error", err);
+    let desktop = if matches!(flow, GithubFlow::Desktop) {
+        let Some(start) = session.and_then(Start::unpack) else {
+            return redirect_with_query("/", "auth_error", "桌面登录参数已过期，请重试");
+        };
+        if expected_state.is_none() || expected_state != query.state.as_deref() {
+            return redirect_with_query("/", "auth_error", "GitHub 授权校验失败，请重试");
+        }
+        Some(start)
+    } else {
+        None
+    };
+    let failure = |err: &str| match &desktop {
+        Some(start) => start.failed(if query.error.is_some() {
+            "access_denied"
+        } else {
+            "authorization_failed"
+        }),
+        None => redirect_with_query(flow.return_path(), "auth_error", err),
+    };
     if query.error.is_some() {
         return failure("GitHub 授权取消或失败");
     }
@@ -604,7 +659,7 @@ pub async fn github_callback(
 
     let result: AppResult<Response> = async {
         let current = match flow {
-            GithubFlow::Login => None,
+            GithubFlow::Login | GithubFlow::Desktop => None,
             GithubFlow::Link | GithubFlow::Password => {
                 let current_hash = session_hash(jar)?;
                 if session != Some(current_hash.as_str()) {
@@ -662,7 +717,10 @@ pub async fn github_callback(
                 tracing::info!(event = "github_password_verified");
                 Ok(redirect_with_query("/settings", "auth_ok", "GitHub 验证成功，请设置新密码"))
             }
-            (GithubFlow::Login, None) => github_login(state, jar, settings, gh_user).await,
+            (GithubFlow::Login | GithubFlow::Desktop, None) => {
+                let handoff = desktop.as_ref().map(|start| (codes.as_ref(), start));
+                github_login(state, jar, settings, gh_user, handoff).await
+            },
             _ => Err(AppError::forbidden("GitHub 授权状态已变更")),
         }
     }.await;
@@ -768,6 +826,7 @@ async fn github_login(
     jar: &CookieJar,
     settings: SiteSettingsRow,
     gh_user: GithubUserResp,
+    desktop: Option<(&Codes, &Start)>,
 ) -> AppResult<Response> {
     if let Some(user_id) = sqlx::query_scalar::<_, Uuid>(
         "UPDATE users SET github_login = $1 WHERE github_id = $2 RETURNING id",
@@ -777,12 +836,18 @@ async fn github_login(
     .fetch_optional(&state.db)
     .await?
     {
+        if let Some((codes, start)) = desktop {
+            return codes.issue(start, user_id, gh_user.id);
+        }
         create_session(state, jar, user_id).await?;
         return Ok(redirect_to("/"));
     }
 
     // Quick registration via GitHub
     if !settings.github_allow_registration {
+        if let Some((_, start)) = desktop {
+            return Ok(start.failed("registration_disabled"));
+        }
         return Ok(redirect_with_query(
             "/",
             "auth_error",
@@ -829,6 +894,10 @@ async fn github_login(
     .execute(&mut *tx)
     .await?;
 
+    if let Some((codes, start)) = desktop {
+        tx.commit().await?;
+        return codes.issue(start, user_id, gh_user.id);
+    }
     let cookie = new_session(state, &mut *tx, user_id).await?;
     tx.commit().await?;
     jar.add(cookie);
