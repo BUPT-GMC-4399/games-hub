@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { api, avatarUrl, type AdminSettings, type UserPublic } from '../api';
 import { Avatar } from '../components/Navbar';
+import { OrgVerifiedBadge } from '../components/OrgVerifiedBadge';
 
 interface AdminPageProps {
   user: UserPublic | null;
@@ -461,6 +462,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
                         >
                           {u.display_name}
                         </button>
+                        {u.can_access_private_space && <OrgVerifiedBadge size="sm" />}
                         <span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${u.is_admin ? 'bg-amber-500/20 text-amber-200' : 'bg-slate-700/60 text-slate-200'}`}>
                           {u.is_admin ? '管理员' : '普通用户'}
                         </span>

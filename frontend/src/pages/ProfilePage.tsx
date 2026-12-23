@@ -4,6 +4,7 @@ import { api, avatarUrl, type GameCardItem, type ProfileData, type UserPublic } 
 import { GitHubIcon } from '../components/AuthModal';
 import { GameCard } from '../components/GameCard';
 import { Avatar } from '../components/Navbar';
+import { OrgVerifiedBadge } from '../components/OrgVerifiedBadge';
 
 interface ProfilePageProps {
   username: string;
@@ -122,6 +123,7 @@ export function ProfilePage({
                 <h1 className="font-heading text-2xl font-bold text-white">
                   {profile.user.display_name}
                 </h1>
+                {profile.user.can_access_private_space && <OrgVerifiedBadge size="md" />}
                 {profile.user.is_admin && (
                   <span className="rounded-full border border-amber-400/35 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
                     管理员

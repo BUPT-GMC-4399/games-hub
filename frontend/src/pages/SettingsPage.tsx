@@ -3,6 +3,7 @@ import { ArrowLeft, ImagePlus, KeyRound } from 'lucide-react';
 import { api, avatarUrl, type McpToken, type PasswordStatus, type PublicAuthConfig, type UserPublic } from '../api';
 import { GitHubIcon } from '../components/AuthModal';
 import { Avatar } from '../components/Navbar';
+import { OrgVerifiedBadge } from '../components/OrgVerifiedBadge';
 
 interface SettingsPageProps {
   user: UserPublic;
@@ -84,7 +85,10 @@ function ProfileSettings({ user, onUserUpdated }: Pick<SettingsPageProps, 'user'
       <div className="my-5 flex flex-wrap items-center gap-3 border-b border-violet-300/12 pb-5 sm:gap-4">
         <Avatar name={user.display_name} hue={user.avatar_hue} src={avatarUrl(user.id, user.avatar_version)} size="lg" />
         <div className="min-w-0">
-          <p className="break-words font-semibold text-white">{user.display_name}</p>
+          <p className="flex items-center gap-1.5 break-words font-semibold text-white">
+            <span>{user.display_name}</span>
+            {user.can_access_private_space && <OrgVerifiedBadge size="sm" />}
+          </p>
           <p className="text-sm text-slate-400">@{user.username}</p>
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
