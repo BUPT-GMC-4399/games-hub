@@ -36,6 +36,7 @@ import { GameRecorder, supportsRecording } from '../components/GameRecorder';
 import { listenForPlayerData, type SharePrompt } from '../playerData';
 import { ShareDialog } from '../components/ShareDialog';
 import { listenForRuntimeEvents } from '../runtime';
+import { listenForAssets } from '../playAssets';
 import {
   lockGameKeyboard,
   shouldBlockBrowserShortcut,
@@ -132,6 +133,12 @@ export function PlayPage({
       if (detail?.play_url !== playUrl) return null;
       return (await playRequest.current)?.runtime_ticket;
     });
+  }, [playUrl, iframeKey, error, accountEpoch]);
+
+  useLayoutEffect(() => {
+    const frame = iframeRef.current;
+    if (!frame || !playUrl || error) return;
+    return listenForAssets(frame, playUrl, () => detailRequest.current);
   }, [playUrl, iframeKey, error, accountEpoch]);
 
   useLayoutEffect(() => {

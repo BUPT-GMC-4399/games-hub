@@ -38,9 +38,16 @@ const MAX_GAME_TAGS: usize = 3;
 const COPY_BUFFER_BYTES: usize = 128 * 1024;
 const IMMUTABLE_ASSET: &str = "public, max-age=31536000, immutable";
 // Bump when the injected script changes. Keep old, immutable raw URLs untouched.
-pub(crate) const RUNTIME_PREFIX: &str = "r4-";
+pub(crate) const RUNTIME_PREFIX: &str = "r5-";
 const RUNTIME_V1: &str = concat!("<script>", include_str!("play-runtime-v2.js"), "</script>");
 const RUNTIME: &str = concat!(
+    "<script>",
+    include_str!("play-runtime.js"),
+    include_str!("play-asset-cache.js"),
+    include_str!("play-diagnostics.js"),
+    "</script>"
+);
+const RUNTIME_V4: &str = concat!(
     "<script>",
     include_str!("play-runtime.js"),
     include_str!("play-diagnostics.js"),
@@ -1701,7 +1708,9 @@ pub async fn serve_play_file(
     req: &Request,
 ) -> AppResult<Response> {
     let (version, runtime, variant_tag) = if let Some(id) = key.strip_prefix(RUNTIME_PREFIX) {
-        (Some(id), Some(RUNTIME), "r4")
+        (Some(id), Some(RUNTIME), "r5")
+    } else if let Some(id) = key.strip_prefix("r4-") {
+        (Some(id), Some(RUNTIME_V4), "r4")
     } else if let Some(id) = key.strip_prefix("r3-") {
         (Some(id), Some(RUNTIME_V3), "r3")
     } else if let Some(id) = key.strip_prefix("r2-") {
@@ -2176,6 +2185,8 @@ mod tests {
         assert!(html.starts_with(&format!("{start}<script>")));
         assert!(html.contains("games-hub:console"));
         assert!(html.contains("games-hub:runtime"));
+        assert!(html.contains("games-hub:asset"));
+        assert!(!RUNTIME_V4.contains("games-hub:asset"));
         assert!(html.ends_with(&body));
 
         let raw = play_response(&path, IMMUTABLE_ASSET, &request, None)
@@ -2284,7 +2295,7 @@ mod tests {
             .unwrap();
         let id = original.item.id;
         let old_url = original.play_url.unwrap();
-        assert!(old_url.starts_with("/play-files/r4-"));
+        assert!(old_url.starts_with("/play-files/r5-"));
         let alias = format!("/play-files/{id}/index.html");
         let previous_version = format!("/play-files/v-{id}/index.html");
         let replacement = Uuid::new_v4();
@@ -2298,7 +2309,15 @@ mod tests {
             .data(state);
         let load =
             |path: &str| app.get_response(Request::builder().uri(path.parse().unwrap()).finish());
-        let v3 = load(&old_url.replace("/r4-", "/r3-"))
+        let v4 = load(&old_url.replace("/r5-", "/r4-"))
+            .await
+            .into_body()
+            .into_string()
+            .await
+            .unwrap();
+        assert!(v4.contains("games-hub:focus"));
+        assert!(!v4.contains("games-hub:asset"));
+        let v3 = load(&old_url.replace("/r5-", "/r3-"))
             .await
             .into_body()
             .into_string()
@@ -2306,7 +2325,7 @@ mod tests {
             .unwrap();
         assert!(v3.contains("foreignObject"));
         assert!(!v3.contains("games-hub:focus"));
-        let v2 = load(&old_url.replace("/r4-", "/r2-"))
+        let v2 = load(&old_url.replace("/r5-", "/r2-"))
             .await
             .into_body()
             .into_string()
@@ -2314,7 +2333,7 @@ mod tests {
             .unwrap();
         assert!(v2.contains("games-hub:runtime"));
         assert!(!v2.contains("foreignObject"));
-        let v1 = load(&old_url.replace("/r4-", "/r1-"))
+        let v1 = load(&old_url.replace("/r5-", "/r1-"))
             .await
             .into_body()
             .into_string()
