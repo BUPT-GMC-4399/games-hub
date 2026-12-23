@@ -8,7 +8,7 @@ Games Hub 托管来自社区创作者的任意 HTML/JS/WASM 游戏代码。为�
 
 ```html
 <iframe
-  src="/play-files/r4-<bundle_id>/<entry_file>"
+  src="/play-files/r5-<bundle_id>/<entry_file>"
   sandbox="allow-scripts allow-pointer-lock allow-forms allow-downloads"
   allow="fullscreen; gamepad"
 ></iframe>
@@ -21,6 +21,14 @@ Games Hub 托管来自社区创作者的任意 HTML/JS/WASM 游戏代码。为�
 - **静态资源跨域头**：`/play-files/*` 响应携带 `Access-Control-Allow-Origin: *`，保证沙盒内的相对资源、`fetch`、ES Modules、WebGL 纹理和 WebAssembly 可以正常加载。
 
 试玩页使用 `play_url` 指向的版本目录。服务器在这个目录的 HTML 响应中插入试玩脚本，保留原始上传文件。主页面只接受当前沙盒发来的指定消息。打开控制台时，游戏沙盒在本地合成画布和 HTML 画面，通过临时消息端口返回 PNG 预览。复杂页面可能只保留主画布，跨域素材可能缺失。提交 Bug 报告时才会上传截图。
+
+## 重复试玩时复用分包
+
+浏览器可能为每次打开的沙盒分配独立缓存。自 r5 起，作品可以用 `fetch('parts/start.bin', { cache: 'force-cache' })` 读取当前版本下的静态分包。主页面核对当前试玩窗口和服务端返回的作品版本后，以无凭据请求读取资源，将响应流传回游戏。下载进度和 `AbortSignal` 仍可用。使用 `cache: 'reload'` 可重新获取该资源。
+
+主页面只处理当前版本目录内的简单 GET 请求。文件类型限于 `.bin`、`.wasm`、`.pck` 和 `.data`，路径段使用英文字母、数字、下划线、连字符和非开头的点。请使用字符串路径，选项仅传 `cache` 和可选的 `signal`。返回的是重建的流式响应，依赖原始响应 URL 或完整响应头时请使用普通 fetch。
+
+浏览器按版本地址管理 HTTP 缓存。更新游戏包会启用新地址。缓存被清理、空间不足或使用隐私窗口时，可能需要重新下载。浏览器不支持流传输时会回退到游戏自己的请求。同步 XHR、带参数的地址、外站请求和玩家数据接口不经过此机制。
 
 ## 第一人称视角、快捷键防护与运行日志
 
