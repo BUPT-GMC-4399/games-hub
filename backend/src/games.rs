@@ -1230,32 +1230,47 @@ async fn parse_game_multipart(
 #[handler]
 pub async fn upload_game(
     Data(state): Data<&AppState>,
+    asset_cache: Option<Data<&std::sync::Arc<crate::asset_cache::AssetCache>>>,
     jar: &CookieJar,
     req: &Request,
     multipart: Multipart,
 ) -> AppResult<Json<GameDetail>> {
     let author_id = game_write_owner(state, jar, req).await?;
     let form = parse_game_multipart(multipart, state).await?;
-    Ok(Json(save_game(state, author_id, None, form).await?))
+    let saved = save_game(state, author_id, None, form).await?;
+    if let Some(Data(ac)) = asset_cache {
+        ac.invalidate_game(saved.item.id);
+        if let Some(cover) = saved.item.cover_file.as_deref() {
+            ac.invalidate_cover(cover);
+        }
+    }
+    Ok(Json(saved))
 }
 
 #[handler]
 pub async fn update_game(
     Data(state): Data<&AppState>,
+    asset_cache: Option<Data<&std::sync::Arc<crate::asset_cache::AssetCache>>>,
     jar: &CookieJar,
     PathParam(slug): PathParam<String>,
     multipart: Multipart,
 ) -> AppResult<Json<GameDetail>> {
     let user = require_user(state, jar).await?;
     let form = parse_game_multipart(multipart, state).await?;
-    Ok(Json(
-        save_game(state, user.id, Some(GameKey::Slug(&slug)), form).await?,
-    ))
+    let saved = save_game(state, user.id, Some(GameKey::Slug(&slug)), form).await?;
+    if let Some(Data(ac)) = asset_cache {
+        ac.invalidate_game(saved.item.id);
+        if let Some(cover) = saved.item.cover_file.as_deref() {
+            ac.invalidate_cover(cover);
+        }
+    }
+    Ok(Json(saved))
 }
 
 #[handler]
 pub async fn update_my_game(
     Data(state): Data<&AppState>,
+    asset_cache: Option<Data<&std::sync::Arc<crate::asset_cache::AssetCache>>>,
     jar: &CookieJar,
     req: &Request,
     PathParam(id): PathParam<Uuid>,
@@ -1263,9 +1278,14 @@ pub async fn update_my_game(
 ) -> AppResult<Json<GameDetail>> {
     let author_id = game_write_owner(state, jar, req).await?;
     let form = parse_game_multipart(multipart, state).await?;
-    Ok(Json(
-        save_game(state, author_id, Some(GameKey::Id(id)), form).await?,
-    ))
+    let saved = save_game(state, author_id, Some(GameKey::Id(id)), form).await?;
+    if let Some(Data(ac)) = asset_cache {
+        ac.invalidate_game(saved.item.id);
+        if let Some(cover) = saved.item.cover_file.as_deref() {
+            ac.invalidate_cover(cover);
+        }
+    }
+    Ok(Json(saved))
 }
 
 async fn game_write_owner(state: &AppState, jar: &CookieJar, req: &Request) -> AppResult<Uuid> {
@@ -1564,25 +1584,40 @@ async fn cleanup_game_files(state: &AppState, bundle: Option<Uuid>, cover: Optio
 #[handler]
 pub async fn delete_game(
     Data(state): Data<&AppState>,
+    asset_cache: Option<Data<&std::sync::Arc<crate::asset_cache::AssetCache>>>,
     jar: &CookieJar,
     PathParam(slug): PathParam<String>,
 ) -> AppResult<StatusCode> {
     let user = require_user(state, jar).await?;
-    delete_owned_game(state, user.id, GameKey::Slug(&slug)).await
+    delete_owned_game(
+        state,
+        asset_cache.as_ref().map(|Data(ac)| ac.as_ref()),
+        user.id,
+        GameKey::Slug(&slug),
+    )
+    .await
 }
 
 #[handler]
 pub async fn delete_my_game(
     Data(state): Data<&AppState>,
+    asset_cache: Option<Data<&std::sync::Arc<crate::asset_cache::AssetCache>>>,
     jar: &CookieJar,
     PathParam(id): PathParam<Uuid>,
 ) -> AppResult<StatusCode> {
     let user = require_user(state, jar).await?;
-    delete_owned_game(state, user.id, GameKey::Id(id)).await
+    delete_owned_game(
+        state,
+        asset_cache.as_ref().map(|Data(ac)| ac.as_ref()),
+        user.id,
+        GameKey::Id(id),
+    )
+    .await
 }
 
 async fn delete_owned_game(
     state: &AppState,
+    asset_cache: Option<&crate::asset_cache::AssetCache>,
     author_id: Uuid,
     key: GameKey<'_>,
 ) -> AppResult<StatusCode> {
@@ -1597,6 +1632,12 @@ async fn delete_owned_game(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    if let Some(ac) = asset_cache {
+        ac.invalidate_game(game.item.id);
+        if let Some(cover) = game.item.cover_file.as_deref() {
+            ac.invalidate_cover(cover);
+        }
+    }
     cleanup_game_files(state, game.item.bundle_id, game.item.cover_file.as_deref()).await;
     cleanup_game_files(state, game.item.windows_bundle_id, None).await;
     Ok(StatusCode::NO_CONTENT)
@@ -1655,33 +1696,52 @@ pub async fn record_play(
 #[handler]
 pub async fn serve_play_file(
     Data(state): Data<&AppState>,
+    asset_cache: Option<Data<&std::sync::Arc<crate::asset_cache::AssetCache>>>,
     PathParam((key, rel_path)): PathParam<(String, String)>,
     req: &Request,
 ) -> AppResult<Response> {
-    let (version, runtime) = if let Some(id) = key.strip_prefix(RUNTIME_PREFIX) {
-        (Some(id), Some(RUNTIME))
+    let (version, runtime, variant_tag) = if let Some(id) = key.strip_prefix(RUNTIME_PREFIX) {
+        (Some(id), Some(RUNTIME), "r4")
     } else if let Some(id) = key.strip_prefix("r3-") {
-        (Some(id), Some(RUNTIME_V3))
+        (Some(id), Some(RUNTIME_V3), "r3")
     } else if let Some(id) = key.strip_prefix("r2-") {
-        (Some(id), Some(RUNTIME_V2))
+        (Some(id), Some(RUNTIME_V2), "r2")
     } else if let Some(id) = key.strip_prefix("r1-") {
-        (Some(id), Some(RUNTIME_V1))
+        (Some(id), Some(RUNTIME_V1), "r1")
     } else {
-        (key.strip_prefix("v-"), None)
+        (key.strip_prefix("v-"), None, "raw")
     };
     let id = Uuid::parse_str(version.unwrap_or(&key))
         .map_err(|_| AppError::bad_request("invalid game file id"))?;
     let safe_rel =
         sanitize_rel_path(&rel_path).ok_or_else(|| AppError::bad_request("invalid asset path"))?;
-    let (game_id, bundle_id): (Uuid, Uuid) = sqlx::query_as(
-        "SELECT id, bundle_id FROM games
-         WHERE (bundle_id = $1 OR (id = $1 AND $2)) AND status = 'published' AND kind <> 'windows_exe'",
-    )
-    .bind(id)
-    .bind(version.is_none())
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::not_found("game file not found"))?;
+    if safe_rel
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.ends_with(".ghub.gz"))
+    {
+        return Err(AppError::not_found("asset not found"));
+    }
+    let allow_legacy = version.is_none();
+    let cache_ref = asset_cache.as_ref().map(|Data(ac)| ac.as_ref());
+    let (game_id, bundle_id) = match cache_ref.and_then(|ac| ac.get_bundle(id, allow_legacy)) {
+        Some(hit) => hit,
+        None => {
+            let resolved: (Uuid, Uuid) = sqlx::query_as(
+                "SELECT id, bundle_id FROM games
+                 WHERE (bundle_id = $1 OR (id = $1 AND $2)) AND status = 'published' AND kind <> 'windows_exe'",
+            )
+            .bind(id)
+            .bind(allow_legacy)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("game file not found"))?;
+            if let Some(ac) = cache_ref {
+                ac.put_bundle(id, allow_legacy, resolved.0, resolved.1);
+            }
+            resolved
+        }
+    };
     let full = state
         .games_dir()
         .join(bundle_id.to_string())
@@ -1693,10 +1753,10 @@ pub async fn serve_play_file(
     } else {
         "no-store"
     };
-    play_response(&full, cache, req, runtime).await
+    play_response_cached(&full, cache, req, runtime, variant_tag, cache_ref).await
 }
 
-fn accepts_gzip(req: &Request) -> bool {
+pub(crate) fn accepts_gzip(req: &Request) -> bool {
     req.headers()
         .get_all(header::ACCEPT_ENCODING)
         .iter()
@@ -1737,17 +1797,32 @@ fn runtime_offset(prefix: &[u8]) -> usize {
     prefix.len() - rest.len()
 }
 
+#[cfg(test)]
 async fn play_response(
     path: &Path,
     cache: &'static str,
     req: &Request,
     runtime: Option<&'static str>,
 ) -> AppResult<Response> {
+    play_response_cached(path, cache, req, runtime, "raw", None).await
+}
+
+async fn play_response_cached(
+    path: &Path,
+    cache: &'static str,
+    req: &Request,
+    runtime: Option<&'static str>,
+    variant_tag: &str,
+    asset_cache: Option<&crate::asset_cache::AssetCache>,
+) -> AppResult<Response> {
     let (mut file, mut len) = open_asset(path).await?;
     let content_type = crate::content_type_for_static(path);
     let mut prefix = Vec::new();
-    if let Some(script) = runtime.filter(|_| content_type.starts_with("text/html")) {
-        (&mut file).take(8192).read_to_end(&mut prefix).await?;
+    let mut skip_source_bytes = 0u64;
+    let is_html_with_runtime = runtime.is_some() && content_type.starts_with("text/html");
+    if let Some(script) = runtime.filter(|_| is_html_with_runtime) {
+        let read_n = (&mut file).take(8192).read_to_end(&mut prefix).await?;
+        skip_source_bytes = read_n as u64;
         let offset = runtime_offset(&prefix);
         prefix.splice(offset..offset, script.bytes());
         len += script.len() as u64;
@@ -1780,19 +1855,51 @@ async fn play_response(
             HeaderValue::from_static("nosniff"),
         )
         .header(header::CACHE_CONTROL, cache);
-    let reader = AsyncReadExt::chain(
-        std::io::Cursor::new(prefix),
-        tokio::io::BufReader::with_capacity(COPY_BUFFER_BYTES, file),
-    );
+
     if compressible {
         response = response.header(header::VARY, "Accept-Encoding");
         if accepts_gzip(req) {
+            if cache == IMMUTABLE_ASSET
+                && let Some(ac) = asset_cache
+            {
+                let effective_tag = if is_html_with_runtime {
+                    variant_tag
+                } else {
+                    "raw"
+                };
+                if let Ok(gz_path) = ac
+                    .ensure_precompressed_gzip(
+                        path,
+                        effective_tag,
+                        prefix.clone(),
+                        skip_source_bytes,
+                    )
+                    .await
+                    && let Ok((gz_file, gz_len)) = open_asset(&gz_path).await
+                {
+                    return Ok(response
+                        .header(header::CONTENT_ENCODING, "gzip")
+                        .header(header::CONTENT_LENGTH, gz_len)
+                        .body(Body::from_async_read(tokio::io::BufReader::with_capacity(
+                            COPY_BUFFER_BYTES,
+                            gz_file,
+                        ))));
+                }
+            }
+            let reader = AsyncReadExt::chain(
+                std::io::Cursor::new(prefix),
+                tokio::io::BufReader::with_capacity(COPY_BUFFER_BYTES, file),
+            );
             let gzip = GzipEncoder::with_quality(reader, Level::Precise(4));
             return Ok(response
                 .header(header::CONTENT_ENCODING, "gzip")
                 .body(Body::from_async_read(gzip)));
         }
     }
+    let reader = AsyncReadExt::chain(
+        std::io::Cursor::new(prefix),
+        tokio::io::BufReader::with_capacity(COPY_BUFFER_BYTES, file),
+    );
     Ok(response
         .header(header::CONTENT_LENGTH, len)
         .body(Body::from_async_read(reader)))
@@ -1801,17 +1908,28 @@ async fn play_response(
 #[handler]
 pub async fn serve_cover(
     Data(state): Data<&AppState>,
+    asset_cache: Option<Data<&std::sync::Arc<crate::asset_cache::AssetCache>>>,
     PathParam(file): PathParam<String>,
 ) -> AppResult<Response> {
     if file.contains('/') || file.contains('\\') || file.contains("..") || file.is_empty() {
         return Err(AppError::bad_request("invalid cover path"));
     }
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM games WHERE cover_file = $1 AND status = 'published')",
-    )
-    .bind(&file)
-    .fetch_one(&state.db)
-    .await?;
+    let cache_ref = asset_cache.as_ref().map(|Data(ac)| ac.as_ref());
+    let exists = match cache_ref.and_then(|ac| ac.get_cover(&file)) {
+        Some(hit) => hit,
+        None => {
+            let found: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM games WHERE cover_file = $1 AND status = 'published')",
+            )
+            .bind(&file)
+            .fetch_one(&state.db)
+            .await?;
+            if let Some(ac) = cache_ref {
+                ac.put_cover(file.clone(), found);
+            }
+            found
+        }
+    };
     if !exists {
         return Err(AppError::not_found("cover not found"));
     }
