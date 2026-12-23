@@ -46,6 +46,7 @@ const DEFAULT_AUTH_CONFIG: PublicAuthConfig = {
   desktop_github_enabled: false,
   github_allow_registration: true,
   github_allowed_org: '',
+  github_private_space_org: '',
 };
 
 function checkedAccount(user: UserPublic) {

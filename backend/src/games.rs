@@ -63,6 +63,45 @@ const ALLOWED_CATEGORIES: &[&str] = &[
     "arcade", "action", "puzzle", "strategy", "rpg", "3d", "rhythm", "casual", "other",
 ];
 
+pub fn default_space_tags() -> Vec<String> {
+    vec!["normal".to_owned()]
+}
+
+pub fn parse_space_tags(raw: &str) -> AppResult<Vec<String>> {
+    let mut has_restricted = false;
+    let mut has_nsfw = false;
+    let mut has_normal = false;
+
+    for token in raw.split([',', '，', ' ', ';']).map(str::trim) {
+        if token.is_empty() {
+            continue;
+        }
+        match token.to_ascii_lowercase().as_str() {
+            "normal" => has_normal = true,
+            "restricted" => has_restricted = true,
+            "nsfw" | "r18" => has_nsfw = true,
+            _ => {
+                return Err(AppError::bad_request(
+                    "无效的空间标签，仅支持 normal、restricted、nsfw",
+                ));
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    if has_restricted {
+        out.push("restricted".to_owned());
+    }
+    if has_nsfw {
+        out.push("nsfw".to_owned());
+    }
+    if out.is_empty() {
+        let _ = has_normal;
+        out.push("normal".to_owned());
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
@@ -80,6 +119,7 @@ pub struct GameItem {
     pub kind: Option<String>,
     pub category: String,
     pub tags: Vec<String>,
+    pub space_tags: Vec<String>,
     pub cover_file: Option<String>,
     pub entry_file: Option<String>,
     pub status: GameStatus,
@@ -178,6 +218,7 @@ struct MyGame {
     title: String,
     status: GameStatus,
     kind: Option<String>,
+    space_tags: Vec<String>,
     #[schemars(with = "String")]
     updated_at: DateTime<Utc>,
     #[serde(skip)]
@@ -197,6 +238,8 @@ pub struct ListGamesQuery {
     pub kind: Option<String>,
     pub category: Option<String>,
     pub tag: Option<String>,
+    pub space: Option<String>,
+    pub space_tag: Option<String>,
     pub author: Option<String>,
     pub sort: Option<String>,
     pub following: Option<bool>,
@@ -430,7 +473,7 @@ pub async fn download_exe(
     jar: &CookieJar,
     PathParam((id, sha)): PathParam<(Uuid, String)>,
 ) -> AppResult<Response> {
-    require_user(state, jar).await?;
+    let user = require_user(state, jar).await?;
     let missing = || AppError::not_found("该版本已下架或更新，请刷新游戏库");
     if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(missing());
@@ -439,12 +482,15 @@ pub async fn download_exe(
     let (bundle, size): (Uuid, i64) = sqlx::query_as(
         "SELECT bundle_id, file_size_bytes FROM games
         WHERE id = $1 AND status = 'published' AND kind = 'windows_exe' AND entry_file = $2
+          AND ($3 OR 'normal' = ANY(space_tags))
         UNION ALL
         SELECT windows_bundle_id, windows_size_bytes FROM games
-        WHERE id = $1 AND status = 'published' AND windows_entry_file = $2",
+        WHERE id = $1 AND status = 'published' AND windows_entry_file = $2
+          AND ($3 OR 'normal' = ANY(space_tags))",
     )
     .bind(id)
     .bind(&name)
+    .bind(user.can_access_private_space)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(missing)?;
@@ -681,8 +727,14 @@ pub async fn list_games(
     jar: &CookieJar,
     Query(query): Query<ListGamesQuery>,
 ) -> AppResult<Json<GamesListResp>> {
-    let viewer_id = current_user_opt(state, jar).await?.map(|user| user.id);
-    query_games(&state.db, query, viewer_id).await.map(Json)
+    let viewer = current_user_opt(state, jar).await?;
+    let viewer_id = viewer.as_ref().map(|user| user.id);
+    let can_access_private_space = viewer
+        .as_ref()
+        .is_some_and(|user| user.can_access_private_space);
+    query_games(&state.db, query, viewer_id, can_access_private_space)
+        .await
+        .map(Json)
 }
 
 /// Lists published games using the catalogue filters and optional viewer context.
@@ -690,6 +742,7 @@ pub(crate) async fn query_games(
     db: &PgPool,
     query: ListGamesQuery,
     viewer_id: Option<Uuid>,
+    can_access_private_space: bool,
 ) -> AppResult<GamesListResp> {
     let limit = query.limit.unwrap_or(24).clamp(1, 60);
     let offset = query.offset.unwrap_or(0).max(0);
@@ -701,8 +754,46 @@ pub(crate) async fn query_games(
         });
     }
 
+    let requested_space = query
+        .space
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("surface")
+        .to_ascii_lowercase();
+    let effective_space = if can_access_private_space {
+        match requested_space.as_str() {
+            "private" => "private",
+            "all" => "all",
+            _ => "surface",
+        }
+    } else {
+        "surface"
+    };
+
     let push_filters = |qb: &mut QueryBuilder<'_, Postgres>| {
         qb.push(" WHERE g.status = 'published'");
+        match effective_space {
+            "private" => {
+                qb.push(" AND NOT ('normal' = ANY(g.space_tags))");
+            }
+            "all" => {}
+            _ => {
+                qb.push(" AND 'normal' = ANY(g.space_tags)");
+            }
+        }
+        if can_access_private_space && let Some(ref st) = query.space_tag {
+            let normalized = st.trim().to_ascii_lowercase();
+            let mapped = if normalized == "r18" {
+                "nsfw"
+            } else {
+                normalized.as_str()
+            };
+            if matches!(mapped, "normal" | "restricted" | "nsfw") {
+                qb.push(" AND ")
+                    .push_bind(mapped.to_owned())
+                    .push(" = ANY(g.space_tags)");
+            }
+        }
         if let Some(ref q) = query.q {
             let trimmed = q.trim();
             if !trimmed.is_empty() {
@@ -761,7 +852,7 @@ pub(crate) async fn query_games(
 
     let mut qb = QueryBuilder::<Postgres>::new(
         "SELECT
-            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags,
+            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags,
             g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
@@ -811,7 +902,7 @@ pub(crate) enum GameKey<'a> {
 }
 
 enum GameAccess {
-    Public,
+    Public { can_access_private_space: bool },
     Owner,
     Edit,
 }
@@ -837,13 +928,18 @@ async fn fetch_game_detail(
         GameKey::Slug(slug) => (None, Some(slug)),
     };
     let visibility = match access {
-        GameAccess::Public => "AND g.status = 'published'",
+        GameAccess::Public {
+            can_access_private_space: true,
+        } => "AND g.status = 'published'",
+        GameAccess::Public {
+            can_access_private_space: false,
+        } => "AND g.status = 'published' AND 'normal' = ANY(g.space_tags)",
         GameAccess::Owner => "AND g.author_id = $3",
         GameAccess::Edit => "AND (g.status = 'published' OR g.author_id = $3) FOR UPDATE OF g",
     };
     let sql = format!(
         "SELECT
-            g.id, g.slug, g.title, g.summary, g.description, g.kind, g.category, g.tags,
+            g.id, g.slug, g.title, g.summary, g.description, g.kind, g.category, g.tags, g.space_tags,
             g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
@@ -888,8 +984,10 @@ pub async fn get_game(
     jar: &CookieJar,
     PathParam(slug): PathParam<String>,
 ) -> AppResult<Json<GameDetail>> {
-    let viewer_id = current_user_opt(state, jar).await?.map(|u| u.id);
-    fetch_public_game(&state.db, &slug, viewer_id)
+    let viewer = current_user_opt(state, jar).await?;
+    let viewer_id = viewer.as_ref().map(|u| u.id);
+    let can_access_private_space = viewer.as_ref().is_some_and(|u| u.can_access_private_space);
+    fetch_public_game(&state.db, &slug, viewer_id, can_access_private_space)
         .await
         .map(Json)
 }
@@ -899,13 +997,16 @@ pub(crate) async fn fetch_public_game(
     db: &PgPool,
     slug: &str,
     viewer_id: Option<Uuid>,
+    can_access_private_space: bool,
 ) -> AppResult<GameDetail> {
     let mut conn = db.acquire().await?;
     fetch_game_detail(
         &mut conn,
         GameKey::Slug(slug),
         viewer_id,
-        GameAccess::Public,
+        GameAccess::Public {
+            can_access_private_space,
+        },
     )
     .await
 }
@@ -921,7 +1022,7 @@ pub async fn list_my_games(
 
 pub(crate) async fn fetch_my_games(db: &PgPool, owner: Uuid) -> AppResult<Vec<MyGameCard>> {
     let games = sqlx::query_as::<_, MyGame>(
-        "SELECT id, slug, title, status, kind, updated_at, cover_file
+        "SELECT id, slug, title, status, kind, space_tags, updated_at, cover_file
          FROM games WHERE author_id = $1 ORDER BY updated_at DESC, id",
     )
     .bind(owner)
@@ -961,6 +1062,7 @@ pub(crate) struct ParsedGameForm {
     pub description: Option<String>,
     pub category: Option<String>,
     pub tags: Option<String>,
+    pub space_tags: Option<String>,
     pub game_file: Option<GameUpload>,
     pub windows_file: Option<GameUpload>,
     pub remove_windows: bool,
@@ -1059,6 +1161,7 @@ async fn parse_game_multipart(
             "description" => form.description = Some(field.text().await.unwrap_or_default()),
             "category" => form.category = Some(field.text().await.unwrap_or_default()),
             "tags" => form.tags = Some(field.text().await.unwrap_or_default()),
+            "space_tags" => form.space_tags = Some(field.text().await.unwrap_or_default()),
             "remove_windows" => {
                 form.remove_windows = matches!(field.text().await.as_deref(), Ok("true"));
             }
@@ -1224,6 +1327,10 @@ pub(crate) async fn save_game(
         Some(raw) => parse_tags(raw, previous_tags)?,
         None => previous_tags.to_vec(),
     };
+    let space_tags = match form.space_tags.as_deref() {
+        Some(raw) => parse_space_tags(raw)?,
+        None => previous.map_or_else(default_space_tags, |game| game.space_tags.clone()),
+    };
     let slug = match form.slug.as_deref().map(str::trim) {
         Some("") if existing.is_none() => make_slug(title),
         Some(slug) => validate_slug(slug)?.to_owned(),
@@ -1356,12 +1463,13 @@ pub(crate) async fn save_game(
         .or(if remove_cover { None } else { previous_cover });
     let write = sqlx::query(
         "INSERT INTO games (id, slug, author_id, title, summary, description, kind, category,
-                            tags, cover_file, entry_file, file_size_bytes, status, bundle_id,
+                            tags, space_tags, cover_file, entry_file, file_size_bytes, status, bundle_id,
                             windows_bundle_id, windows_entry_file, windows_size_bytes, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, clock_timestamp())
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, clock_timestamp())
          ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title,
              summary = EXCLUDED.summary, description = EXCLUDED.description, kind = EXCLUDED.kind,
-             category = EXCLUDED.category, tags = EXCLUDED.tags, cover_file = EXCLUDED.cover_file,
+             category = EXCLUDED.category, tags = EXCLUDED.tags, space_tags = EXCLUDED.space_tags,
+             cover_file = EXCLUDED.cover_file,
              entry_file = EXCLUDED.entry_file, file_size_bytes = EXCLUDED.file_size_bytes,
              windows_bundle_id = EXCLUDED.windows_bundle_id, windows_entry_file = EXCLUDED.windows_entry_file,
              windows_size_bytes = EXCLUDED.windows_size_bytes,
@@ -1376,6 +1484,7 @@ pub(crate) async fn save_game(
     .bind(kind)
     .bind(category)
     .bind(tags)
+    .bind(space_tags)
     .bind(cover_file)
     .bind(entry_file)
     .bind(size)
@@ -1497,12 +1606,16 @@ pub async fn record_play(
     req: &Request,
 ) -> AppResult<Json<PlayResp>> {
     let player = current_user_opt(state, jar).await?;
+    let can_access_private_space = player.as_ref().is_some_and(|u| u.can_access_private_space);
     let mut tx = state.db.begin().await?;
     let (play_count, game_id, bundle): (i64, Uuid, Option<Uuid>) = sqlx::query_as(
         "UPDATE games SET play_count = play_count + 1
-         WHERE slug = $1 AND status = 'published' AND kind <> 'windows_exe' RETURNING play_count, id, bundle_id",
+         WHERE slug = $1 AND status = 'published' AND kind <> 'windows_exe'
+           AND ($2 OR 'normal' = ANY(space_tags))
+         RETURNING play_count, id, bundle_id",
     )
     .bind(&slug)
+    .bind(can_access_private_space)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::not_found("game not found"))?;
@@ -2043,7 +2156,9 @@ mod tests {
             }),
         };
         crate::seed::seed_if_empty(&state).await.unwrap();
-        let original = fetch_public_game(&db, "neon-drift", None).await.unwrap();
+        let original = fetch_public_game(&db, "neon-drift", None, false)
+            .await
+            .unwrap();
         let id = original.item.id;
         let old_url = original.play_url.unwrap();
         assert!(old_url.starts_with("/play-files/r4-"));
@@ -2103,7 +2218,7 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        let new_url = fetch_public_game(&db, "neon-drift", None)
+        let new_url = fetch_public_game(&db, "neon-drift", None, false)
             .await
             .unwrap()
             .play_url
@@ -2252,5 +2367,18 @@ mod tests {
             assert!(validate_slug(invalid).is_err(), "accepted {invalid:?}");
         }
         assert!(validate_slug(&"a".repeat(MAX_SLUG_LEN + 1)).is_err());
+    }
+
+    #[test]
+    fn parses_space_tags_and_enforces_rules() {
+        assert_eq!(parse_space_tags("").unwrap(), vec!["normal"]);
+        assert_eq!(parse_space_tags("normal").unwrap(), vec!["normal"]);
+        assert_eq!(parse_space_tags("restricted").unwrap(), vec!["restricted"]);
+        assert_eq!(parse_space_tags("R18").unwrap(), vec!["nsfw"]);
+        assert_eq!(
+            parse_space_tags("normal, nsfw, restricted, r18").unwrap(),
+            vec!["restricted", "nsfw"]
+        );
+        assert!(parse_space_tags("unknown_tag").is_err());
     }
 }

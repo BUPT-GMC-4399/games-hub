@@ -3,13 +3,16 @@ import {
   FileCode2,
   Flame,
   FolderArchive,
+  Globe,
   Heart,
+  Layers,
+  Lock,
   Play,
   Plus,
   Sparkles,
   Users,
 } from 'lucide-react';
-import { api, type GameCardItem, type UserPublic } from '../api';
+import { api, type GameCardItem, type SpaceView, type UserPublic } from '../api';
 import { GameCard } from '../components/GameCard';
 
 interface ExplorePageProps {
@@ -46,16 +49,29 @@ export function ExplorePage({
 }: ExplorePageProps) {
   const [sort, setSort] = useState<string>('trending');
   const [followingOnly, setFollowingOnly] = useState(false);
+  const [space, setSpace] = useState<SpaceView>('surface');
+  const [spaceTag, setSpaceTag] = useState<'' | 'restricted' | 'nsfw'>('');
   const [games, setGames] = useState<GameCardItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
 
+  const canAccessPrivate = Boolean(user?.can_access_private_space);
+
+  useEffect(() => {
+    if (!canAccessPrivate && space !== 'surface') {
+      setSpace('surface');
+      setSpaceTag('');
+    }
+  }, [canAccessPrivate, space]);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+
+    const effectiveSpace: SpaceView = canAccessPrivate ? space : 'surface';
 
     const timer = setTimeout(() => {
       api
@@ -63,6 +79,8 @@ export function ExplorePage({
           q: searchQuery.trim() || undefined,
           sort,
           following: followingOnly ? true : undefined,
+          space: effectiveSpace,
+          space_tag: effectiveSpace === 'private' && spaceTag ? spaceTag : undefined,
           limit: 36,
         })
         .then((res) => {
@@ -82,7 +100,7 @@ export function ExplorePage({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [searchQuery, sort, followingOnly, refreshKey, retry]);
+  }, [searchQuery, sort, followingOnly, space, spaceTag, canAccessPrivate, refreshKey, retry]);
 
   return (
     <main className="mx-auto max-w-7xl px-4 pb-16 pt-6 sm:px-6">
@@ -125,6 +143,75 @@ export function ExplorePage({
           </ul>
         </div>
       </section>
+
+      {canAccessPrivate && (
+        <section
+          aria-label="表空间与里空间切换"
+          className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-300/18 bg-[#141326] p-2.5"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'surface', label: '表空间', icon: Globe },
+                { id: 'private', label: '里空间', icon: Lock },
+                { id: 'all', label: '全部', icon: Layers },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => {
+              const active = space === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setSpace(id);
+                    if (id !== 'private') setSpaceTag('');
+                  }}
+                  className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition ${
+                    active
+                      ? id === 'private'
+                        ? 'bg-rose-600 text-white shadow'
+                        : 'bg-violet-600 text-white shadow'
+                      : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          {space === 'private' && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: '', label: '全部里空间' },
+                  { id: 'restricted', label: 'Restricted' },
+                  { id: 'nsfw', label: 'NSFW' },
+                ] as const
+              ).map(({ id, label }) => {
+                const active = spaceTag === id;
+                return (
+                  <button
+                    key={id || 'all-private'}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSpaceTag(id)}
+                    className={`inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 text-xs font-medium transition ${
+                      active
+                        ? 'border-rose-400/50 bg-rose-500/20 text-rose-100'
+                        : 'border-violet-300/15 text-slate-300 hover:border-violet-400/40 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       <section aria-label="作品排序与关注" className="mt-7 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-violet-300/14 bg-[#141326] p-1">

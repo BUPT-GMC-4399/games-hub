@@ -312,8 +312,39 @@ export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPa
           <GitHubIcon className="h-5 w-5" /> GitHub 绑定
         </h2>
         <p className="mt-2 break-words text-sm text-slate-300">
-          {user.github_login ? `已绑定 @${user.github_login}` : authConfig.github_enabled ? '绑定后可使用 GitHub 登录当前账号。' : '管理员尚未开启 GitHub 登录。'}
+          {user.github_login
+            ? `已绑定 @${user.github_login}`
+            : authConfig.github_enabled
+              ? authConfig.github_private_space_org
+                ? `绑定属于 ${authConfig.github_private_space_org} 组织的 GitHub 账号后，可一键登录并解锁里空间。`
+                : '绑定后可使用 GitHub 登录当前账号。'
+              : '管理员尚未开启 GitHub 登录。'}
         </p>
+        {user.github_login && authConfig.github_private_space_org && (
+          <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 py-2.5 text-xs">
+            <span
+              className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                user.can_access_private_space
+                  ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                  : 'border border-slate-500/40 bg-slate-700/40 text-slate-300'
+              }`}
+            >
+              {user.can_access_private_space
+                ? `已认证 ${authConfig.github_private_space_org} 组织成员 · 里空间已解锁`
+                : user.github_org_checked_at
+                  ? `未检测到 ${authConfig.github_private_space_org} 组织成员身份`
+                  : `尚未校验 ${authConfig.github_private_space_org} 组织成员身份`}
+            </span>
+            {authConfig.github_enabled && (
+              <a
+                href="/api/auth/github/start?mode=refresh_org"
+                className="font-medium text-violet-300 underline decoration-violet-400/50 underline-offset-4 hover:text-violet-200"
+              >
+                重新验证组织身份
+              </a>
+            )}
+          </div>
+        )}
         {user.github_login && security && !security.has_password && (
           <p className="mt-4 text-sm text-slate-300">设置站内密码后即可解绑。</p>
         )}
