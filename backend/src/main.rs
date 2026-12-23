@@ -1,3 +1,4 @@
+mod asset_cache;
 mod auth;
 mod avatar;
 mod desktop_auth;
@@ -178,33 +179,70 @@ async fn serve_docs_path(
 }
 
 #[handler]
-async fn serve_spa(Data(state): Data<&AppState>, req: &Request) -> Response {
+async fn serve_spa(
+    Data(state): Data<&AppState>,
+    asset_cache: Option<Data<&Arc<asset_cache::AssetCache>>>,
+    req: &Request,
+) -> Response {
     let raw_path = req.uri().path().trim_start_matches('/');
     let dist = &state.cfg.frontend_dir;
+    let wants_gzip = games::accepts_gzip(req);
 
     if !raw_path.is_empty() && !raw_path.contains("..") && !raw_path.contains('\\') {
         let candidate = dist.join(raw_path);
-        if candidate.is_file()
-            && let Ok(bytes) = tokio::fs::read(&candidate).await
-        {
-            let mime = mime_guess::from_path(&candidate)
-                .first_or_octet_stream()
-                .essence_str()
-                .to_owned();
+        if candidate.is_file() {
             let cache = if raw_path.starts_with("assets/") {
                 "public, max-age=31536000, immutable"
             } else {
                 "public, max-age=300"
             };
-            return Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, mime)
-                .header(header::CACHE_CONTROL, cache)
-                .body(bytes);
+            if let Some(Data(ac)) = asset_cache.as_ref()
+                && let Some(cached) = ac.get_or_load_spa(&candidate).await
+            {
+                let mut builder = Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, cached.mime.clone())
+                    .header(header::CACHE_CONTROL, cache);
+                if cached.gzip.is_some() {
+                    builder = builder.header(header::VARY, "Accept-Encoding");
+                }
+                if wants_gzip && let Some(ref gz) = cached.gzip {
+                    return builder
+                        .header(header::CONTENT_ENCODING, "gzip")
+                        .body(gz.clone());
+                }
+                return builder.body(cached.raw.clone());
+            }
+            if let Ok(bytes) = tokio::fs::read(&candidate).await {
+                return Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, content_type_for_static(&candidate))
+                    .header(header::CACHE_CONTROL, cache)
+                    .body(bytes);
+            }
         }
     }
 
-    match tokio::fs::read(dist.join("index.html")).await {
+    let index = dist.join("index.html");
+    if let Some(Data(ac)) = asset_cache.as_ref()
+        && let Some(cached) = ac.get_or_load_spa(&index).await
+    {
+        let mut builder = Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-cache");
+        if cached.gzip.is_some() {
+            builder = builder.header(header::VARY, "Accept-Encoding");
+        }
+        if wants_gzip && let Some(ref gz) = cached.gzip {
+            return builder
+                .header(header::CONTENT_ENCODING, "gzip")
+                .body(gz.clone());
+        }
+        return builder.body(cached.raw.clone());
+    }
+
+    match tokio::fs::read(index).await {
         Ok(bytes) => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -243,8 +281,8 @@ async fn connect_db_with_retry(database_url: &str) -> Result<sqlx::PgPool> {
     let mut last_err = None;
     for attempt in 1..=15 {
         match PgPoolOptions::new()
-            .max_connections(12)
-            .acquire_timeout(Duration::from_secs(5))
+            .max_connections(32)
+            .acquire_timeout(Duration::from_secs(8))
             .connect(database_url)
             .await
         {
@@ -427,6 +465,9 @@ async fn main() -> Result<()> {
             .await
         })
         .data(state)
+        .data(Arc::new(asset_cache::AssetCache::new(Duration::from_secs(
+            15,
+        ))))
         .data(Arc::new(desktop_auth::Codes::default()))
         .data(Arc::new(runtime::Tickets::default()))
         .data(Arc::new(multiplayer::Multiplayer::new()));
