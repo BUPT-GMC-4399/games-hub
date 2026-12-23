@@ -295,7 +295,7 @@ impl GamesMcp {
             offset: args.offset,
             ..Default::default()
         };
-        let results = games::query_games(&self.state.db, query, None)
+        let results = games::query_games(&self.state.db, query, None, false)
             .await
             .map_err(|err| err.to_string())?;
         Ok(Json(SearchResults {
@@ -314,7 +314,7 @@ impl GamesMcp {
         &self,
         Parameters(args): Parameters<GetGame>,
     ) -> Result<Json<GameDetails>, String> {
-        let game = games::fetch_public_game(&self.state.db, args.slug.trim(), None)
+        let game = games::fetch_public_game(&self.state.db, args.slug.trim(), None, false)
             .await
             .map_err(|err| err.to_string())?;
         Ok(Json(GameDetails {

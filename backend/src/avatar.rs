@@ -30,15 +30,17 @@ async fn save_avatar(
     png: Option<Vec<u8>>,
 ) -> AppResult<Json<UserPublic>> {
     let version = png.as_ref().map(|_| Uuid::new_v4());
-    let user = sqlx::query_as::<_, UserPublic>(
+    let sql = format!(
         "UPDATE users SET avatar_png = $1, avatar_version = $2 WHERE id = $3
-         RETURNING id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at",
-    )
-    .bind(png)
-    .bind(version)
-    .bind(user_id)
-    .fetch_one(&state.db)
-    .await?;
+         RETURNING {}",
+        crate::auth::USER_PUBLIC_COLS
+    );
+    let user = sqlx::query_as::<_, UserPublic>(&sql)
+        .bind(png)
+        .bind(version)
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await?;
     tracing::info!(event = "avatar_updated", custom = version.is_some());
     Ok(Json(user))
 }

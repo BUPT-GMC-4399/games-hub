@@ -25,6 +25,10 @@ use crate::{
 const SESSION_COOKIE: &str = "gh_session";
 const SESSION_TTL_DAYS: i64 = 30;
 
+pub(crate) const USER_PUBLIC_COLS: &str = "id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, github_org_checked_at, (github_id IS NOT NULL AND github_org_member AND EXISTS (SELECT 1 FROM site_settings ss WHERE ss.id = 1 AND btrim(ss.github_private_space_org) <> '' AND lower(github_org_name) = lower(btrim(ss.github_private_space_org)))) AS can_access_private_space, created_at";
+
+pub(crate) const USER_PUBLIC_COLS_U: &str = "u.id, u.username, u.display_name, u.bio, u.avatar_hue, u.avatar_version, u.is_admin, u.github_login, u.github_org_checked_at, (u.github_id IS NOT NULL AND u.github_org_member AND EXISTS (SELECT 1 FROM site_settings ss WHERE ss.id = 1 AND btrim(ss.github_private_space_org) <> '' AND lower(u.github_org_name) = lower(btrim(ss.github_private_space_org)))) AS can_access_private_space, u.created_at";
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct UserPublic {
     pub id: Uuid,
@@ -35,6 +39,8 @@ pub struct UserPublic {
     pub avatar_version: Option<Uuid>,
     pub is_admin: bool,
     pub github_login: Option<String>,
+    pub github_org_checked_at: Option<DateTime<Utc>>,
+    pub can_access_private_space: bool,
     pub created_at: DateTime<Utc>,
 }
 
@@ -207,15 +213,16 @@ pub async fn current_user_opt(state: &AppState, jar: &CookieJar) -> AppResult<Op
         return Ok(None);
     };
     let token_hash = hash_token(cookie.value_str());
-    let user = sqlx::query_as::<_, UserPublic>(
-        "SELECT u.id, u.username, u.display_name, u.bio, u.avatar_hue, u.avatar_version, u.is_admin, u.github_login, u.created_at
+    let sql = format!(
+        "SELECT {USER_PUBLIC_COLS_U}
          FROM sessions s
          JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = $1 AND s.expires_at > NOW()",
-    )
-    .bind(&token_hash)
-    .fetch_optional(&state.db)
-    .await?;
+         WHERE s.token_hash = $1 AND s.expires_at > NOW()"
+    );
+    let user = sqlx::query_as::<_, UserPublic>(&sql)
+        .bind(&token_hash)
+        .fetch_optional(&state.db)
+        .await?;
     Ok(user)
 }
 
@@ -259,25 +266,26 @@ pub async fn register(
     let mut tx = state.db.begin().await?;
     let is_admin = should_bootstrap_admin(&mut tx).await?;
 
-    let user = sqlx::query_as::<_, UserPublic>(
+    let insert_sql = format!(
         "INSERT INTO users (id, username, display_name, password_hash, avatar_hue, is_admin)
          VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at",
-    )
-    .bind(user_id)
-    .bind(&username)
-    .bind(display_name)
-    .bind(&password_hash)
-    .bind(avatar_hue)
-    .bind(is_admin)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| match e {
-        sqlx::Error::Database(ref db_err) if db_err.code().as_deref() == Some("23505") => {
-            AppError::conflict("username is already taken")
-        }
-        other => AppError::from(other),
-    })?;
+         RETURNING {USER_PUBLIC_COLS}"
+    );
+    let user = sqlx::query_as::<_, UserPublic>(&insert_sql)
+        .bind(user_id)
+        .bind(&username)
+        .bind(display_name)
+        .bind(&password_hash)
+        .bind(avatar_hue)
+        .bind(is_admin)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| match e {
+            sqlx::Error::Database(ref db_err) if db_err.code().as_deref() == Some("23505") => {
+                AppError::conflict("username is already taken")
+            }
+            other => AppError::from(other),
+        })?;
 
     let cookie = new_session(state, &mut *tx, user.id).await?;
     tx.commit().await?;
@@ -303,13 +311,12 @@ pub async fn login(
         password_hash: Option<String>,
     }
 
-    let row = sqlx::query_as::<_, LoginRow>(
-        "SELECT id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at, password_hash
-         FROM users WHERE username = $1",
-    )
-    .bind(&username)
-    .fetch_optional(&state.db)
-    .await?;
+    let login_sql =
+        format!("SELECT {USER_PUBLIC_COLS}, password_hash FROM users WHERE username = $1");
+    let row = sqlx::query_as::<_, LoginRow>(&login_sql)
+        .bind(&username)
+        .fetch_optional(&state.db)
+        .await?;
 
     let invalid = || AppError::unauthorized("invalid username or password");
     let Some(LoginRow {
@@ -386,18 +393,19 @@ pub async fn update_me(
     };
     let avatar_hue = req.avatar_hue.map(|h| h.rem_euclid(360));
 
-    let updated = sqlx::query_as::<_, UserPublic>(
+    let update_sql = format!(
         "UPDATE users SET display_name = COALESCE($1, display_name),
                           bio = COALESCE($2, bio), avatar_hue = COALESCE($3, avatar_hue)
          WHERE id = $4
-         RETURNING id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at",
-    )
-    .bind(&display_name)
-    .bind(&bio)
-    .bind(avatar_hue)
-    .bind(user.id)
-    .fetch_one(&state.db)
-    .await?;
+         RETURNING {USER_PUBLIC_COLS}"
+    );
+    let updated = sqlx::query_as::<_, UserPublic>(&update_sql)
+        .bind(&display_name)
+        .bind(&bio)
+        .bind(avatar_hue)
+        .bind(user.id)
+        .fetch_one(&state.db)
+        .await?;
 
     Ok(Json(MeResp {
         user: Some(updated),

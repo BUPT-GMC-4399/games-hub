@@ -279,6 +279,9 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
   game: ManagedGame | null;
 }) {
   const [status, setStatus] = useState<GameStatus>(game?.status ?? 'draft');
+  const [spaceTags, setSpaceTags] = useState<string[]>(
+    game?.space_tags?.length ? game.space_tags : ['normal'],
+  );
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [removeCover, setRemoveCover] = useState(false);
@@ -321,6 +324,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
     }
     if (removeCover) data.set('remove_cover', 'true');
     if (removeWindows) data.set('remove_windows', 'true');
+    data.set('space_tags', spaceTags.join(','));
     if (status === 'published' && !game?.kind && !data.has('game_file') && !data.has('windows_file')) {
       setError('发布前请上传网页游戏或独立 Windows EXE。');
       return;
@@ -404,6 +408,57 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
             <input name="tags" defaultValue={game?.tags.join(', ')} aria-describedby="game-tags-hint" className={inputClass} />
             <span id="game-tags-hint" className={hintClass}>选填，用逗号分隔，最多 3 个，每个最多 20 字。</span>
           </label>
+          <fieldset className="space-y-2.5 rounded-xl border border-violet-300/15 bg-[#0D0D1D] p-3.5">
+            <legend className="px-1 text-sm font-medium text-slate-200">空间分级标签</legend>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                aria-pressed={spaceTags.includes('normal')}
+                onClick={() => setSpaceTags(['normal'])}
+                className={`inline-flex min-h-9 cursor-pointer items-center rounded-lg border px-3 text-xs font-semibold transition ${
+                  spaceTags.includes('normal')
+                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
+                    : 'border-violet-300/20 text-slate-300 hover:border-violet-400/45'
+                }`}
+              >
+                Normal（表空间 · 所有人可见）
+              </button>
+              {(['restricted', 'nsfw'] as const).map((tag) => {
+                const active = spaceTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      const privateSet = new Set(spaceTags.filter((t) => t !== 'normal'));
+                      if (privateSet.has(tag)) {
+                        privateSet.delete(tag);
+                      } else {
+                        privateSet.add(tag);
+                      }
+                      const next = Array.from(privateSet);
+                      setSpaceTags(next.length > 0 ? next : ['normal']);
+                    }}
+                    className={`inline-flex min-h-9 cursor-pointer items-center rounded-lg border px-3 text-xs font-semibold transition ${
+                      active
+                        ? tag === 'nsfw'
+                          ? 'border-rose-400/55 bg-rose-500/25 text-rose-100'
+                          : 'border-amber-400/55 bg-amber-500/20 text-amber-100'
+                        : 'border-violet-300/20 text-slate-300 hover:border-violet-400/45'
+                    }`}
+                  >
+                    {tag === 'restricted' ? 'Restricted（里空间）' : 'NSFW / R18（里空间）'}
+                  </button>
+                );
+              })}
+            </div>
+            <p className={hintClass}>
+              {spaceTags.includes('normal')
+                ? '当前为表空间（normal），所有访问者均可在广场看到并游玩。'
+                : '当前为里空间作品（可同时勾选 Restricted 与 NSFW），在广场中仅已验证组织成员可见，你在作品管理页仍可随时编辑。'}
+            </p>
+          </fieldset>
         </section>
 
         <div className="min-w-0 space-y-5">

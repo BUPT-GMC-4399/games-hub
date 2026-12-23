@@ -7,6 +7,8 @@ export interface UserPublic {
   avatar_version: string | null;
   is_admin: boolean;
   github_login: string | null;
+  github_org_checked_at: string | null;
+  can_access_private_space: boolean;
   created_at: string;
 }
 
@@ -37,6 +39,7 @@ export interface PublicAuthConfig {
   desktop_github_enabled: boolean;
   github_allow_registration: boolean;
   github_allowed_org: string;
+  github_private_space_org: string;
 }
 
 export interface AdminSettings {
@@ -47,6 +50,7 @@ export interface AdminSettings {
   github_client_secret_hint: string;
   github_callback_url: string;
   github_allowed_org: string;
+  github_private_space_org: string;
   suggested_callback_url: string;
   updated_at: string;
 }
@@ -59,9 +63,13 @@ export interface UpdateAdminSettingsReq {
   clear_github_client_secret?: boolean;
   github_callback_url: string;
   github_allowed_org: string;
+  github_private_space_org: string;
 }
 
 export type GameStatus = 'draft' | 'published';
+
+export type SpaceTag = 'normal' | 'restricted' | 'nsfw';
+export type SpaceView = 'surface' | 'private' | 'all';
 
 export type FeedbackKind = 'suggestion' | 'bug';
 
@@ -129,6 +137,7 @@ export interface GameCardItem {
   windows_size_bytes?: number;
   category: string;
   tags: string[];
+  space_tags: SpaceTag[];
   cover_file: string | null;
   entry_file: string;
   file_size_bytes: number;
@@ -417,7 +426,7 @@ export const api = {
   listGames: (params: Record<string, string | number | boolean | undefined>) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== '' && v !== 'all') qs.set(k, String(v));
+      if (v !== undefined && v !== '' && (v !== 'all' || k === 'space')) qs.set(k, String(v));
     }
     const q = qs.toString();
     return request<{ items: GameCardItem[]; total: number }>(`/api/games${q ? `?${q}` : ''}`);

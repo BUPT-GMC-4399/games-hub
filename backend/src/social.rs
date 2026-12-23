@@ -68,9 +68,10 @@ pub async fn toggle_like(
     let mut tx = state.db.begin().await?;
     // Keep the toggle and its count ordered with other changes to this game.
     let game_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM games WHERE slug = $1 AND status = 'published' FOR NO KEY UPDATE",
+        "SELECT id FROM games WHERE slug = $1 AND status = 'published' AND ($2 OR 'normal' = ANY(space_tags)) FOR NO KEY UPDATE",
     )
     .bind(&slug)
+    .bind(user.can_access_private_space)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::not_found("game not found"))?;
@@ -105,14 +106,20 @@ pub async fn toggle_like(
 #[handler]
 pub async fn list_comments(
     Data(state): Data<&AppState>,
+    jar: &CookieJar,
     PathParam(slug): PathParam<String>,
 ) -> AppResult<Json<Vec<CommentItem>>> {
-    let game_id: Uuid =
-        sqlx::query_scalar("SELECT id FROM games WHERE slug = $1 AND status = 'published'")
-            .bind(&slug)
-            .fetch_optional(&state.db)
-            .await?
-            .ok_or_else(|| AppError::not_found("game not found"))?;
+    let can_access_private_space = current_user_opt(state, jar)
+        .await?
+        .is_some_and(|u| u.can_access_private_space);
+    let game_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM games WHERE slug = $1 AND status = 'published' AND ($2 OR 'normal' = ANY(space_tags))",
+    )
+    .bind(&slug)
+    .bind(can_access_private_space)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("game not found"))?;
 
     let rows = sqlx::query_as::<_, CommentItem>(
         "SELECT c.id, c.game_id, c.body, c.created_at,
@@ -143,12 +150,14 @@ pub async fn create_comment(
         return Err(AppError::bad_request("comment must be 1-1000 characters"));
     }
 
-    let game_id: Uuid =
-        sqlx::query_scalar("SELECT id FROM games WHERE slug = $1 AND status = 'published'")
-            .bind(&slug)
-            .fetch_optional(&state.db)
-            .await?
-            .ok_or_else(|| AppError::not_found("game not found"))?;
+    let game_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM games WHERE slug = $1 AND status = 'published' AND ($2 OR 'normal' = ANY(space_tags))",
+    )
+    .bind(&slug)
+    .bind(user.can_access_private_space)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("game not found"))?;
 
     let id = Uuid::new_v4();
     let created_at: DateTime<Utc> = sqlx::query_scalar(
@@ -267,16 +276,20 @@ pub async fn get_profile(
     jar: &CookieJar,
     PathParam(username): PathParam<String>,
 ) -> AppResult<Json<ProfileResp>> {
-    let viewer_id = current_user_opt(state, jar).await?.map(|u| u.id);
+    let viewer = current_user_opt(state, jar).await?;
+    let viewer_id = viewer.as_ref().map(|u| u.id);
+    let can_access_private_space = viewer.as_ref().is_some_and(|u| u.can_access_private_space);
     let uname = username.trim().to_ascii_lowercase();
 
-    let user = sqlx::query_as::<_, UserPublic>(
-        "SELECT id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at FROM users WHERE username = $1",
-    )
-    .bind(&uname)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::not_found("creator not found"))?;
+    let user_sql = format!(
+        "SELECT {} FROM users WHERE username = $1",
+        crate::auth::USER_PUBLIC_COLS
+    );
+    let user = sqlx::query_as::<_, UserPublic>(&user_sql)
+        .bind(&uname)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::not_found("creator not found"))?;
 
     #[derive(FromRow)]
     struct StatsRow {
@@ -292,25 +305,26 @@ pub async fn get_profile(
         "SELECT
             (SELECT COUNT(*) FROM follows WHERE followee_id = $1) AS follower_count,
             (SELECT COUNT(*) FROM follows WHERE follower_id = $1) AS following_count,
-            (SELECT COUNT(*) FROM games WHERE author_id = $1 AND status = 'published') AS game_count,
-            COALESCE((SELECT SUM(play_count)::bigint FROM games WHERE author_id = $1 AND status = 'published'), 0) AS total_plays,
+            (SELECT COUNT(*) FROM games WHERE author_id = $1 AND status = 'published' AND ($3 OR 'normal' = ANY(space_tags))) AS game_count,
+            COALESCE((SELECT SUM(play_count)::bigint FROM games WHERE author_id = $1 AND status = 'published' AND ($3 OR 'normal' = ANY(space_tags))), 0) AS total_plays,
             (SELECT COUNT(*) FROM game_likes gl JOIN games g ON g.id = gl.game_id
-             WHERE g.author_id = $1 AND g.status = 'published') AS total_likes,
+             WHERE g.author_id = $1 AND g.status = 'published' AND ($3 OR 'normal' = ANY(g.space_tags))) AS total_likes,
             CASE WHEN $2::uuid IS NULL THEN FALSE ELSE EXISTS (
                 SELECT 1 FROM follows WHERE follower_id = $2 AND followee_id = $1
             ) END AS is_following",
     )
     .bind(user.id)
     .bind(viewer_id)
+    .bind(can_access_private_space)
     .fetch_one(&state.db)
     .await?;
 
-    let games = published_games_by(state, user.id, viewer_id).await?;
+    let games = published_games_by(state, user.id, viewer_id, can_access_private_space).await?;
 
     let liked_games = sqlx::query_as::<_, GameItem>(
         "SELECT
             g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
-            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags,
+            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
@@ -324,11 +338,13 @@ pub async fn get_profile(
          JOIN games g ON g.id = myl.game_id
          JOIN users u ON u.id = g.author_id
          WHERE myl.user_id = $1 AND g.status = 'published'
+           AND ($3 OR 'normal' = ANY(g.space_tags))
          ORDER BY myl.created_at DESC
          LIMIT 24",
     )
     .bind(user.id)
     .bind(viewer_id)
+    .bind(can_access_private_space)
     .fetch_all(&state.db)
     .await?;
 
@@ -349,11 +365,12 @@ async fn published_games_by(
     state: &AppState,
     author_id: Uuid,
     viewer_id: Option<Uuid>,
+    include_private_space: bool,
 ) -> AppResult<Vec<GameCardResp>> {
     let games = sqlx::query_as::<_, GameItem>(
         "SELECT
             g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
-            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags,
+            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
@@ -366,10 +383,12 @@ async fn published_games_by(
          FROM games g
          JOIN users u ON u.id = g.author_id
          WHERE g.author_id = $1 AND g.status = 'published'
+           AND ($3 OR 'normal' = ANY(g.space_tags))
          ORDER BY g.created_at DESC",
     )
     .bind(author_id)
     .bind(viewer_id)
+    .bind(include_private_space)
     .fetch_all(&state.db)
     .await?;
     Ok(games.into_iter().map(GameCardResp::from).collect())
@@ -382,6 +401,6 @@ pub async fn dashboard(
 ) -> AppResult<Json<Vec<GameCardResp>>> {
     let user = require_user(state, jar).await?;
     Ok(Json(
-        published_games_by(state, user.id, Some(user.id)).await?,
+        published_games_by(state, user.id, Some(user.id), true).await?,
     ))
 }

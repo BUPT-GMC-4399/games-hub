@@ -81,6 +81,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
   const [clearSecret, setClearSecret] = useState(false);
   const [callbackUrl, setCallbackUrl] = useState('');
   const [allowedOrg, setAllowedOrg] = useState('');
+  const [privateSpaceOrg, setPrivateSpaceOrg] = useState('');
 
   useEffect(() => {
     if (!user?.is_admin) {
@@ -100,6 +101,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
         setClientId(s.github_client_id);
         setCallbackUrl(s.github_callback_url);
         setAllowedOrg(s.github_allowed_org);
+        setPrivateSpaceOrg(s.github_private_space_org);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : '加载管理配置失败');
@@ -146,6 +148,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
         clear_github_client_secret: clearSecret || undefined,
         github_callback_url: callbackUrl.trim(),
         github_allowed_org: allowedOrg.trim(),
+        github_private_space_org: privateSpaceOrg.trim(),
       });
       setSettings(updated);
       setClientSecret('');
@@ -365,18 +368,35 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
 
               <div>
                 <label htmlFor="gh-org" className="mb-1.5 block text-xs font-medium text-slate-300">
-                  限制 GitHub 组织（可选）
+                  限制 GitHub 登录组织（可选）
                 </label>
                 <input
                   id="gh-org"
                   type="text"
                   value={allowedOrg}
                   onChange={(e) => setAllowedOrg(e.target.value)}
-                  placeholder="例如 BUPT-GMC-4399（留空则向所有人开放）"
+                  placeholder="留空则允许所有 GitHub 用户登录表空间"
                   className="h-10 w-full rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
                 />
                 <p className="mt-1 text-[11px] text-slate-500">
-                  填写后将额外申请 <code className="text-violet-300">read:org</code> 权限校验成员身份
+                  填写后会拒绝非该组织成员通过 GitHub 登录或绑定
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor="gh-private-org" className="mb-1.5 block text-xs font-medium text-slate-300">
+                  里空间允许 GitHub 组织
+                </label>
+                <input
+                  id="gh-private-org"
+                  type="text"
+                  value={privateSpaceOrg}
+                  onChange={(e) => setPrivateSpaceOrg(e.target.value)}
+                  placeholder="例如 BUPT-GMC-4399（留空则关闭里空间访问）"
+                  className="h-10 w-full rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  属于该组织的成员将自动解锁里空间（<code className="text-violet-300">restricted</code> / <code className="text-violet-300">nsfw</code>），不影响普通用户访问表空间
                 </p>
               </div>
             </div>

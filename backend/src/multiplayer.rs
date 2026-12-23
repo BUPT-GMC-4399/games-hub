@@ -133,9 +133,10 @@ pub async fn issue_ticket(
         .await?
         .ok_or_else(|| AppError::unauthorized("请先登录 Games Hub，再建立或加入房间"))?;
     let game_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM games WHERE slug = $1 AND status = 'published' AND kind <> 'windows_exe' AND bundle_id IS NOT NULL",
+        "SELECT id FROM games WHERE slug = $1 AND status = 'published' AND kind <> 'windows_exe' AND bundle_id IS NOT NULL AND ($2 OR 'normal' = ANY(space_tags))",
     )
     .bind(slug)
+    .bind(user.can_access_private_space)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::not_found("game not found"))?;

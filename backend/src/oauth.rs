@@ -19,8 +19,8 @@ use uuid::Uuid;
 
 use crate::{
     auth::{
-        UserPublic, create_session, lock_admin_roles, new_session, require_admin, require_user,
-        session_hash, should_bootstrap_admin, verify_current_password,
+        USER_PUBLIC_COLS, UserPublic, create_session, lock_admin_roles, new_session, require_admin,
+        require_user, session_hash, should_bootstrap_admin, verify_current_password,
     },
     error::{AppError, AppResult},
     state::AppState,
@@ -37,6 +37,7 @@ struct SiteSettingsRow {
     github_client_secret: String,
     github_callback_url: String,
     github_allowed_org: String,
+    github_private_space_org: String,
     updated_at: DateTime<Utc>,
 }
 
@@ -46,6 +47,7 @@ pub struct PublicAuthConfig {
     pub desktop_github_enabled: bool,
     pub github_allow_registration: bool,
     pub github_allowed_org: String,
+    pub github_private_space_org: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -57,6 +59,7 @@ pub struct AdminSettingsResp {
     pub github_client_secret_hint: String,
     pub github_callback_url: String,
     pub github_allowed_org: String,
+    pub github_private_space_org: String,
     pub suggested_callback_url: String,
     pub updated_at: DateTime<Utc>,
 }
@@ -70,6 +73,8 @@ pub struct UpdateAdminSettingsReq {
     pub clear_github_client_secret: Option<bool>,
     pub github_callback_url: String,
     pub github_allowed_org: String,
+    #[serde(default)]
+    pub github_private_space_org: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,10 +107,17 @@ struct GithubOrgResp {
     login: String,
 }
 
+struct GithubIdentity {
+    user: GithubUserResp,
+    org_member: bool,
+    org_name: String,
+}
+
 async fn load_settings(state: &AppState) -> AppResult<SiteSettingsRow> {
     let row = sqlx::query_as::<_, SiteSettingsRow>(
         "SELECT github_oauth_enabled, github_allow_registration, github_client_id,
-                github_client_secret, github_callback_url, github_allowed_org, updated_at
+                github_client_secret, github_callback_url, github_allowed_org,
+                github_private_space_org, updated_at
          FROM site_settings WHERE id = 1",
     )
     .fetch_one(&state.db)
@@ -217,6 +229,7 @@ pub async fn public_auth_config(Data(state): Data<&AppState>) -> AppResult<Json<
         desktop_github_enabled: ready,
         github_allow_registration: s.github_allow_registration,
         github_allowed_org: s.github_allowed_org,
+        github_private_space_org: s.github_private_space_org,
     }))
 }
 
@@ -236,6 +249,7 @@ pub async fn get_admin_settings(
         github_client_secret_hint: mask_secret(&s.github_client_secret),
         github_callback_url: s.github_callback_url,
         github_allowed_org: s.github_allowed_org,
+        github_private_space_org: s.github_private_space_org,
         suggested_callback_url: derive_callback_url(req),
         updated_at: s.updated_at,
     }))
@@ -254,6 +268,12 @@ pub async fn update_admin_settings(
     let client_id = req.github_client_id.trim().to_owned();
     let callback_url = req.github_callback_url.trim().to_owned();
     let allowed_org = req.github_allowed_org.trim().to_owned();
+    let private_space_org = req
+        .github_private_space_org
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or(&current.github_private_space_org)
+        .to_owned();
 
     if !callback_url.is_empty() {
         let parsed = Url::parse(&callback_url)
@@ -265,14 +285,16 @@ pub async fn update_admin_settings(
         }
     }
 
-    if !allowed_org.is_empty()
-        && !allowed_org
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        return Err(AppError::bad_request(
-            "GitHub 组织名称只能包含字母、数字、- 和 _",
-        ));
+    for org in [&allowed_org, &private_space_org] {
+        if !org.is_empty()
+            && !org
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(AppError::bad_request(
+                "GitHub 组织名称只能包含字母、数字、- 和 _",
+            ));
+        }
     }
 
     let client_secret = if req.clear_github_client_secret == Some(true) {
@@ -302,10 +324,12 @@ pub async fn update_admin_settings(
              github_client_secret = $4,
              github_callback_url = $5,
              github_allowed_org = $6,
+             github_private_space_org = $7,
              updated_at = NOW()
          WHERE id = 1
          RETURNING github_oauth_enabled, github_allow_registration, github_client_id,
-                   github_client_secret, github_callback_url, github_allowed_org, updated_at",
+                   github_client_secret, github_callback_url, github_allowed_org,
+                   github_private_space_org, updated_at",
     )
     .bind(req.github_oauth_enabled)
     .bind(req.github_allow_registration)
@@ -313,6 +337,7 @@ pub async fn update_admin_settings(
     .bind(&client_secret)
     .bind(&callback_url)
     .bind(&allowed_org)
+    .bind(&private_space_org)
     .fetch_one(&state.db)
     .await?;
 
@@ -324,6 +349,7 @@ pub async fn update_admin_settings(
         github_client_secret_hint: mask_secret(&updated.github_client_secret),
         github_callback_url: updated.github_callback_url,
         github_allowed_org: updated.github_allowed_org,
+        github_private_space_org: updated.github_private_space_org,
         suggested_callback_url: derive_callback_url(req_http),
         updated_at: updated.updated_at,
     }))
@@ -335,13 +361,14 @@ pub async fn list_admin_users(
     jar: &CookieJar,
 ) -> AppResult<Json<Vec<UserPublic>>> {
     require_admin(state, jar).await?;
-    let rows = sqlx::query_as::<_, UserPublic>(
-        "SELECT id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at
+    let sql = format!(
+        "SELECT {USER_PUBLIC_COLS}
          FROM users
-         ORDER BY is_admin DESC, created_at ASC, id",
-    )
-    .fetch_all(&state.db)
-    .await?;
+         ORDER BY is_admin DESC, created_at ASC, id"
+    );
+    let rows = sqlx::query_as::<_, UserPublic>(&sql)
+        .fetch_all(&state.db)
+        .await?;
     Ok(Json(rows))
 }
 
@@ -375,15 +402,16 @@ pub async fn update_user_role(
         }
     }
 
-    let updated = sqlx::query_as::<_, UserPublic>(
+    let update_role_sql = format!(
         "UPDATE users SET is_admin = $1 WHERE id = $2
-         RETURNING id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at",
-    )
-    .bind(req.is_admin)
-    .bind(target_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::not_found("user not found"))?;
+         RETURNING {USER_PUBLIC_COLS}"
+    );
+    let updated = sqlx::query_as::<_, UserPublic>(&update_role_sql)
+        .bind(req.is_admin)
+        .bind(target_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::not_found("user not found"))?;
     tx.commit().await?;
     tracing::info!(event = "user_role_updated", is_admin = updated.is_admin);
     Ok(Json(updated))
@@ -398,6 +426,7 @@ enum GithubFlow {
     Desktop,
     Link,
     Password,
+    RefreshOrg,
 }
 
 impl GithubFlow {
@@ -407,13 +436,14 @@ impl GithubFlow {
             Self::Desktop => "desktop",
             Self::Link => "link",
             Self::Password => "password",
+            Self::RefreshOrg => "refresh_org",
         }
     }
 
     fn return_path(self) -> &'static str {
         match self {
             Self::Login | Self::Desktop => "/",
-            Self::Link | Self::Password => "/settings",
+            Self::Link | Self::Password | Self::RefreshOrg => "/settings",
         }
     }
 }
@@ -487,7 +517,7 @@ pub async fn github_start(
         GithubFlow::Link => {
             return Err(AppError::bad_request("请在个人配置中确认密码后绑定 GitHub"));
         }
-        GithubFlow::Password => {
+        GithubFlow::Password | GithubFlow::RefreshOrg => {
             let user = require_user(state, jar).await?;
             if user.github_login.is_none() {
                 return Err(AppError::bad_request("请先绑定 GitHub"));
@@ -577,7 +607,9 @@ fn github_authorization(
     cookie.set_secure(state.cfg.cookie_secure);
     jar.add(cookie);
 
-    let scope = if settings.github_allowed_org.trim().is_empty() {
+    let scope = if settings.github_allowed_org.trim().is_empty()
+        && settings.github_private_space_org.trim().is_empty()
+    {
         "read:user"
     } else {
         "read:user read:org"
@@ -623,6 +655,7 @@ pub async fn github_callback(
         Some("desktop") => GithubFlow::Desktop,
         Some("link") => GithubFlow::Link,
         Some("password") => GithubFlow::Password,
+        Some("refresh_org") => GithubFlow::RefreshOrg,
         _ => GithubFlow::Login,
     };
     let session = values.next().filter(|s| !s.is_empty());
@@ -660,7 +693,7 @@ pub async fn github_callback(
     let result: AppResult<Response> = async {
         let current = match flow {
             GithubFlow::Login | GithubFlow::Desktop => None,
-            GithubFlow::Link | GithubFlow::Password => {
+            GithubFlow::Link | GithubFlow::Password | GithubFlow::RefreshOrg => {
                 let current_hash = session_hash(jar)?;
                 if session != Some(current_hash.as_str()) {
                     return Err(AppError::forbidden("登录会话已变更，请重新开始 GitHub 授权"));
@@ -672,17 +705,23 @@ pub async fn github_callback(
         if !settings_ready(&settings) {
             return Err(AppError::bad_request("GitHub 登录当前未启用"));
         }
-        let gh_user = github_identity(state, &settings, &callback_url(&settings, req), &code, verifier).await?;
+        let identity =
+            github_identity(state, &settings, &callback_url(&settings, req), &code, verifier).await?;
+        let gh_user = &identity.user;
         match (flow, current) {
             (GithubFlow::Link, Some((user, token_hash))) => {
                 let linked = sqlx::query(
-                    "UPDATE users SET github_id = $1, github_login = $2
-                     WHERE id = $3 AND github_id IS NULL AND EXISTS (
-                       SELECT 1 FROM sessions WHERE token_hash = $4 AND user_id = $3 AND expires_at > NOW()
+                    "UPDATE users
+                     SET github_id = $1, github_login = $2,
+                         github_org_member = $3, github_org_name = $4, github_org_checked_at = NOW()
+                     WHERE id = $5 AND github_id IS NULL AND EXISTS (
+                       SELECT 1 FROM sessions WHERE token_hash = $6 AND user_id = $5 AND expires_at > NOW()
                      )",
                 )
                 .bind(gh_user.id)
                 .bind(&gh_user.login)
+                .bind(identity.org_member)
+                .bind(&identity.org_name)
                 .bind(user.id)
                 .bind(token_hash)
                 .execute(&state.db)
@@ -695,8 +734,43 @@ pub async fn github_callback(
                 if linked.rows_affected() == 0 {
                     return Err(AppError::conflict("账号状态已变更，请重新打开个人配置"));
                 }
-                tracing::info!(event = "github_linked");
-                Ok(redirect_with_query("/settings", "auth_ok", "GitHub 已绑定"))
+                tracing::info!(event = "github_linked", org_member = identity.org_member);
+                let msg = if identity.org_member && !identity.org_name.is_empty() {
+                    format!("GitHub 已绑定，已验证 {} 组织成员身份并解锁里空间", identity.org_name)
+                } else {
+                    "GitHub 已绑定".to_owned()
+                };
+                Ok(redirect_with_query("/settings", "auth_ok", &msg))
+            }
+            (GithubFlow::RefreshOrg, Some((user, token_hash))) => {
+                let refreshed = sqlx::query(
+                    "UPDATE users
+                     SET github_login = $1,
+                         github_org_member = $2, github_org_name = $3, github_org_checked_at = NOW()
+                     WHERE id = $4 AND github_id = $5 AND EXISTS (
+                       SELECT 1 FROM sessions WHERE token_hash = $6 AND user_id = $4 AND expires_at > NOW()
+                     )",
+                )
+                .bind(&gh_user.login)
+                .bind(identity.org_member)
+                .bind(&identity.org_name)
+                .bind(user.id)
+                .bind(gh_user.id)
+                .bind(token_hash)
+                .execute(&state.db)
+                .await?;
+                if refreshed.rows_affected() == 0 {
+                    return Err(AppError::forbidden("请使用当前账号已绑定的 GitHub 完成验证"));
+                }
+                tracing::info!(event = "github_org_refreshed", org_member = identity.org_member);
+                let msg = if identity.org_member && !identity.org_name.is_empty() {
+                    format!("已验证 {} 组织成员身份，里空间已解锁", identity.org_name)
+                } else if !identity.org_name.is_empty() {
+                    format!("已刷新状态：当前 GitHub 账号不在 {} 组织中", identity.org_name)
+                } else {
+                    "已刷新 GitHub 状态".to_owned()
+                };
+                Ok(redirect_with_query("/settings", "auth_ok", &msg))
             }
             (GithubFlow::Password, Some((user, token_hash))) => {
                 let verified = sqlx::query(
@@ -714,12 +788,22 @@ pub async fn github_callback(
                 if verified.rows_affected() == 0 {
                     return Err(AppError::forbidden("请使用当前账号已绑定的 GitHub 完成验证"));
                 }
+                let _ = sqlx::query(
+                    "UPDATE users SET github_org_member = $1, github_org_name = $2, github_org_checked_at = NOW()
+                     WHERE id = $3 AND github_id = $4",
+                )
+                .bind(identity.org_member)
+                .bind(&identity.org_name)
+                .bind(user.id)
+                .bind(gh_user.id)
+                .execute(&state.db)
+                .await;
                 tracing::info!(event = "github_password_verified");
                 Ok(redirect_with_query("/settings", "auth_ok", "GitHub 验证成功，请设置新密码"))
             }
             (GithubFlow::Login | GithubFlow::Desktop, None) => {
                 let handoff = desktop.as_ref().map(|start| (codes.as_ref(), start));
-                github_login(state, jar, settings, gh_user, handoff).await
+                github_login(state, jar, settings, identity, handoff).await
             },
             _ => Err(AppError::forbidden("GitHub 授权状态已变更")),
         }
@@ -739,7 +823,7 @@ async fn github_identity(
     callback_url: &str,
     code: &str,
     verifier: &str,
-) -> AppResult<GithubUserResp> {
+) -> AppResult<GithubIdentity> {
     let token_resp = state
         .http
         .post("https://github.com/login/oauth/access_token")
@@ -790,7 +874,9 @@ async fn github_identity(
         })?;
 
     let allowed_org = settings.github_allowed_org.trim();
-    if !allowed_org.is_empty() {
+    let private_space_org = settings.github_private_space_org.trim();
+    let mut org_member = false;
+    if !allowed_org.is_empty() || !private_space_org.is_empty() {
         let orgs = state
             .http
             .get("https://api.github.com/user/orgs?per_page=100")
@@ -809,29 +895,46 @@ async fn github_identity(
             .await
             .map_err(|_| AppError::bad_request("解析 GitHub 组织列表失败"))?;
 
-        let is_member = orgs
-            .iter()
-            .any(|o| o.login.eq_ignore_ascii_case(allowed_org));
-        if !is_member {
+        if !allowed_org.is_empty()
+            && !orgs
+                .iter()
+                .any(|o| o.login.eq_ignore_ascii_case(allowed_org))
+        {
             return Err(AppError::forbidden(format!(
                 "当前站点仅允许 GitHub 组织 {allowed_org} 的成员登录"
             )));
         }
+
+        if !private_space_org.is_empty() {
+            org_member = orgs
+                .iter()
+                .any(|o| o.login.eq_ignore_ascii_case(private_space_org));
+        }
     }
-    Ok(gh_user)
+    Ok(GithubIdentity {
+        user: gh_user,
+        org_member,
+        org_name: private_space_org.to_owned(),
+    })
 }
 
 async fn github_login(
     state: &AppState,
     jar: &CookieJar,
     settings: SiteSettingsRow,
-    gh_user: GithubUserResp,
+    identity: GithubIdentity,
     desktop: Option<(&Codes, &Start)>,
 ) -> AppResult<Response> {
+    let gh_user = identity.user;
     if let Some(user_id) = sqlx::query_scalar::<_, Uuid>(
-        "UPDATE users SET github_login = $1 WHERE github_id = $2 RETURNING id",
+        "UPDATE users
+         SET github_login = $1, github_org_member = $2, github_org_name = $3, github_org_checked_at = NOW()
+         WHERE github_id = $4
+         RETURNING id",
     )
     .bind(&gh_user.login)
+    .bind(identity.org_member)
+    .bind(&identity.org_name)
     .bind(gh_user.id)
     .fetch_optional(&state.db)
     .await?
@@ -880,8 +983,8 @@ async fn github_login(
     let is_admin = should_bootstrap_admin(&mut tx).await?;
 
     sqlx::query(
-        "INSERT INTO users (id, username, display_name, bio, avatar_hue, is_admin, github_id, github_login)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        "INSERT INTO users (id, username, display_name, bio, avatar_hue, is_admin, github_id, github_login, github_org_member, github_org_name, github_org_checked_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())",
     )
     .bind(user_id)
     .bind(&username)
@@ -891,6 +994,8 @@ async fn github_login(
     .bind(is_admin)
     .bind(gh_user.id)
     .bind(&gh_user.login)
+    .bind(identity.org_member)
+    .bind(&identity.org_name)
     .execute(&mut *tx)
     .await?;
 
@@ -915,19 +1020,22 @@ pub async fn unlink_github(
     let hash = confirm_password(state, user.id, req.password).await?;
 
     let mut tx = state.db.begin().await?;
-    let updated = sqlx::query_as::<_, UserPublic>(
-        "UPDATE users SET github_id = NULL, github_login = NULL
+    let unlink_sql = format!(
+        "UPDATE users
+         SET github_id = NULL, github_login = NULL,
+             github_org_member = FALSE, github_org_name = '', github_org_checked_at = NULL
          WHERE id = $1 AND password_hash = $2 AND EXISTS (
            SELECT 1 FROM sessions WHERE token_hash = $3 AND user_id = $1 AND expires_at > NOW()
          )
-         RETURNING id, username, display_name, bio, avatar_hue, avatar_version, is_admin, github_login, created_at",
-    )
-    .bind(user.id)
-    .bind(hash)
-    .bind(token_hash)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::conflict("账号状态已变更，请重试"))?;
+         RETURNING {USER_PUBLIC_COLS}"
+    );
+    let updated = sqlx::query_as::<_, UserPublic>(&unlink_sql)
+        .bind(user.id)
+        .bind(hash)
+        .bind(token_hash)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::conflict("账号状态已变更，请重试"))?;
     crate::github_games::detach_repository(&mut tx, user.id).await?;
     sqlx::query(
         "UPDATE sessions SET github_password_verified_id = NULL, github_password_verified_until = NULL
