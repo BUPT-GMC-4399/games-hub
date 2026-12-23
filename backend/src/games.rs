@@ -88,6 +88,12 @@ pub fn parse_space_tags(raw: &str) -> AppResult<Vec<String>> {
         }
     }
 
+    if has_normal && (has_restricted || has_nsfw) {
+        return Err(AppError::bad_request(
+            "normal 与 restricted / nsfw 互斥，不能同时选择",
+        ));
+    }
+
     let mut out = Vec::new();
     if has_restricted {
         out.push("restricted".to_owned());
@@ -96,7 +102,6 @@ pub fn parse_space_tags(raw: &str) -> AppResult<Vec<String>> {
         out.push("nsfw".to_owned());
     }
     if out.is_empty() {
-        let _ = has_normal;
         out.push("normal".to_owned());
     }
     Ok(out)
@@ -2376,9 +2381,11 @@ mod tests {
         assert_eq!(parse_space_tags("restricted").unwrap(), vec!["restricted"]);
         assert_eq!(parse_space_tags("R18").unwrap(), vec!["nsfw"]);
         assert_eq!(
-            parse_space_tags("normal, nsfw, restricted, r18").unwrap(),
+            parse_space_tags("nsfw, restricted, r18").unwrap(),
             vec!["restricted", "nsfw"]
         );
+        assert!(parse_space_tags("normal, restricted").is_err());
+        assert!(parse_space_tags("normal, nsfw").is_err());
         assert!(parse_space_tags("unknown_tag").is_err());
     }
 }

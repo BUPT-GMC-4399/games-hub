@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { BookOpen, ChevronDown, LayoutDashboard, LogIn, LogOut, Plus, Search, Settings, Shield, UserRound } from 'lucide-react';
 import { avatarUrl, type UserPublic } from '../api';
 import gamesHubIcon from '../assets/games-hub-icon.png';
+import { OrgVerifiedBadge } from './OrgVerifiedBadge';
 
 interface NavbarProps {
   user: UserPublic | null;
@@ -158,6 +159,7 @@ export function Navbar({
               >
                 <Avatar name={user.display_name} hue={user.avatar_hue} src={avatarUrl(user.id, user.avatar_version)} />
                 <span className="hidden max-w-28 truncate md:inline">{user.display_name}</span>
+                {user.can_access_private_space && <OrgVerifiedBadge size="sm" />}
                 <ChevronDown className="hidden h-4 w-4 text-slate-400 min-[375px]:block" aria-hidden="true" />
               </summary>
               <div className="absolute right-0 top-full mt-2 w-52 rounded-xl border border-violet-300/20 bg-[#17162C] p-1.5 shadow-xl">

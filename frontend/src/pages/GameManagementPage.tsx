@@ -455,8 +455,8 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
             </div>
             <p className={hintClass}>
               {spaceTags.includes('normal')
-                ? '当前为表空间（normal），所有访问者均可在广场看到并游玩。'
-                : '当前为里空间作品（可同时勾选 Restricted 与 NSFW），在广场中仅已验证组织成员可见，你在作品管理页仍可随时编辑。'}
+                ? '当前为表空间（normal），所有访问者均可在广场看到并游玩。Normal 与 Restricted / NSFW 互斥，点击里空间标签将自动替换。'
+                : '当前为里空间作品（可同时勾选 Restricted 与 NSFW，与 Normal 互斥），在广场中仅已验证组织成员可见；已发布作品可随时切换回 Normal。'}
             </p>
           </fieldset>
         </section>
