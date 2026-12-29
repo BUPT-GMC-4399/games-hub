@@ -53,6 +53,7 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `PATCH` | `/api/my-games/:id` | 会话 Cookie 或 MCP 令牌（作者） | 按 UUID 更新作品资料或包体（`multipart/form-data`） |
 | `GET` | `/api/my-games/:id/cover/:file` | 是（作者） | 获取自己草稿作品的私有封面图 |
 | `GET` | `/api/native/:id/:sha256` | 是 | 下载已发布的独立 Windows 游戏或网页游戏的 Windows 附件，指纹不带扩展名 |
+| `GET` | `/api/showcase/:id/:file` | 视文件而定 | 读取预告片和宣传图，或登录后下载 APK。使用作品详情返回的 `file` |
 
 ## 玩家数据
 
@@ -142,5 +143,20 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 创建或编辑作品时，使用 `multipart/form-data` 的 `game_file` 上传主文件。网页游戏可用 `windows_file` 同时上传或单独替换 EXE。省略该字段保留现有附件，传 `remove_windows=true` 移除附件。没有网页包时只传 EXE 会创建独立 Windows 游戏。
 
 附带 EXE 的网页作品保留 `single_html` 或 `zip_bundle` 类型，另返回 `windows_entry_file`（小写 SHA-256 加 `.exe`）和 `windows_size_bytes`。独立 Windows 作品使用 `kind=windows_exe`、`entry_file` 和 `file_size_bytes`，没有网页试玩地址。按 `kind=windows_exe` 筛选时包含这两种可下载作品。
+
+同一表单还接受下列可选字段。编辑时省略字段会保留已有值，传入空文本会清空相应说明。
+
+| 字段 | 值 | 替换或移除 |
+| --- | --- | --- |
+| `android_file` | 单个 APK，最大 80 MiB | 重新上传替换，传 `remove_android=true` 移除 |
+| `trailer_file` | 单个 MP4，最大 80 MiB | 重新上传替换，传 `remove_trailer=true` 移除 |
+| `screenshot_file` | PNG、JPG、WebP，每张最大 5 MiB，最多保留 8 张 | 重复传入可追加多张，按 `remove_screenshot=<file>` 逐张移除，先移除后追加 |
+| `release_version` | 单行文本，最多 40 字 | 展示版本号 |
+| `release_notes` | 最多 2000 字 | 当前版本更新说明 |
+| `requirements` | 最多 1000 字 | 设备要求和兼容性说明 |
+
+作品列表和详情返回 `has_android`。详情的 `showcase` 包含 `android`、`trailer`、`screenshots` 数组以及以上三个文本字段。单个文件以 `{file, size, sha256}` 表示，大小单位为字节。缺少 APK 或视频时对应属性为 `null`。用 `/api/showcase/:id/:file` 访问文件，支持单段字节范围请求（206，范围无效返回 416）。
+
+素材可见性跟随作品，草稿仅作者可预览。APK 需要登录且作品已发布。移除或替换后旧地址失效。不能在同一次请求中移除又替换同一个 APK 或视频。网页包回滚不改变这些字段。
 
 已发布的版本资源和公开封面可缓存一年。作品撤回后，已缓存的副本仍可能被读取。兼容旧作品 ID 的可变地址和作者私有封面使用 `no-store`。客户端支持 gzip 时，服务端会压缩传输至少 1 KiB 的文本、JSON、XML、SVG 和 WebAssembly 文件。

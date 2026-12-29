@@ -11,7 +11,7 @@
 
 ## 功能特性
 
-- **上传与发布**。网页端接受单文件 `.html` / `.htm`（最大 40 MiB）、静态 `.zip` 工程包或独立 Windows `.exe`（后两种最大 80 MiB）。EXE 发布后，登录玩家可从网页或桌面游戏库下载。在「我的看板」保存草稿、修改封面和介绍、替换包体或公开发布。[上传与打包规范](docs/guide/uploading-games.md) · [引擎导出指南](docs/guide/engines-and-export.md)
+- **上传与发布**。网页端接受单文件 `.html` / `.htm`（最大 40 MiB）、静态 `.zip` 工程包或独立 Windows `.exe`（后两种最大 80 MiB）。同一作品页可提供网页试玩、Windows EXE 和 Android APK 下载。创作者可添加预告片、截图、版本说明和运行要求。登录玩家也可从桌面游戏库下载 Windows 版。[上传与打包规范](docs/guide/uploading-games.md) · [引擎导出指南](docs/guide/engines-and-export.md)
 - **GitHub Release 导入**。绑定 GitHub 账号和自己名下的公开仓库后，可在「我的看板」导入最大 60 MiB 的 Release ZIP 附件。更新沿用原试玩链接和互动数据，七天内可回滚包体。[导入步骤](docs/guide/uploading-games.md#从-github-release-导入) · [发布 Skill](.agents/README.md#发布-skill)
 - **玩家数据**。登录后在「我的看板 → 游玩历史」继续游玩、导入导出个人存档和自定义内容。游戏可使用同一套[玩家数据接口](docs/guide/player-data.md)保存本机草稿，并让玩家主动公开题库与对局回放。个人存档的用法见[单文件示例](examples/player-data.html)。
 - **沙盒试玩与联机**。按 F11 切换全屏，按 <kbd>Shift</kbd> + <kbd>&#96;</kbd> 打开控制台，向作者提交建议或附截图的 Bug 报告。作者在「我的看板 → 玩家反馈」查看。平台的 2–8 人 WebSocket 房间支持语音，玩家可选择仅收听或开麦。[联机接入指南](docs/multiplayer/index.md)
@@ -104,13 +104,19 @@ npm run dev
 
 在 `docs/` 运行 `npm run build` 后，前端开发服务也可在 `http://127.0.0.1:5173/docs/` 提供静态文档。热更新代理与独立后端托管的配置见 [本地开发与部署](docs/reference/deployment.md)。
 
+### 验证多平台作品页
+
+启动使用独立测试数据库和数据目录的本地服务，在 `frontend/` 下将 `GAMES_HUB_TEST_URL` 指向 `http://127.0.0.1:端口`，运行 `npm run test:showcase`。需要 Chromium 浏览器和支持 libx264 的 FFmpeg，可用 `PLAYWRIGHT_CHANNEL` 和 `FFMPEG_BIN` 指定。测试会创建临时账号和作品，用合成数据验证下载、播放、撤回和替换，不会安装程序。
+
+服务会在内存中缓存站点入口。重新构建并替换前端文件后，请重启本地服务再验证。
+
 ### 环境变量
 
 | 变量 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `DATABASE_URL` | *必填* | PostgreSQL 数据库连接字符串 |
 | `PORT` | `8080` | HTTP 服务监听端口 |
-| `DATA_DIR` | `./data` | 游戏解压产物（`games/`）与封面图（`covers/`）存储目录 |
+| `DATA_DIR` | `./data` | 游戏包（`games/`）、封面（`covers/`）、APK 和宣传素材（`showcase/`）存储目录，备份时应与数据库一起保存 |
 | `FRONTEND_DIR` | `../frontend/dist` | 前端构建产物目录 |
 | `DOCS_DIR` | `<FRONTEND_DIR>/docs` | 可选覆盖纯静态文档产物目录（生产默认位于 `/dist/docs`） |
 | `COOKIE_SECURE` | `false` | 是否为会话 Cookie 启用 `Secure` 属性（生产 HTTPS 下为 `true`） |

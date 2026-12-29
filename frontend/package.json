@@ -10,6 +10,7 @@
     "test:library": "node tests/game-library.mjs",
     "test:assets": "node tests/play-assets.mjs",
     "test:windows": "node tests/windows-download.mjs",
+    "test:showcase": "node tests/windows-download.mjs --showcase",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173"
   },

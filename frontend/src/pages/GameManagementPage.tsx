@@ -4,6 +4,8 @@ import {
   api,
   formatBytes,
   GAME_UPLOAD_LIMITS_MIB,
+  MAX_SCREENSHOTS,
+  showcaseUrl,
   type GameBundleVersions,
   type GameSaveProgress,
   type GameStatus,
@@ -275,6 +277,50 @@ function GithubReleasePanel({ game, githubLinked, onChanged }: {
   );
 }
 
+function LocalPreview({ file, video = false }: { file: File; video?: boolean }) {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  if (!src) return null;
+  return video
+    ? <video controls playsInline preload="metadata" src={src} className="aspect-video w-full rounded-lg bg-black" />
+    : <img alt={file.name} src={src} className="aspect-video w-full rounded-lg object-cover" />;
+}
+
+function Attachment({ game, kind }: { game: ManagedGame | null; kind: 'android' | 'trailer' }) {
+  const [remove, setRemove] = useState(false);
+  const [file, setFile] = useState<File>();
+  const current = game?.showcase?.[kind];
+  const video = kind === 'trailer';
+  const label = video ? '预告片' : 'Android 版下载';
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <div className="min-w-0 space-y-2">
+      <label className={labelClass}>
+        {label}（可选）
+        <input ref={input} type="file" name={kind + '_file'} accept={video ? '.mp4' : '.apk'}
+          className={fileClass} disabled={remove} onChange={e => setFile(e.target.files?.[0])} />
+        <span className={hintClass}>{video
+          ? `MP4，最大 ${GAME_UPLOAD_LIMITS_MIB.trailer} MiB。建议使用 H.264 视频和 AAC 音频。`
+          : `APK，最大 ${GAME_UPLOAD_LIMITS_MIB.apk} MiB。作为网页或 Windows 作品的附件，登录后可下载。`}</span>
+      </label>
+      {current && <label className="flex items-center gap-2 text-sm text-slate-300">
+        <input type="checkbox" name={'remove_' + kind} value="true" checked={remove} onChange={e => {
+          setRemove(e.target.checked);
+          setFile(undefined);
+          if (input.current) input.current.value = '';
+        }} />
+        保存时移除原{label}（{formatBytes(current.size)}）
+      </label>}
+      {video && !remove && (file ? <LocalPreview file={file} video /> : game && current &&
+        <video src={showcaseUrl(game.id, current)} className="aspect-video w-full rounded-lg bg-black" controls playsInline preload="metadata" />)}
+    </div>
+  );
+}
+
 function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'onSaved' | 'onDeleted'> & {
   game: ManagedGame | null;
 }) {
@@ -286,6 +332,10 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [removeCover, setRemoveCover] = useState(false);
   const [removeWindows, setRemoveWindows] = useState(false);
+  const [shots, setShots] = useState<File[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const savedShots = game?.showcase?.screenshots ?? [];
+  const shotCount = savedShots.length - removed.length + shots.length;
   const [selectedMain, setSelectedMain] = useState<File>();
   const windowsInput = useRef<HTMLInputElement>(null);
   const nativeOnly = selectedMain ? /\.exe$/i.test(selectedMain.name) : game?.kind === 'windows_exe';
@@ -318,10 +368,16 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
     event.preventDefault();
     if (busy) return;
     const data = new FormData(event.currentTarget);
-    for (const field of ['game_file', 'windows_file', 'cover_file']) {
+    for (const field of ['game_file', 'windows_file', 'cover_file', 'android_file', 'trailer_file']) {
       const file = data.get(field);
       if (file instanceof File && !file.name) data.delete(field);
     }
+    if (shotCount > MAX_SCREENSHOTS) {
+      setError(`最多保留 ${MAX_SCREENSHOTS} 张宣传图，请先移除多余的图片。`);
+      return;
+    }
+    for (const file of removed) data.append('remove_screenshot', file);
+    for (const file of shots) data.append('screenshot_file', file);
     if (removeCover) data.set('remove_cover', 'true');
     if (removeWindows) data.set('remove_windows', 'true');
     data.set('space_tags', spaceTags.join(','));
@@ -403,6 +459,21 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
             描述
             <textarea name="description" rows={6} maxLength={4000} defaultValue={game?.description} className={inputClass} />
           </label>
+          <details className="rounded-xl border border-violet-300/15 p-4" open={!!game?.showcase?.release_version}>
+            <summary className="cursor-pointer text-sm font-medium text-violet-200">版本与运行要求（可选）</summary>
+            <div className="mt-4 grid gap-3">
+              <label className={labelClass}>版本号
+                <input name="release_version" maxLength={40} placeholder="例如 1.2.0" defaultValue={game?.showcase?.release_version} className={inputClass} />
+              </label>
+              <label className={labelClass}>更新说明
+                <textarea name="release_notes" rows={4} maxLength={2000} defaultValue={game?.showcase?.release_notes} className={inputClass} />
+              </label>
+              <label className={labelClass}>运行要求
+                <textarea name="requirements" rows={3} maxLength={1000} placeholder="系统版本、设备要求及各平台联机兼容性" defaultValue={game?.showcase?.requirements} className={inputClass} />
+              </label>
+              <p className={hintClass}>这些信息在作品页展示。替换或回滚游戏包后，请核对版本说明。</p>
+            </div>
+          </details>
           <label className={labelClass}>
             标签
             <input name="tags" defaultValue={game?.tags.join(', ')} aria-describedby="game-tags-hint" className={inputClass} />
@@ -508,6 +579,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
             </label>
             {!nativeOnly && <label className={labelClass}>
               Windows 版下载（可选）
+              {game?.kind === 'windows_exe' && <span className="text-sm text-amber-200">网页将替换原有 EXE。若要保留 Windows 下载，请在此重新选择 EXE。</span>}
               {game?.windows_size_bytes && <span className={hintClass}>当前 EXE · {formatBytes(game.windows_size_bytes)} · 选择新文件可替换</span>}
               <input ref={windowsInput} name="windows_file" type="file" accept=".exe" className={fileClass}
                 disabled={removeWindows} onChange={e => suggestTitle(e.target.files?.[0])} />
@@ -520,6 +592,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
               }} />
               保存时移除 Windows 附件
             </label>}
+            <Attachment game={game} kind="android" />
           </section>
 
           <section aria-labelledby="game-cover" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
@@ -558,6 +631,46 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
             )}
           </section>
         </div>
+
+        <section className={`${panelClass} min-w-0 space-y-4 p-4 sm:p-6 lg:col-span-2`} aria-labelledby="media-title">
+          <h2 id="media-title" className="font-heading text-lg font-semibold text-white">作品展示</h2>
+          <div className="grid min-w-0 gap-6 md:grid-cols-[2fr_3fr]">
+            <Attachment game={game} kind="trailer" />
+            <div className="min-w-0 space-y-3">
+              <label className={labelClass}>宣传图与实机截图（{shotCount} / {MAX_SCREENSHOTS}）
+                <input type="file" multiple accept=".png,.jpg,.jpeg,.webp" className={fileClass}
+                  disabled={shotCount >= MAX_SCREENSHOTS}
+                  onChange={e => {
+                    const files = Array.from(e.target.files ?? []);
+                    e.target.value = '';
+                    if (files.length + shotCount > MAX_SCREENSHOTS) {
+                      setError(`还可添加 ${MAX_SCREENSHOTS - shotCount} 张宣传图，请重新选择。`);
+                      return;
+                    }
+                    setError('');
+                    setShots([...shots, ...files]);
+                  }} />
+                <span className={hintClass}>PNG、JPG 或 WebP，每张最大 {GAME_UPLOAD_LIMITS_MIB.screenshot} MiB。新图按选择顺序排在已有图片后。</span>
+              </label>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {game && savedShots.map((shot, index) => {
+                  const gone = removed.includes(shot.file);
+                  return <button key={shot.file} type="button" className="space-y-1 text-sm text-violet-200" onClick={() => {
+                    setRemoved(gone ? removed.filter(name => name !== shot.file) : [...removed, shot.file]);
+                  }}>
+                    <img src={showcaseUrl(game.id, shot)} alt={'宣传图 ' + (index + 1)}
+                      className={`aspect-video w-full rounded-lg object-cover ${gone ? 'opacity-30' : ''}`} />
+                    {gone ? '撤销移除' : '移除'}
+                  </button>;
+                })}
+                {shots.map((file, index) => <button key={index} type="button" className="min-w-0 space-y-1 text-sm text-violet-200"
+                  onClick={() => setShots(shots.filter((_, i) => i !== index))}>
+                  <LocalPreview file={file} />取消添加
+                </button>)}
+              </div>
+            </div>
+          </div>
+        </section>
 
         <div className="space-y-3 lg:col-span-2">
           <p role="status" className="sr-only">{progress ? progressLabel : ''}</p>

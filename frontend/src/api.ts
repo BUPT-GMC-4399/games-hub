@@ -126,6 +126,12 @@ export interface GameBundleVersions {
   previous: GameBundleVersion | null;
 }
 
+export interface ShowcaseFile {
+  file: string;
+  size: number;
+  sha256: string;
+}
+
 export interface GameCardItem {
   id: string;
   slug: string;
@@ -135,6 +141,7 @@ export interface GameCardItem {
   kind: 'single_html' | 'zip_bundle' | 'windows_exe';
   windows_entry_file?: string;
   windows_size_bytes?: number;
+  has_android?: boolean;
   category: string;
   tags: string[];
   space_tags: SpaceTag[];
@@ -158,6 +165,14 @@ export interface GameCardItem {
 }
 
 export interface GameDetail extends GameCardItem {
+  showcase?: {
+    android: ShowcaseFile | null;
+    trailer: ShowcaseFile | null;
+    screenshots: ShowcaseFile[];
+    release_version: string;
+    release_notes: string;
+    requirements: string;
+  };
   description: string;
   author_bio: string;
   author_follower_count: number;
@@ -233,7 +248,10 @@ export function nativeUrl(game: GameCardItem) {
   return `/api/native/${game.id}/${name.slice(0, 64)}`;
 }
 
-export const GAME_UPLOAD_LIMITS_MIB = { html: 40, zip: 80, exe: 80, cover: 5 } as const;
+export const showcaseUrl = (id: string, asset: ShowcaseFile) =>
+  `/api/showcase/${id}/${encodeURIComponent(asset.file)}`;
+export const GAME_UPLOAD_LIMITS_MIB = { html: 40, zip: 80, exe: 80, cover: 5, apk: 80, trailer: 80, screenshot: 5 } as const;
+export const MAX_SCREENSHOTS = 8;
 
 export interface McpToken {
   id: string;
@@ -254,6 +272,18 @@ async function sendGameForm(
 ): Promise<ManagedGame> {
   const game = form.get('game_file');
   const windows = form.get('windows_file');
+  const additional = [
+    ['android_file', /\.apk$/i, 'Android APK', GAME_UPLOAD_LIMITS_MIB.apk],
+    ['trailer_file', /\.mp4$/i, 'MP4 预告片', GAME_UPLOAD_LIMITS_MIB.trailer],
+    ['screenshot_file', /\.(png|jpe?g|webp)$/i, 'PNG、JPG 或 WebP 宣传图', GAME_UPLOAD_LIMITS_MIB.screenshot],
+  ] as const;
+  for (const [key, pattern, label, max] of additional) {
+    for (const asset of form.getAll(key)) {
+      if (!(asset instanceof File) || !pattern.test(asset.name) || !asset.size || asset.size > max * 1024 ** 2) {
+        throw new Error(`请选择不超过 ${max} MiB 的${label}。`);
+      }
+    }
+  }
   if (windows instanceof File && (!/\.exe$/i.test(windows.name) || windows.size > GAME_UPLOAD_LIMITS_MIB.exe * 1024 ** 2)) {
     throw new Error(`请选择不超过 ${GAME_UPLOAD_LIMITS_MIB.exe} MiB 的 Windows EXE 文件。`);
   }
@@ -282,7 +312,7 @@ async function sendGameForm(
     }
   }
 
-  const hasFiles = game instanceof File || windows instanceof File || cover instanceof File;
+  const hasFiles = game instanceof File || windows instanceof File || cover instanceof File || additional.some(([key]) => form.has(key));
   onProgress(hasFiles ? { stage: 'uploading' } : { stage: 'saving' });
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();

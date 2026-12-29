@@ -324,6 +324,7 @@ pub async fn get_profile(
     let liked_games = sqlx::query_as::<_, GameItem>(
         "SELECT
             g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
+            (g.showcase->'android'->>'file') IS NOT NULL AS has_android,
             g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
@@ -370,6 +371,7 @@ async fn published_games_by(
     let games = sqlx::query_as::<_, GameItem>(
         "SELECT
             g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
+            (g.showcase->'android'->>'file') IS NOT NULL AS has_android,
             g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,

@@ -143,6 +143,7 @@ pub struct GameItem {
     pub windows_entry_file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_size_bytes: Option<i64>,
+    pub has_android: bool,
     pub file_size_bytes: i64,
     pub play_count: i64,
     pub like_count: i64,
@@ -188,6 +189,7 @@ fn cover_url(id: Uuid, status: GameStatus, file: Option<&str>) -> Option<String>
 pub struct GameDetail {
     #[serde(flatten)]
     pub item: GameItem,
+    pub showcase: crate::showcase::Showcase,
     pub description: String,
     pub play_url: Option<String>,
     pub cover_url: Option<String>,
@@ -374,7 +376,7 @@ pub(crate) struct StoredBundle {
     pub file_size_bytes: i64,
 }
 
-fn game_extension(filename: &str) -> String {
+pub(crate) fn game_extension(filename: &str) -> String {
     Path::new(filename)
         .extension()
         .and_then(|e| e.to_str())
@@ -866,6 +868,7 @@ pub(crate) async fn query_games(
         "SELECT
             g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags,
             g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
+            (g.showcase->'android'->>'file') IS NOT NULL AS has_android,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
@@ -929,6 +932,8 @@ async fn fetch_game_detail(
     struct DetailRow {
         #[sqlx(flatten)]
         item: GameItem,
+        #[sqlx(json)]
+        showcase: crate::showcase::Showcase,
         description: String,
         author_bio: String,
         author_follower_count: i64,
@@ -952,7 +957,8 @@ async fn fetch_game_detail(
     let sql = format!(
         "SELECT
             g.id, g.slug, g.title, g.summary, g.description, g.kind, g.category, g.tags, g.space_tags,
-            g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
+            g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes, g.showcase,
+            (g.showcase->'android'->>'file') IS NOT NULL AS has_android,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
@@ -981,6 +987,7 @@ async fn fetch_game_detail(
     let cover_url = row.item.cover_url();
     Ok(GameDetail {
         item: row.item,
+        showcase: row.showcase,
         description: row.description,
         play_url,
         cover_url,
@@ -1078,6 +1085,7 @@ pub(crate) struct ParsedGameForm {
     pub game_file: Option<GameUpload>,
     pub windows_file: Option<GameUpload>,
     pub remove_windows: bool,
+    pub showcase: crate::showcase::Changes,
     pub cover_file: Option<(String, Vec<u8>)>,
 }
 
@@ -1087,13 +1095,16 @@ fn upload_read_error(field: &'static str, received_bytes: u64, err: &io::Error) 
 }
 
 fn upload_too_large(max_bytes: usize) -> AppError {
+    if max_bytes < 1024 * 1024 {
+        return AppError::bad_request("字段内容过长");
+    }
     AppError::bad_request(format!(
         "uploaded file exceeds {} MiB limit",
         max_bytes / (1024 * 1024)
     ))
 }
 
-async fn read_bounded_field(
+pub(crate) async fn read_bounded_field(
     field: Field,
     name: &'static str,
     max_bytes: usize,
@@ -1157,6 +1168,11 @@ async fn parse_game_multipart(
     })? {
         let name = field.name().unwrap_or("").to_owned();
         match name.as_str() {
+            "release_version" | "release_notes" | "requirements" | "android_file"
+            | "trailer_file" | "screenshot_file" | "remove_android" | "remove_trailer"
+            | "remove_screenshot" => {
+                form.showcase.read(state, &name, field).await?;
+            }
             "title" => form.title = Some(field.text().await.unwrap_or_default()),
             "slug" => form.slug = Some(field.text().await.unwrap_or_default()),
             "status" => {
@@ -1320,6 +1336,9 @@ pub(crate) async fn save_game(
         None
     };
     let previous = existing.as_ref().map(|game| &game.item);
+    let showcase = form
+        .showcase
+        .apply(existing.as_ref().map(|g| &g.showcase))?;
 
     let title = form
         .title
@@ -1496,8 +1515,8 @@ pub(crate) async fn save_game(
     let write = sqlx::query(
         "INSERT INTO games (id, slug, author_id, title, summary, description, kind, category,
                             tags, space_tags, cover_file, entry_file, file_size_bytes, status, bundle_id,
-                            windows_bundle_id, windows_entry_file, windows_size_bytes, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, clock_timestamp())
+                            windows_bundle_id, windows_entry_file, windows_size_bytes, showcase, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, clock_timestamp())
          ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title,
              summary = EXCLUDED.summary, description = EXCLUDED.description, kind = EXCLUDED.kind,
              category = EXCLUDED.category, tags = EXCLUDED.tags, space_tags = EXCLUDED.space_tags,
@@ -1505,6 +1524,7 @@ pub(crate) async fn save_game(
              entry_file = EXCLUDED.entry_file, file_size_bytes = EXCLUDED.file_size_bytes,
              windows_bundle_id = EXCLUDED.windows_bundle_id, windows_entry_file = EXCLUDED.windows_entry_file,
              windows_size_bytes = EXCLUDED.windows_size_bytes,
+             showcase = EXCLUDED.showcase,
              status = EXCLUDED.status, bundle_id = EXCLUDED.bundle_id, updated_at = EXCLUDED.updated_at",
     )
     .bind(id)
@@ -1525,6 +1545,7 @@ pub(crate) async fn save_game(
     .bind(windows_id)
     .bind(windows_entry)
     .bind(windows_size)
+    .bind(sqlx::types::Json(&showcase))
     .execute(&mut *tx)
     .await;
 
@@ -1551,6 +1572,10 @@ pub(crate) async fn save_game(
     };
     tx.commit().await?;
 
+    form.showcase.commit();
+    if let Some(old) = &existing {
+        old.showcase.retire(state, &showcase).await;
+    }
     let retired_bundle = previous_bundle.filter(|id| !kept_previous && Some(*id) != bundle_id);
     let retired_cover = previous_cover.filter(|file| Some(*file) != cover_file);
     cleanup_game_files(state, retired_bundle, retired_cover).await;
@@ -1647,6 +1672,7 @@ async fn delete_owned_game(
     }
     cleanup_game_files(state, game.item.bundle_id, game.item.cover_file.as_deref()).await;
     cleanup_game_files(state, game.item.windows_bundle_id, None).await;
+    game.showcase.retire(state, &Default::default()).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1964,7 +1990,7 @@ pub async fn serve_my_cover(
     cover_response(state, &cover, "no-store").await
 }
 
-async fn open_asset(path: &Path) -> AppResult<(tokio::fs::File, u64)> {
+pub(crate) async fn open_asset(path: &Path) -> AppResult<(tokio::fs::File, u64)> {
     let file = tokio::fs::File::open(path)
         .await
         .map_err(|err| match err.kind() {
