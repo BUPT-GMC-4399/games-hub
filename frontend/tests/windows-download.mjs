@@ -27,7 +27,8 @@ const html = file(Buffer.from('<!doctype html><p>Browser game</p>'),'index.html'
 try {
   const context = await browser.newContext({baseURL});
   await context.addInitScript(() => {
-    Object.defineProperty(Element.prototype,'requestPointerLock',{value(){throw Error('Pointer lock disabled');}});
+    window.lockRequests = 0;
+    Object.defineProperty(Element.prototype,'requestPointerLock',{value(){window.lockRequests++; throw Error('Pointer lock disabled');}});
   });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
@@ -118,6 +119,10 @@ try {
   await page.frameLocator('iframe').getByText('Browser game').waitFor();
   assert.equal(await download.count(),0);
   const last = await patch({windows_file:file(exe)});
+  if (process.argv.includes('--showcase')) {
+    const { exerciseShowcase } = await import('./game-showcase.mjs');
+    await exerciseShowcase({browser, baseURL, page, api, patch, play, edit, game:last, html, file, exe});
+  }
   assert.ok((await api.delete(edit)).ok());
   assert.equal((await api.get(pathFor(last))).status(),404);
   assert.deepEqual(errors,[]);

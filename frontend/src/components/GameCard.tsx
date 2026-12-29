@@ -80,7 +80,7 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
 
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0B19]/85 via-transparent to-transparent opacity-80 transition group-hover:opacity-95" />
 
-        <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1.5">
+        <div className="absolute inset-x-3 top-3 flex flex-wrap items-center gap-1.5">
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold backdrop-blur-md ${
               isSingle
@@ -96,6 +96,9 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
             {native ? 'Windows EXE' : isSingle ? '单 HTML' : 'ZIP 工程'}
             {!native && game.windows_entry_file && <><Download size={13} /> Windows</>}
           </span>
+          {game.has_android && <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/35 bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-emerald-200">
+            <Download size={13} aria-hidden /> Android
+          </span>}
           {game.space_tags?.includes('restricted') && (
             <span className="rounded-full border border-amber-400/45 bg-amber-500/25 px-2 py-0.5 text-[11px] font-semibold text-amber-100 backdrop-blur-md">
               Restricted

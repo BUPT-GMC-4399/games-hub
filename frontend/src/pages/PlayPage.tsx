@@ -4,6 +4,7 @@ import {
   Download,
   Check,
   FileCode2,
+  Film,
   FolderArchive,
   Heart,
   Maximize2,
@@ -22,13 +23,15 @@ import {
   avatarUrl,
   formatBytes,
   nativeUrl,
+  showcaseUrl,
   formatRelativeTime,
   type GameCardItem,
   type GameDetail,
   type UserPublic,
 } from '../api';
 import { GameComments } from '../components/GameComments';
-import { WindowsDownload } from '../components/WindowsDownload';
+import { PlatformDownload } from '../components/PlatformDownload';
+import { GameGallery } from '../components/GameGallery';
 import { PlayConsole } from '../components/PlayConsole';
 import { Avatar } from '../components/Navbar';
 import { RoomVoice } from '../components/RoomVoice';
@@ -542,6 +545,10 @@ export function PlayPage({
 
   const native = stageGame.kind === 'windows_exe';
   const download = nativeUrl(stageGame);
+  const info = game?.showcase;
+  const apk = info?.android;
+  const androidDownload = apk && <PlatformDownload key={apk.file} game={stageGame} android={apk}
+    href={showcaseUrl(stageGame.id, apk)} signedIn={!!user} onLogin={() => onOpenAuth('login')} />;
   const isOwner = user?.id === stageGame.author_id;
   const isSingle = stageGame.kind === 'single_html';
 
@@ -556,10 +563,22 @@ export function PlayPage({
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           返回广场
         </button>
+        {(info?.trailer || !!info?.screenshots.length) && (
+          <button type="button" aria-controls="game-gallery"
+            className="mr-auto inline-flex h-9 items-center gap-1.5 rounded-xl border border-violet-300/20 px-3 text-xs font-medium text-violet-200 hover:bg-violet-400/10"
+            onClick={() => {
+              const gallery = document.getElementById('game-gallery');
+              gallery?.focus({ preventScroll: true });
+              gallery?.scrollIntoView({ block: 'center' });
+            }}>
+            <Film size={15} aria-hidden />{info.trailer ? (info.screenshots.length ? '预告片与截图' : '查看预告片') : '查看宣传图'}
+          </button>
+        )}
 
         {!native && <div className="flex flex-wrap items-center gap-2">
-          {download && <WindowsDownload key={download} game={stageGame} href={download}
+          {download && <PlatformDownload key={download} game={stageGame} href={download}
             signedIn={!!user} onLogin={() => onOpenAuth('login')} />}
+          {androidDownload}
           <button
             type="button"
             onClick={() => setIframeKey((k) => k + 1)}
@@ -600,9 +619,12 @@ export function PlayPage({
             <h1 className="break-words text-2xl font-bold text-white">{stageGame.title}</h1>
             <p className="text-sm leading-6 text-slate-300">可在桌面端游戏库中下载并加入频道语音。EXE 会在本机运行，请核实作者和文件来源。</p>
             <div className="break-all font-mono text-xs text-slate-400">SHA-256 · {stageGame.entry_file.slice(0, 64)}</div>
-            {user && download ? <a href={download} download className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 font-semibold text-white hover:bg-violet-500">
-              <Download size={18} />下载 Windows 版</a> :
-              <button disabled={!!user} onClick={() => onOpenAuth('login')} className="rounded-xl bg-violet-600 px-5 py-3 text-white">{user ? '下载暂不可用' : '登录后下载'}</button>}
+            <div className="flex flex-wrap items-center gap-3">
+              {user && download ? <a href={download} download className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 font-semibold text-white hover:bg-violet-500">
+                <Download size={18} />下载 Windows 版</a> :
+                <button disabled={!!user} onClick={() => onOpenAuth('login')} className="rounded-xl bg-violet-600 px-5 py-3 text-white">{user ? '下载暂不可用' : '登录后下载'}</button>}
+              {androidDownload}
+            </div>
           </div>
         </section>
       ) : stage}
@@ -610,6 +632,7 @@ export function PlayPage({
       {actionError && <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{actionError}</p>}
       {game && <div className="mt-6 grid gap-6 lg:grid-cols-12">
         <div className="min-w-0 space-y-6 lg:col-span-8">
+          <GameGallery key={game.id} game={game} />
           <div className="rounded-2xl border border-violet-300/14 bg-[#151428] p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
@@ -631,6 +654,7 @@ export function PlayPage({
                   <span className="text-xs text-slate-400">
                     更新于 {formatRelativeTime(game.updated_at)}
                   </span>
+                  {info?.release_version && <span className="wrap-anywhere text-xs text-violet-200">版本 {info.release_version}</span>}
                 </div>
                 <h1 className="mt-2.5 font-heading text-2xl font-bold text-white">{game.title}</h1>
                 {game.summary && <p className="mt-1.5 text-sm text-slate-300">{game.summary}</p>}
@@ -709,6 +733,14 @@ export function PlayPage({
               </div>
             )}
 
+            {info?.release_notes && <section className="mt-4 border-t border-violet-300/12 pt-4">
+              <h2 className="text-sm font-semibold text-white">更新说明</h2>
+              <p className="mt-2 wrap-anywhere whitespace-pre-wrap text-sm leading-6 text-slate-300">{info.release_notes}</p>
+            </section>}
+            {info?.requirements && <section className="mt-4 border-t border-violet-300/12 pt-4">
+              <h2 className="text-sm font-semibold text-white">运行要求</h2>
+              <p className="mt-2 wrap-anywhere whitespace-pre-wrap text-sm leading-6 text-slate-300">{info.requirements}</p>
+            </section>}
             {game.tags.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
                 {game.tags.map((tag) => (
