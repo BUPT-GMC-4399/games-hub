@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Expand, Film, Play, X } from 'lucide-react';
 import { showcaseUrl, type GameDetail } from '../api';
 
-const control = 'inline-grid size-9 place-items-center rounded-lg border border-white/15 bg-black/40 text-white hover:bg-violet-600 focus-visible:outline-2 focus-visible:outline-violet-300';
+const control = 'hub-btn size-11 p-0';
 
 export function GameGallery({ game }: { game: GameDetail }) {
   const [selected, select] = useState(0);
@@ -26,9 +26,9 @@ export function GameGallery({ game }: { game: GameDetail }) {
   }
   return (
     <section id="game-gallery" tabIndex={-1} aria-label="游戏影像"
-      className="overflow-hidden rounded-2xl border border-violet-300/15 bg-[#151428] focus-visible:outline-violet-300">
-      <div className="flex items-center justify-between gap-3 px-4 py-3">
-        <h2 aria-live="polite" className="flex items-center gap-2 font-heading font-semibold text-white">
+      className="hub-panel overflow-hidden focus-visible:outline-violet-300">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <h2 aria-live="polite" className="flex items-center gap-2 text-lg font-semibold text-white">
           <Film className="size-4 text-violet-300" aria-hidden />{active.label}
         </h2>
         {entries.length > 1 && <div className="flex items-center gap-2">

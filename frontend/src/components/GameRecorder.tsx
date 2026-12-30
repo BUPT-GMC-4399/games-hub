@@ -7,7 +7,7 @@ const limit = 4 * 1024 * 1024;
 const maxSeconds = 89; // Leave room for the last encoder frame.
 const sessionSeconds = 145;
 const reviewSeconds = 10;
-const action = 'cursor-pointer rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white hover:bg-violet-500';
+const action = 'hub-btn hub-primary';
 type Stage = 'consent' | 'pending' | 'recording' | 'stopping' | 'review';
 type Request = {
   port: MessagePort;
@@ -196,9 +196,9 @@ export function GameRecorder({ frame, title }: {
   if (!job || !stage) return null;
   const remaining = Math.max(0, Math.ceil((job.deadline - now) / 1000));
   const discard = <button type="button" data-recorder="cancel" onClick={() => cancel()}
-    className="cursor-pointer rounded-lg border border-white/20 px-3 py-2 text-slate-100">取消</button>;
+    className="hub-btn">取消</button>;
   if (stage === 'recording' || stage === 'stopping') {
-    return <div ref={bar} className="flex shrink-0 flex-wrap items-center gap-2 bg-[#201326] px-3 py-2 text-sm text-white">
+    return <div ref={bar} className="flex shrink-0 flex-wrap items-center gap-2 bg-rose-950 px-3 py-2 text-sm text-white">
       <Mic className="size-4 text-rose-400" aria-hidden />
       <span className="mr-auto font-mono">录音中 · {Math.max(0, Math.floor((now - job.startedAt!) / 1000))} / {job.duration} 秒</span>
       <button type="button" data-recorder="stop" className={action} disabled={stage === 'stopping'}
@@ -206,7 +206,7 @@ export function GameRecorder({ frame, title }: {
     </div>;
   }
   return <dialog ref={dialog} aria-label="Games Hub 录音" onCancel={event => { event.preventDefault(); cancel(); }}
-    className="fixed inset-0 m-auto w-[min(26rem,94vw)] rounded-2xl border border-violet-300/30 bg-[#151428] p-5 text-sm text-slate-100 backdrop:bg-black/60">
+    className="fixed inset-0 m-auto w-[min(26rem,94vw)] hub-panel p-5 text-sm text-slate-100 backdrop:bg-black/60">
     <h2 tabIndex={-1} className="font-semibold text-violet-200">Games Hub · 麦克风录音</h2>
     <p className="my-3 break-words">《<bdi>{title}</bdi>》请求一段录音。每次最多 {maxSeconds} 秒，切换标签页会取消。
       只有点击「交给作品」后，游戏才能获取并分享这段声音。</p>

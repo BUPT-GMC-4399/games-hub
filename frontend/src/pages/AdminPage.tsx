@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  CalendarDays,
   Check,
   Copy,
   ExternalLink,
@@ -35,7 +36,7 @@ function Toggle({
   hint: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-xl border border-violet-300/14 bg-[#0E0E1F] px-4 py-3">
+    <div className="flex items-center justify-between gap-4 rounded-xl border border-violet-300/14 bg-(--color-background) px-4 py-3">
       <div>
         <label htmlFor={id} className="block cursor-pointer text-sm font-medium text-slate-100">
           {label}
@@ -48,7 +49,7 @@ function Toggle({
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${
+        className={`relative inline-flex h-6 w-11 shrink-0 after:absolute after:-inset-y-2.5 after:inset-x-0 cursor-pointer items-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${
           checked ? 'bg-violet-600' : 'bg-slate-700'
         }`}
       >
@@ -199,11 +200,11 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
   }
 
   return (
-    <main className="mx-auto max-w-4xl px-4 pb-16 pt-6 sm:px-6">
+    <main className="mx-auto max-w-5xl px-4 pb-16 pt-6 sm:px-6">
       <button
         type="button"
         onClick={() => onNavigate('/')}
-        className="mb-4 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-300/15 bg-[#141326] px-3 text-xs font-medium text-slate-300 transition hover:border-violet-400/40 hover:text-white"
+        className="mb-3 inline-flex min-h-11 items-center gap-2 rounded-md text-sm text-slate-300 hover:text-violet-200"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         返回广场
@@ -211,8 +212,8 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2.5 font-heading text-2xl font-bold text-white">
-            <ShieldCheck className="h-6 w-6 text-amber-300" aria-hidden="true" />
+          <h1 className="hub-title flex items-center gap-2.5">
+            <ShieldCheck className="size-7 text-violet-300" aria-hidden="true" />
             管理员站点配置
           </h1>
         </div>
@@ -229,29 +230,32 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
         )}
       </div>
 
-      <nav aria-label="管理员配置" className="mt-5 flex flex-wrap gap-2">
+      <nav aria-label="管理员配置" className="mt-5 flex flex-wrap items-center gap-1 sm:gap-2">
         {([{ id: 'users', label: '用户与权限' }, { id: 'github', label: 'GitHub 登录' }] as const).map(({ id, label }) => (
           <button
             key={id}
             type="button"
             aria-pressed={tab === id}
             onClick={() => setTab(id)}
-            className={`min-h-11 cursor-pointer rounded-xl border px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-violet-400 ${tab === id ? 'border-violet-400/45 bg-violet-500/25 text-white' : 'border-violet-300/15 bg-[#141326] text-slate-300 hover:bg-[#211E3D]'}`}
+            className="hub-tab max-sm:px-2"
           >
             {label}
           </button>
         ))}
+        <button className="hub-btn ml-auto" type="button" onClick={() => onNavigate('/admin/events')}>
+          <CalendarDays size={17} aria-hidden />活动管理
+        </button>
       </nav>
       {loading ? (
-        <div role="status" className="mt-6 h-80 animate-pulse rounded-2xl bg-[#151428]">
+        <div role="status" className="mt-6 h-80 animate-pulse rounded-2xl bg-(--color-surface)">
           <span className="sr-only">正在加载站点配置…</span>
         </div>
       ) : (
-        <div className="mt-6 space-y-6">
+        <div className="mt-4 space-y-6">
           {error && !settings && <p role="alert" className="text-sm text-rose-300">{error}</p>}
           {tab === 'github' && settings && <form
             onSubmit={saveSettings}
-            className="space-y-5 rounded-2xl border border-violet-300/16 bg-[#151428] p-4 sm:p-6"
+            className="space-y-5 hub-panel p-4 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 font-heading text-base font-semibold text-white">
@@ -297,7 +301,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
                   value={clientId}
                   onChange={(e) => setClientId(e.target.value)}
                   placeholder="Ov23li..."
-                  className="h-10 w-full rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 text-sm text-slate-100 placeholder:text-slate-500 font-mono-num focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
+                  className="hub-input font-mono-num"
                 />
               </div>
 
@@ -318,10 +322,10 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
                       ? `已保存 (${settings.github_client_secret_hint})，留空保持不变`
                       : '粘贴 GitHub OAuth App 的 Client Secret'
                   }
-                  className="h-10 w-full rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
+                  className="hub-input"
                 />
                 {settings?.has_github_client_secret && (
-                  <label className="mt-1.5 inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-400">
+                  <label className="mt-1.5 inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-400">
                     <input
                       type="checkbox"
                       checked={clearSecret}
@@ -346,13 +350,13 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
                     value={callbackUrl}
                     onChange={(e) => setCallbackUrl(e.target.value)}
                     placeholder={settings?.suggested_callback_url}
-                    className="h-11 min-w-0 flex-1 rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 text-base text-slate-100 placeholder:text-slate-500 font-mono-num focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30 sm:text-xs"
+                    className="hub-input font-mono-num flex-1"
                   />
                   <button
                     type="button"
                     onClick={copyCallback}
                     title="复制回调地址到 GitHub OAuth App"
-                    className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-violet-300/18 bg-[#1D1B36] px-3 text-xs text-slate-200 hover:border-violet-400/50"
+                    className="hub-btn shrink-0"
                   >
                     {copiedCb ? (
                       <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
@@ -362,7 +366,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
                     {copiedCb ? '已复制' : '复制'}
                   </button>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-xs text-slate-400">
                   在 GitHub OAuth App 中填写的回调地址必须与此完全一致
                 </p>
               </div>
@@ -377,9 +381,9 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
                   value={allowedOrg}
                   onChange={(e) => setAllowedOrg(e.target.value)}
                   placeholder="留空则允许所有 GitHub 用户登录表空间"
-                  className="h-10 w-full rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
+                  className="hub-input"
                 />
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-xs text-slate-400">
                   填写后会拒绝非该组织成员通过 GitHub 登录或绑定
                 </p>
               </div>
@@ -394,9 +398,9 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
                   value={privateSpaceOrg}
                   onChange={(e) => setPrivateSpaceOrg(e.target.value)}
                   placeholder="例如 BUPT-GMC-4399（留空则关闭里空间访问）"
-                  className="h-10 w-full rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
+                  className="hub-input"
                 />
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-xs text-slate-400">
                   属于该组织的成员将自动解锁里空间（<code className="text-violet-300">restricted</code> / <code className="text-violet-300">nsfw</code>），不影响普通用户访问表空间
                 </p>
               </div>
@@ -411,7 +415,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
               </p>
             )}
             {notice && (
-              <p className="rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-2.5 text-xs text-emerald-200">
+              <p role="status" className="rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-2.5 text-xs text-emerald-200">
                 {notice}
               </p>
             )}
@@ -420,7 +424,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-rose-500 px-5 text-sm font-semibold text-white shadow-lg shadow-violet-700/25 transition hover:brightness-110 disabled:opacity-60"
+                className="hub-btn hub-primary"
               >
                 <Save className="h-4 w-4" aria-hidden="true" />
                 {saving ? '保存中...' : '保存配置'}
@@ -428,7 +432,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
             </div>
           </form>}
 
-          {tab === 'users' && settings && <section className="rounded-2xl border border-violet-300/16 bg-[#151428] p-4 sm:p-6">
+          {tab === 'users' && settings && <section className="hub-panel p-4 sm:p-6">
             <h2 className="flex items-center gap-2 font-heading text-base font-semibold text-white">
               <Users className="h-4 w-4 text-violet-300" aria-hidden="true" />
               成员与管理员权限
@@ -437,14 +441,14 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
               </span>
             </h2>
 
-            <p className="mt-2 text-sm text-slate-300">普通用户可以试玩和发布作品。管理员还可以配置 GitHub 登录和管理用户角色。</p>
+            <p className="mt-2 text-sm text-slate-300">普通用户可以试玩和发布作品。管理员还可以组织活动、配置 GitHub 登录和管理用户角色。</p>
             <input
               type="search"
               aria-label="搜索用户"
               placeholder="搜索用户名、昵称或 GitHub"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="mt-4 h-11 w-full rounded-xl border border-violet-300/20 bg-[#0D0D1D] px-3 text-sm text-white placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-violet-400"
+              className="hub-input mt-4"
             />
             {roleError && <p role="alert" className="mt-3 text-sm text-rose-300">{roleError}</p>}
             {visibleUsers.length === 0 && <p role="status" className="mt-4 text-sm text-slate-300">没有匹配的用户。</p>}
@@ -481,7 +485,7 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
                     className={`min-h-11 shrink-0 cursor-pointer rounded-lg border px-3 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
                       u.is_admin
                         ? 'border-rose-400/35 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20'
-                        : 'border-violet-300/20 bg-[#1D1B36] text-slate-200 hover:border-violet-400/50'
+                        : 'border-violet-300/20 bg-(--color-card) text-slate-200 hover:border-violet-400/50'
                     }`}
                   >
                     {u.is_admin ? '取消管理员' : '设为管理员'}

@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::{
     auth::require_user,
     error::{AppError, AppResult},
+    games::AI_SLOP_CATEGORY,
     images::normalize_png,
     state::AppState,
 };
@@ -72,6 +73,23 @@ pub async fn submit(
         return Err(AppError::bad_request("请填写 1 到 2000 字的描述"));
     }
     let kind = kind.as_deref().ok_or_else(invalid)?;
+    let mut tx = state.db.begin().await?;
+    // Keep visibility and category stable until the feedback is saved.
+    let category = sqlx::query_scalar::<_, String>(
+        "SELECT category FROM games WHERE id = $1 AND status = 'published'
+         AND ($2 OR 'normal' = ANY(space_tags)) FOR SHARE",
+    )
+    .bind(game_id)
+    .bind(user.can_access_private_space)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("作品已下架或不存在"))?;
+    if kind == "bug" && category == AI_SLOP_CATEGORY {
+        return Err(AppError::forbidden(
+            "AI-Slop 作品仅接受建议，不支持 Bug 反馈",
+        ));
+    }
+
     let png = match (kind, image) {
         ("suggestion", None) => None,
         ("bug", Some(bytes)) => Some(
@@ -83,7 +101,6 @@ pub async fn submit(
         _ => return Err(invalid()),
     };
 
-    let mut tx = state.db.begin().await?;
     // Serialize concurrent submissions per player before checking the upload budget.
     sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
         .bind(user.id)
@@ -98,9 +115,9 @@ pub async fn submit(
             "提交过于频繁，请稍后再试",
         ));
     }
-    let inserted = sqlx::query(
+    sqlx::query(
         "INSERT INTO game_feedback (id, game_id, user_id, kind, description, screenshot_png)
-         SELECT $1, id, $3, $4, $5, $6 FROM games WHERE id = $2 AND status = 'published'",
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(Uuid::new_v4())
     .bind(game_id)
@@ -110,9 +127,6 @@ pub async fn submit(
     .bind(png)
     .execute(&mut *tx)
     .await?;
-    if inserted.rows_affected() == 0 {
-        return Err(AppError::not_found("作品已下架或不存在"));
-    }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -335,7 +349,31 @@ mod tests {
             .unwrap();
         assert_eq!(hidden["items"].as_array().unwrap().len(), 0);
 
-        sqlx::query("UPDATE games SET status='draft' WHERE id=$1")
+        sqlx::query("UPDATE games SET category='AI-Slop' WHERE id=$1")
+            .bind(game)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(
+            send("bug", "issue", Some(&png(64, 64))).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send("suggestion", "idea", None).await.status(),
+            StatusCode::NO_CONTENT
+        );
+        // A category change must not delete the creator's previous reports.
+        assert_eq!(load(&path, 0).await.status(), StatusCode::OK);
+        sqlx::query("UPDATE games SET space_tags=ARRAY['restricted'] WHERE id=$1")
+            .bind(game)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(
+            send("suggestion", "private", None).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        sqlx::query("UPDATE games SET status='draft', space_tags=ARRAY['normal'] WHERE id=$1")
             .bind(game)
             .execute(&db)
             .await

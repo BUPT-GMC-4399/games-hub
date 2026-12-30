@@ -25,7 +25,7 @@ export function FeedbackInbox({ games }: { games: ManagedGameCard[] | null }) {
         <h2 id="feedback-title" className="font-heading text-xl font-semibold text-white">玩家反馈</h2>
         <select
           aria-label="按作品筛选反馈"
-          className="max-w-full cursor-pointer truncate rounded-xl border border-violet-300/20 bg-[#151428] px-3 py-2 text-sm text-slate-200 sm:max-w-72"
+          className="hub-input truncate sm:max-w-72"
           value={gameId}
           onChange={(e) => { setGameId(e.target.value); setOffset(0); }}
         >
@@ -33,7 +33,7 @@ export function FeedbackInbox({ games }: { games: ManagedGameCard[] | null }) {
           {games?.map((game) => <option key={game.id} value={game.id}>{game.title}</option>)}
         </select>
       </div>
-      <div className="rounded-2xl border border-violet-300/15 bg-[#151428]">
+      <div className="hub-panel">
         {error ? (
           <p role="alert" className="p-4 text-sm text-rose-300">
             {error} <button type="button" onClick={() => setRetry((n) => n + 1)} className="ml-2 cursor-pointer text-violet-200 underline">重试</button>
@@ -41,7 +41,7 @@ export function FeedbackInbox({ games }: { games: ManagedGameCard[] | null }) {
         ) : !page ? (
           <p role="status" className="p-4 text-sm text-slate-400">正在加载反馈…</p>
         ) : page.items.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-slate-400">还没有收到反馈。玩家可以在试玩页打开控制台提交建议和 Bug 报告。</p>
+          <p className="px-4 py-6 text-sm text-slate-400">还没有收到反馈。玩家可以在试玩页的控制台提交建议。除 AI-Slop 外，其他作品也支持 Bug 报告。</p>
         ) : (
           <ul className="divide-y divide-violet-300/12">
             {page.items.map((item) => {

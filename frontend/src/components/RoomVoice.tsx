@@ -44,7 +44,7 @@ export function RoomVoice({ ticket, frame }: { ticket: string; frame: Frame }) {
   }, [ticket]);
 
   if (disconnected) {
-    return <p role="status" className="shrink-0 bg-[#151428] px-3 py-2 text-xs text-amber-200">
+    return <p role="status" className="shrink-0 bg-(--color-surface) px-3 py-2 text-xs text-amber-200">
       语音已断开，重新连接游戏后可再次加入语音。
     </p>;
   }
@@ -52,7 +52,7 @@ export function RoomVoice({ ticket, frame }: { ticket: string; frame: Frame }) {
 }
 
 const decoder = new TextDecoder();
-const button = 'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 font-semibold transition disabled:opacity-60';
+const button = 'hub-btn px-3 text-sm';
 
 function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
   const { socket, code, session, player_id } = room;
@@ -247,7 +247,7 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
   }
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-violet-300/15 bg-[#151428] px-3 py-2 text-xs text-slate-200">
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-violet-300/15 bg-(--color-surface) px-3 py-2 text-xs text-slate-200">
       <Headphones className="h-4 w-4 text-violet-300" aria-hidden />
       <span className="mr-auto" role="status">
         房间语音 <span className="font-mono text-slate-400">{code}</span>
@@ -260,13 +260,13 @@ function VoiceControls({ room, frame }: { room: Room; frame: Frame }) {
             {mic === 'on' ? <Mic className="h-4 w-4" aria-hidden /> : <MicOff className="h-4 w-4" aria-hidden />}
             {mic === 'pending' ? '等待授权' : mic === 'on' ? '关麦' : '开麦'}
           </button>
-          <button type="button" onClick={leave} className={`${button} border-rose-400/25 text-rose-200 hover:bg-rose-500/15`}>
+          <button type="button" onClick={leave} className={`${button} hub-danger`}>
             <PhoneOff className="h-4 w-4" aria-hidden /> 退出语音
           </button>
         </>
       ) : (
         <button type="button" disabled={joining} onClick={join}
-          className={`${button} border-violet-400/35 bg-violet-600 text-white hover:bg-violet-500`}>
+          className={`${button} hub-primary`}>
           {joining ? '正在加入…' : '加入语音'}
         </button>
       )}

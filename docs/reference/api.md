@@ -40,7 +40,7 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 
 | 方法 | 路径 | 登录 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/games` | 可选 | 查询已发布作品列表（支持 `q`、`category`、`tag`、`sort`、`feed`、`limit`、`offset`） |
+| `GET` | `/api/games` | 可选 | 查询已发布作品，支持 `q`、`category`、`kind`、`tag`、`author`、`following`、`space`、`space_tag`、`sort`、`limit`、`offset` |
 | `POST` | `/api/games` | 会话 Cookie 或 MCP 令牌 | 上传并创建作品（`multipart/form-data`，支持草稿或直接发布） |
 | `GET` | `/api/games/:slug` | 可选 | 获取单个已发布作品详情 |
 | `PATCH` | `/api/games/:slug` | 是（作者） | 更新已发布作品信息或包体 |
@@ -48,12 +48,56 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `POST` | `/api/games/:slug/play` | 否 | 记录一次试玩，返回 `play_count` 和可空的 `runtime_ticket` |
 | `POST` | `/api/runtime-logs` | 试玩票据 | 试玩页批量提交事件，成功返回 204 |
 | `GET` | `/api/my-games/:id/runtime-logs` | 是（作者） | 按作品 UUID 查询最近 20 条日志，按写入时间倒序返回 `level`、`message`、`bundle_id`、`created_at`，禁止缓存 |
-| `GET` | `/api/my-games` | 是 | 获取当前创作者的全部作品（含草稿与已发布） |
+| `GET` | `/api/my-games` | 是 | 获取当前创作者的草稿和已发布作品，包含 `category` 和 `space_tags` |
 | `GET` / `DELETE` | `/api/my-games/:id` | 会话 Cookie（作者） | 按 UUID 查看或删除自己的作品（含草稿） |
 | `PATCH` | `/api/my-games/:id` | 会话 Cookie 或 MCP 令牌（作者） | 按 UUID 更新作品资料或包体（`multipart/form-data`） |
 | `GET` | `/api/my-games/:id/cover/:file` | 是（作者） | 获取自己草稿作品的私有封面图 |
 | `GET` | `/api/native/:id/:sha256` | 是 | 下载已发布的独立 Windows 游戏或网页游戏的 Windows 附件，指纹不带扩展名 |
 | `GET` | `/api/showcase/:id/:file` | 视文件而定 | 读取预告片和宣传图，或登录后下载 APK。使用作品详情返回的 `file` |
+
+### 作品分类与可见性
+
+`GET /api/games` 省略 `category`、传空值或传 `all` 时，结果和总数都排除 AI-Slop。单独查询原型时使用 `GET /api/games?category=AI-Slop`。分类名称忽略大小写，返回统一的 `AI-Slop`。
+
+上传和编辑表单的 `category` 字段接受 `arcade`、`action`、`puzzle`、`strategy`、`rpg`、`3d`、`rhythm`、`casual`、`other` 和 `AI-Slop`。新建时默认 `arcade`，编辑时省略该字段保留原分类。
+
+分类与空间权限相互独立。表单中 `space_tags=normal` 表示表空间。里空间使用 `restricted`、`nsfw` 或两者的逗号分隔组合，不能与 `normal` 混用。列表默认查询表空间，具备里空间权限的用户可用 `space=private` 查询里空间，或用 `space=all` 查询两个空间。
+
+## 活动与 Game Jam
+
+活动和作品均用 UUID 标识。报名、投稿和管理操作使用登录会话 Cookie。页面操作见[活动指南](/guide/events)。
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/api/events` | 公开 | 已发布的活动数组，依次展示进行中、即将开始、已结束的活动 |
+| `GET` | `/api/events/:id` | 公开 | 已发布活动详情、公开投稿 `submissions` 和当前用户投稿的 `my_game_id`，无投稿时为 `null` |
+| `PUT` / `DELETE` | `/api/events/:id/join` | 登录 | 报名或取消报名。须在截止前操作，取消前先撤回投稿 |
+| `PUT` / `DELETE` | `/api/events/:id/submission` | 已报名 | 提交或更换作品时传 `{"game_id":"作品 UUID"}`，撤回时使用 `DELETE` |
+| `GET` / `POST` | `/api/admin/events` | 管理员 | 列出全部活动（含草稿）或创建活动 |
+| `GET` / `PUT` / `DELETE` | `/api/admin/events/:id` | 管理员 | 读取含报名名单的详情、完整更新活动或删除活动 |
+| `DELETE` | `/api/admin/events/:id/submissions/:game_id` | 管理员 | 按作品 UUID 移除公开投稿，保留报名和原游戏 |
+| `DELETE` | `/api/admin/events/:id/participants/:user_id/submission` | 管理员 | 按报名者 UUID 移除隐藏投稿。投稿已公开或不存在时返回 404 |
+
+创建和更新活动使用相同的 JSON 请求体，成功返回 `{"id":"活动 UUID"}`。其余写操作成功返回 204。
+
+```json
+{
+  "kind": "game_jam",
+  "title": "周末 48 小时 Game Jam",
+  "theme": "只用一个按键",
+  "description": "在两天内完成一款游戏。",
+  "rules": "请在作品介绍中列出团队成员。",
+  "starts_at": "2027-01-08T10:00:00Z",
+  "ends_at": "2027-01-10T10:00:00Z",
+  "published": false
+}
+```
+
+`kind` 为 `game_jam` 或 `event`（社区活动）。名称为 1 至 80 字，主题最多 120 字，介绍和规则各最多 5000 字。没有主题、介绍或规则时传空字符串。时间需带时区，结束时间必须晚于开始时间。`published=false` 表示草稿，撤回发布会保留报名和投稿。
+
+列表和详情还包含 `id`、`phase`（`upcoming`、`active`、`ended`）、`participant_count`、`submission_count` 和 `joined`。投稿列表和数量只计入当前已发布的表空间作品。仅管理员详情返回 `participants`，每项含 `user_id`、`username`、`display_name`、`joined_at` 和 `hidden_submission`。
+
+Game Jam 投稿要求 `starts_at ≤ 当前时间 < ends_at`，每人限一件本人已发布的表空间作品。社区活动只接受报名。活动已有投稿时，不能改为社区活动或把开始时间推迟到未来。未登录返回 401，缺少管理员权限返回 403，访问未公开活动的公开接口返回 404。投稿作品不符合要求返回 400，未报名或超出时间窗口返回 409。
 
 ## 玩家数据
 
@@ -94,11 +138,13 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 
 | 方法 | 路径 | 登录 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/feedback/:game_id` | 是 | 按作品 UUID 提交，限已发布作品，成功返回 204 |
+| `POST` | `/api/feedback/:game_id` | 是 | 按作品 UUID 提交，限当前用户可见的已发布作品，成功返回 204 |
 | `GET` | `/api/dashboard/feedback` | 是（作者） | 查询自己收到的反馈。可传 `game_id` 和从 0 开始的 `offset`。按时间倒序每页 20 条，返回 `items` 和 `has_more` |
 | `GET` | `/api/dashboard/feedback/:id/screenshot` | 是（作者） | 按反馈 UUID 读取 PNG 截图，响应禁止缓存 |
 
 提交请求使用 `multipart/form-data` 和请求头 `X-Games-Hub-Feedback: 1`。每个账号每 10 分钟最多提交 10 次。`description` 需要 1 至 2000 字。`kind` 为 `suggestion` 时只提交文字，为 `bug` 时必须附带 `screenshot`。截图为静态 PNG，最大 4 MiB，最长边 1600 像素，总像素不超过 100 万。前端会缩放图片并转换为 PNG。
+
+AI-Slop 仅接受 `kind=suggestion`。提交 `kind=bug` 返回 403。作品转为草稿或当前用户没有对应空间权限时返回 404。作者仍可查看作品改分类前收到的反馈和截图。
 
 ## 试玩日志
 

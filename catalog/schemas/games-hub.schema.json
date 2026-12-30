@@ -64,7 +64,8 @@
         "3d",
         "rhythm",
         "casual",
-        "other"
+        "other",
+        "AI-Slop"
       ],
       "default": "arcade",
       "description": "主站广场分类枚举值，须与后端 ALLOWED_CATEGORIES 保持一致。"

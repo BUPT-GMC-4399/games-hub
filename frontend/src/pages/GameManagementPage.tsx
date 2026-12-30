@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, ExternalLink, ImagePlus, Trash2 } from 'lucide-react';
 import {
+  ArrowLeft, Bot, CloudUpload, ExternalLink, Gamepad2, ImagePlus, Images,
+  NotebookPen, Save, Trash2,
+} from 'lucide-react';
+import {
+  AI_SLOP_CATEGORY,
   api,
   formatBytes,
   GAME_UPLOAD_LIMITS_MIB,
@@ -16,17 +20,18 @@ import {
 } from '../api';
 import { GameStatusLabel } from '../components/GameStatusLabel';
 
-const panelClass = 'rounded-2xl border border-violet-300/18 bg-[#151428]';
-const actionClass = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400 disabled:cursor-not-allowed disabled:opacity-50';
-const primaryClass = `${actionClass} bg-violet-600 text-white hover:bg-violet-700`;
-const secondaryClass = `${actionClass} border border-violet-300/25 bg-[#141326] text-slate-100 hover:border-violet-400/60`;
-const inputClass = 'min-h-11 w-full min-w-0 rounded-xl border border-violet-300/25 bg-[#0D0D1D] px-3 py-2 text-base text-slate-100 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-500/35 sm:text-sm';
+const panelClass = 'hub-panel min-w-0';
+const sectionHeading = 'flex items-center gap-2 text-lg font-semibold text-white [&>svg]:size-5 [&>svg]:text-violet-300';
+const primaryClass = 'hub-btn hub-primary';
+const secondaryClass = 'hub-btn';
+const inputClass = 'hub-input';
 const labelClass = 'grid min-w-0 gap-1.5 text-sm font-medium text-slate-200';
 const hintClass = 'text-sm font-normal leading-relaxed text-slate-400';
 const fileClass = `${inputClass} cursor-pointer file:mr-3 file:rounded-md file:border-0 file:bg-violet-400/15 file:px-2.5 file:py-1 file:font-medium file:text-violet-200`;
 
 interface GameManagementPageProps {
   gameKey: string;
+  submissionEvent?: string;
   user: UserPublic | null;
   authReady: boolean;
   onNavigate: (path: string) => void;
@@ -36,27 +41,27 @@ interface GameManagementPageProps {
 }
 
 export function GameManagementPage({
-  gameKey, user, authReady, onNavigate, onOpenAuth, onSaved, onDeleted,
+  gameKey, submissionEvent, user, authReady, onNavigate, onOpenAuth, onSaved, onDeleted,
 }: GameManagementPageProps) {
   return (
-    <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+    <main className="mx-auto max-w-7xl px-4 pt-5 pb-16 sm:px-6">
       {!authReady ? (
         <p role="status" className={hintClass}>正在加载…</p>
       ) : !user ? (
         <div className={`${panelClass} p-6`}>
-          <h1 className="mb-4 font-heading text-2xl font-bold text-white">登录后管理作品</h1>
+          <h1 className="hub-title mb-4">登录后管理作品</h1>
           <button type="button" onClick={onOpenAuth} className={primaryClass}>登录 / 注册</button>
         </div>
       ) : (
-        <GameEditor gameKey={gameKey} githubLinked={!!user.github_login} onNavigate={onNavigate} onSaved={onSaved} onDeleted={onDeleted} />
+        <GameEditor gameKey={gameKey} submissionEvent={submissionEvent} githubLinked={!!user.github_login} onNavigate={onNavigate} onSaved={onSaved} onDeleted={onDeleted} />
       )}
     </main>
   );
 }
 
 function GameEditor({
-  gameKey, githubLinked, onNavigate, onSaved, onDeleted,
-}: Pick<GameManagementPageProps, 'onNavigate' | 'onSaved' | 'onDeleted'> & { gameKey: string; githubLinked: boolean }) {
+  gameKey, submissionEvent, githubLinked, onNavigate, onSaved, onDeleted,
+}: Pick<GameManagementPageProps, 'submissionEvent' | 'onNavigate' | 'onSaved' | 'onDeleted'> & { gameKey: string; githubLinked: boolean }) {
   const [game, setGame] = useState<ManagedGame | null>(null);
   const [error, setError] = useState('');
 
@@ -74,14 +79,14 @@ function GameEditor({
       <button
         type="button"
         onClick={() => onNavigate('/dashboard')}
-        className={`${actionClass} mb-2 -ml-4 text-violet-200 hover:bg-violet-400/10`}
+        className="mb-2 inline-flex min-h-11 items-center gap-2 text-sm text-slate-300 hover:text-violet-200"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         我的看板
       </button>
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h1 className="min-w-0 break-words font-heading text-3xl font-bold tracking-tight text-white">
+          <h1 className="hub-title min-w-0 wrap-anywhere">
             {game?.title ?? (gameKey === 'new' ? '新建作品' : '管理作品')}
           </h1>
           {game && <GameStatusLabel status={game.status} />}
@@ -93,7 +98,15 @@ function GameEditor({
           </button>
         )}
       </header>
-      {game ? (
+      {submissionEvent && (
+        <div className="hub-panel mb-5 flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+          <p>{game?.status === 'published' && game.space_tags.includes('normal')
+            ? '作品已公开，可返回 Game Jam 选择这件作品投稿。'
+            : '先将作品发布到表空间，再返回 Game Jam 投稿。'}</p>
+          <button type="button" className="hub-btn" onClick={() => onNavigate(`/events/${submissionEvent}`)}>返回活动</button>
+        </div>
+      )}
+      {game && (
         <GithubReleasePanel
           game={game}
           githubLinked={githubLinked}
@@ -102,8 +115,6 @@ function GameEditor({
             if (published) onSaved(saved);
           }}
         />
-      ) : gameKey === 'new' && (
-        <p className={`${hintClass} mb-4`}>从 GitHub 发布的作品可以先保存为草稿，再导入 Release 附件。</p>
       )}
       {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : gameKey === 'new' || game ? (
         <GameForm
@@ -172,7 +183,7 @@ function GithubReleasePanel({ game, githubLinked, onChanged }: {
 
   return (
     <details className={`${panelClass} mb-4`}>
-      <summary className="cursor-pointer rounded-xl px-4 py-3 text-sm font-semibold text-violet-200 focus-visible:outline-2 focus-visible:outline-violet-400">
+      <summary className="min-h-11 cursor-pointer rounded-xl px-4 py-3 text-sm font-semibold text-violet-200 hover:text-white">
         从 GitHub 导入 Release
       </summary>
       <div className="grid gap-4 border-t border-violet-300/12 p-4" aria-busy={!!busy || loading}>
@@ -321,6 +332,35 @@ function Attachment({ game, kind }: { game: ManagedGame | null; kind: 'android' 
   );
 }
 
+function GameCategory({ game }: { game: ManagedGame | null }) {
+  const selected = game?.category ?? new URLSearchParams(window.location.search).get('category');
+  const slop = selected?.toLowerCase() === AI_SLOP_CATEGORY.toLowerCase();
+  // Keep the genre of an existing game when switching the selection back to the main catalogue.
+  const standard = game?.category && game.category !== AI_SLOP_CATEGORY ? game.category : 'arcade';
+  const choices = [
+    { value: standard, icon: Gamepad2, label: '游戏广场', hint: '常规作品，可接收玩家建议和 Bug 报告。', checked: !slop },
+    { value: AI_SLOP_CATEGORY, icon: Bot, label: AI_SLOP_CATEGORY, hint: 'AI 生成的游戏初稿，单独展示，仅收建议。', checked: slop },
+  ];
+
+  return (
+    <fieldset className="min-w-0">
+      <legend className="mb-2 text-sm font-medium text-slate-200">作品分类</legend>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {choices.map(({ value, icon: Icon, label, hint, checked }) => (
+          <label key={value} className="grid cursor-pointer grid-cols-[1fr_auto] content-start items-center gap-x-3 gap-y-1.5 rounded-xl border border-white/15 p-3.5 transition-colors hover:border-violet-300/60 has-checked:border-violet-400 has-checked:bg-violet-400/10">
+            <span className="flex items-center gap-2 text-sm font-semibold">
+              <Icon className="size-5 text-violet-300" aria-hidden />{label}
+            </span>
+            <input type="radio" name="category" value={value} defaultChecked={checked} aria-label={label}
+              aria-describedby={`category-${value}`} className="size-4 accent-violet-500" />
+            <span id={`category-${value}`} className="col-span-2 self-start text-sm leading-6 text-slate-300">{hint}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'onSaved' | 'onDeleted'> & {
   game: ManagedGame | null;
 }) {
@@ -381,6 +421,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
     if (removeCover) data.set('remove_cover', 'true');
     if (removeWindows) data.set('remove_windows', 'true');
     data.set('space_tags', spaceTags.join(','));
+    if (game && data.get('category') === game.category) data.delete('category');
     if (status === 'published' && !game?.kind && !data.has('game_file') && !data.has('windows_file')) {
       setError('发布前请上传网页游戏或独立 Windows EXE。');
       return;
@@ -425,9 +466,10 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
 
   return (
     <form onSubmit={save}>
-      <fieldset disabled={busy} className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <fieldset disabled={busy} className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,3fr)]">
         <section aria-labelledby="game-metadata" className={`${panelClass} space-y-5 p-4 sm:p-6`}>
-          <h2 id="game-metadata" className="font-heading text-lg font-semibold text-white">作品资料</h2>
+          <h2 id="game-metadata" className={sectionHeading}><NotebookPen aria-hidden />作品资料</h2>
+          <GameCategory game={game} />
           <label className={labelClass}>
             标题
             <input ref={titleInput} name="title" required maxLength={80} defaultValue={game?.title} className={inputClass} />
@@ -459,9 +501,9 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
             描述
             <textarea name="description" rows={6} maxLength={4000} defaultValue={game?.description} className={inputClass} />
           </label>
-          <details className="rounded-xl border border-violet-300/15 p-4" open={!!game?.showcase?.release_version}>
-            <summary className="cursor-pointer text-sm font-medium text-violet-200">版本与运行要求（可选）</summary>
-            <div className="mt-4 grid gap-3">
+          <details className="rounded-xl border border-white/15" open={!!game?.showcase?.release_version}>
+            <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-medium text-violet-200 hover:text-white">版本与运行要求（可选）</summary>
+            <div className="grid gap-3 px-4 pb-4">
               <label className={labelClass}>版本号
                 <input name="release_version" maxLength={40} placeholder="例如 1.2.0" defaultValue={game?.showcase?.release_version} className={inputClass} />
               </label>
@@ -479,20 +521,20 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
             <input name="tags" defaultValue={game?.tags.join(', ')} aria-describedby="game-tags-hint" className={inputClass} />
             <span id="game-tags-hint" className={hintClass}>选填，用逗号分隔，最多 3 个，每个最多 20 字。</span>
           </label>
-          <fieldset className="space-y-2.5 rounded-xl border border-violet-300/15 bg-[#0D0D1D] p-3.5">
-            <legend className="px-1 text-sm font-medium text-slate-200">空间分级标签</legend>
+          <fieldset className="min-w-0 space-y-2.5">
+            <legend className="mb-2 text-sm font-medium text-slate-200">可见范围</legend>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 aria-pressed={spaceTags.includes('normal')}
                 onClick={() => setSpaceTags(['normal'])}
-                className={`inline-flex min-h-9 cursor-pointer items-center rounded-lg border px-3 text-xs font-semibold transition ${
+                className={`inline-flex min-h-11 items-center rounded-lg border px-3 text-sm font-semibold transition-colors ${
                   spaceTags.includes('normal')
                     ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
                     : 'border-violet-300/20 text-slate-300 hover:border-violet-400/45'
                 }`}
               >
-                Normal（表空间 · 所有人可见）
+                表空间 · Normal
               </button>
               {(['restricted', 'nsfw'] as const).map((tag) => {
                 const active = spaceTags.includes(tag);
@@ -511,7 +553,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                       const next = Array.from(privateSet);
                       setSpaceTags(next.length > 0 ? next : ['normal']);
                     }}
-                    className={`inline-flex min-h-9 cursor-pointer items-center rounded-lg border px-3 text-xs font-semibold transition ${
+                    className={`inline-flex min-h-11 items-center rounded-lg border px-3 text-sm font-semibold transition-colors ${
                       active
                         ? tag === 'nsfw'
                           ? 'border-rose-400/55 bg-rose-500/25 text-rose-100'
@@ -519,22 +561,22 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                         : 'border-violet-300/20 text-slate-300 hover:border-violet-400/45'
                     }`}
                   >
-                    {tag === 'restricted' ? 'Restricted（里空间）' : 'NSFW / R18（里空间）'}
+                    {tag === 'restricted' ? '里空间 · Restricted' : '里空间 · NSFW / R18'}
                   </button>
                 );
               })}
             </div>
             <p className={hintClass}>
               {spaceTags.includes('normal')
-                ? '当前为表空间（normal），所有访问者均可在广场看到并游玩。Normal 与 Restricted / NSFW 互斥，点击里空间标签将自动替换。'
-                : '当前为里空间作品（可同时勾选 Restricted 与 NSFW，与 Normal 互斥），在广场中仅已验证组织成员可见；已发布作品可随时切换回 Normal。'}
+                ? '发布后所有访客可见。选择里空间标签可限制访问。'
+                : '发布后仅已认证的组织成员可见。两个里空间标签可以同时选择。'}
             </p>
           </fieldset>
         </section>
 
         <div className="min-w-0 space-y-5">
           <section aria-labelledby="game-publish" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
-            <h2 id="game-publish" className="font-heading text-lg font-semibold text-white">发布设置</h2>
+            <h2 id="game-publish" className={sectionHeading}><CloudUpload aria-hidden />发布设置</h2>
             <label className={labelClass}>
               发布状态
               <select name="status" value={status} onChange={(e) => setStatus(e.target.value as GameStatus)} aria-describedby="game-status-hint" className={inputClass}>
@@ -542,12 +584,13 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                 <option value="published">已发布</option>
               </select>
               <span id="game-status-hint" className={hintClass}>
-                {status === 'draft' ? '草稿仅作者可见。' : '保存后，玩家可以试玩网页游戏或登录下载 Windows 游戏。'}
+                {status === 'draft' ? '草稿仅作者可见。' : '保存后，玩家可以在线试玩或登录下载游戏。'}
+                {!game && status === 'draft' && '保存后可从 GitHub 导入 Release 附件。'}
               </span>
             </label>
             <label
               data-dragging={dragActive}
-              className={`${labelClass} rounded-xl data-[dragging=true]:ring-2 data-[dragging=true]:ring-violet-400`}
+              className={`${labelClass} rounded-xl border border-dashed border-violet-300/35 bg-violet-400/5 p-3.5 transition-colors hover:border-violet-300/70 data-[dragging=true]:bg-violet-500/20 data-[dragging=true]:ring-2 data-[dragging=true]:ring-violet-400`}
               onDragOver={(e) => {
                 e.preventDefault();
                 if (!busy) setDragActive(true);
@@ -574,7 +617,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
               <input ref={gameInput} type="file" name="game_file" accept=".html,.htm,.zip,.exe" aria-describedby="game-file-hint" className={fileClass}
                 onChange={e => { setSelectedMain(e.target.files?.[0]); suggestTitle(e.target.files?.[0]); }} />
               <span id="game-file-hint" className={hintClass}>
-                选择或拖入文件。HTML 最大 {GAME_UPLOAD_LIMITS_MIB.html} MiB，ZIP 和独立 EXE 最大 {GAME_UPLOAD_LIMITS_MIB.zip} MiB。EXE 需自带运行资源，发布后登录可下载。
+                选择或拖入 HTML（最大 {GAME_UPLOAD_LIMITS_MIB.html} MiB）、ZIP 或独立 EXE（最大 {GAME_UPLOAD_LIMITS_MIB.zip} MiB）。EXE 需包含运行资源。
               </span>
             </label>
             {!nativeOnly && <label className={labelClass}>
@@ -596,12 +639,12 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
           </section>
 
           <section aria-labelledby="game-cover" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
-            <h2 id="game-cover" className="font-heading text-lg font-semibold text-white">封面</h2>
-            <div className="flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-violet-300/18 bg-[#0D0D1D]">
+            <h2 id="game-cover" className={sectionHeading}><ImagePlus aria-hidden />封面</h2>
+            <div className="flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-(--color-background)">
               {preview ? (
                 <img src={preview} alt="游戏封面预览" className="h-full w-full object-cover" />
               ) : (
-                <ImagePlus className="h-8 w-8 text-violet-300/70" aria-hidden="true" />
+                <span className="text-sm text-slate-400">建议使用 16:9 横图</span>
               )}
             </div>
             <label className={labelClass}>
@@ -633,7 +676,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
         </div>
 
         <section className={`${panelClass} min-w-0 space-y-4 p-4 sm:p-6 lg:col-span-2`} aria-labelledby="media-title">
-          <h2 id="media-title" className="font-heading text-lg font-semibold text-white">作品展示</h2>
+          <h2 id="media-title" className={sectionHeading}><Images aria-hidden />作品展示</h2>
           <div className="grid min-w-0 gap-6 md:grid-cols-[2fr_3fr]">
             <Attachment game={game} kind="trailer" />
             <div className="min-w-0 space-y-3">
@@ -686,12 +729,14 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
           {error && <p role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">{error}</p>}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {game && (
-              <button type="button" onClick={deleteGame} className={`${actionClass} mr-auto text-rose-200 hover:bg-rose-500/15`}>
+              <button type="button" onClick={deleteGame} className="hub-btn hub-danger mr-auto">
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
                 删除作品
               </button>
             )}
-            <button type="submit" className={primaryClass}>{busy ? '处理中…' : submitLabel}</button>
+            <button type="submit" className={primaryClass}>
+              <Save className="size-4" aria-hidden />{busy ? '处理中…' : submitLabel}
+            </button>
           </div>
         </div>
       </fieldset>

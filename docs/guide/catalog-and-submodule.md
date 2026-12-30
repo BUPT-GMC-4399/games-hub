@@ -69,7 +69,7 @@
 | `version` | 是 | SemVer 2.0.0 语义化版本号（如 `1.0.0`），建议与 Git Tag `v1.0.0` 对应 |
 | `entry` | 是 | 解压根目录下的入口 HTML 相对路径（如 `index.html`），禁止以 `/` 开头或包含 `..` |
 | `source_type` | 是 | 来源类型：`git_submodule`（主站子模块）或 `git_external`（外部公开仓库） |
-| `category` | 否 | 广场分类，枚举：`arcade`、`action`、`puzzle`、`strategy`、`rpg`、`3d`、`rhythm`、`casual`、`other` |
+| `category` | 否 | [作品分类](/reference/api#作品分类与可见性)，默认为 `arcade`。AI 生成且很少迭代的原型可填 `AI-Slop` |
 | `artifact_url` | 条件 | Release 中 `dist.zip` 的 HTTPS 直链；填写时**必须同时提供** `sha256` |
 | `sha256` | 条件 | `dist.zip` 的 64 位小写 SHA-256 校验和 |
 | `download_url` | 否 | 面向玩家展示的 Release 页面或下载链接 |

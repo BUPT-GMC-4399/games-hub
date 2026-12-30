@@ -13,10 +13,10 @@ interface SettingsPageProps {
   onPasswordChanged: () => void;
 }
 
-const panel = 'rounded-2xl border border-violet-300/15 bg-[#151428] p-4 sm:p-6';
-const field = 'mt-1.5 min-h-11 w-full rounded-xl border border-violet-300/20 bg-[#0D0D1D] px-3 py-2.5 text-base text-slate-100 focus-visible:outline-2 focus-visible:outline-violet-400 sm:text-sm';
-const button = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-violet-300/25 bg-[#1D1B36] px-4 py-2 text-sm font-medium text-slate-100 hover:bg-[#272446] focus-visible:outline-2 focus-visible:outline-violet-400 disabled:cursor-not-allowed disabled:opacity-60';
-const primary = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-500 focus-visible:outline-2 focus-visible:outline-violet-300 disabled:cursor-not-allowed disabled:opacity-60';
+const panel = 'hub-panel min-w-0 p-4 sm:p-6';
+const field = 'hub-input mt-1.5';
+const button = 'hub-btn';
+const primary = 'hub-btn hub-primary';
 
 type Feedback = { text: string; error?: boolean };
 
@@ -92,7 +92,7 @@ function ProfileSettings({ user, onUserUpdated }: Pick<SettingsPageProps, 'user'
           <p className="text-sm text-slate-400">@{user.username}</p>
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
-          <label className={`${button} focus-within:outline-2 focus-within:outline-violet-400 ${busy ? 'pointer-events-none opacity-60' : ''}`}>
+          <label className={`${button} cursor-pointer focus-within:outline-2 focus-within:outline-violet-400 ${busy ? 'pointer-events-none opacity-60' : ''}`}>
             <ImagePlus className="h-4 w-4" aria-hidden="true" />
             上传头像
             <input
@@ -304,104 +304,113 @@ export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPa
   }
 
   return (
-    <main className="mx-auto max-w-3xl space-y-4 px-4 pb-16 pt-6 sm:px-6">
-      <button type="button" className={button} onClick={() => onNavigate('/dashboard')}>
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> 我的看板
-      </button>
-      <h1 className="font-heading text-2xl font-bold text-white sm:text-3xl">个人配置</h1>
-      <ProfileSettings user={user} onUserUpdated={onUserUpdated} />
+    <main className="mx-auto grid max-w-5xl items-start gap-6 px-4 pt-6 pb-16 sm:px-6 lg:grid-cols-[13rem_1fr]">
+      <aside className="lg:sticky lg:top-24">
+        <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm text-slate-300 hover:text-violet-200" onClick={() => onNavigate('/dashboard')}>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> 我的看板
+        </button>
+        <h1 className="hub-title mt-2">个人配置</h1>
+        <nav aria-label="配置分区" className="mt-4 grid grid-cols-2 gap-1 text-sm text-slate-300 sm:grid-cols-4 lg:grid-cols-1">
+          {[['profile-settings', '个人资料'], ['github-settings', 'GitHub 绑定'], ['password', '账号密码'], ['mcp-token-settings', 'MCP 令牌']].map(([id, label]) => (
+            <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center rounded-lg px-3 hover:bg-white/5 hover:text-white">{label}</a>
+          ))}
+        </nav>
+      </aside>
+      <div className="min-w-0 space-y-5">
+        <ProfileSettings user={user} onUserUpdated={onUserUpdated} />
 
-      <section className={panel} aria-labelledby="github-settings">
-        <h2 id="github-settings" className="flex items-center gap-2 font-heading text-lg font-semibold text-white">
-          <GitHubIcon className="h-5 w-5" /> GitHub 绑定
-        </h2>
-        <p className="mt-2 break-words text-sm text-slate-300">
-          {user.github_login
-            ? `已绑定 @${user.github_login}`
-            : authConfig.github_enabled
-              ? authConfig.github_private_space_org
-                ? `绑定属于 ${authConfig.github_private_space_org} 组织的 GitHub 账号后，可一键登录并解锁里空间。`
-                : '绑定后可使用 GitHub 登录当前账号。'
-              : '管理员尚未开启 GitHub 登录。'}
-        </p>
-        {user.github_login && authConfig.github_private_space_org && (
-          <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-violet-300/15 bg-[#0D0D1D] px-3.5 py-2.5 text-xs">
-            <span
-              className={`rounded-full px-2.5 py-0.5 font-semibold ${
-                user.can_access_private_space
-                  ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
-                  : 'border border-slate-500/40 bg-slate-700/40 text-slate-300'
-              }`}
-            >
-              {user.can_access_private_space
-                ? `已认证 ${authConfig.github_private_space_org} 组织成员 · 里空间已解锁`
-                : user.github_org_checked_at
-                  ? `未检测到 ${authConfig.github_private_space_org} 组织成员身份`
-                  : `尚未校验 ${authConfig.github_private_space_org} 组织成员身份`}
-            </span>
-            {authConfig.github_enabled && (
-              <a
-                href="/api/auth/github/start?mode=refresh_org"
-                className="font-medium text-violet-300 underline decoration-violet-400/50 underline-offset-4 hover:text-violet-200"
+        <section className={panel} aria-labelledby="github-settings">
+          <h2 id="github-settings" className="flex items-center gap-2 font-heading text-lg font-semibold text-white">
+            <GitHubIcon className="h-5 w-5" /> GitHub 绑定
+          </h2>
+          <p className="mt-2 break-words text-sm text-slate-300">
+            {user.github_login
+              ? `已绑定 @${user.github_login}`
+              : authConfig.github_enabled
+                ? authConfig.github_private_space_org
+                  ? `绑定属于 ${authConfig.github_private_space_org} 组织的 GitHub 账号后，可一键登录并解锁里空间。`
+                  : '绑定后可使用 GitHub 登录当前账号。'
+                : '管理员尚未开启 GitHub 登录。'}
+          </p>
+          {user.github_login && authConfig.github_private_space_org && (
+            <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-violet-300/15 bg-(--color-background) px-3.5 py-2.5 text-xs">
+              <span
+                className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                  user.can_access_private_space
+                    ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                    : 'border border-slate-500/40 bg-slate-700/40 text-slate-300'
+                }`}
               >
-                重新验证组织身份
-              </a>
-            )}
-          </div>
-        )}
-        {user.github_login && security && !security.has_password && (
-          <p className="mt-4 text-sm text-slate-300">设置站内密码后即可解绑。</p>
-        )}
-        {security?.has_password && (user.github_login || authConfig.github_enabled) && (
-          <form onSubmit={updateGithub} className="mt-4 flex flex-wrap items-end gap-3">
-            <label className="block w-full text-sm text-slate-300 sm:flex-1">
-              {user.github_login ? '确认站内密码后解绑' : '确认站内密码后绑定'}
-              <input type="password" name="password" className={field} required autoComplete="current-password" maxLength={128} />
-            </label>
-            <button type="submit" className={button} disabled={githubBusy || changing}>
-              {user.github_login ? '解绑 GitHub' : '绑定 GitHub'}
-            </button>
-          </form>
-        )}
-        {githubFeedback && <div className="mt-2"><Result feedback={githubFeedback} /></div>}
-      </section>
-
-      <section id="password" className={panel} aria-labelledby="password-settings">
-        <h2 id="password-settings" className="flex items-center gap-2 font-heading text-lg font-semibold text-white">
-          <KeyRound className="h-5 w-5 text-violet-300" aria-hidden="true" />
-          {security && !security.has_password ? '设置密码' : '修改密码'}
-        </h2>
-        <p className="mt-2 text-sm text-slate-300">保存新密码后，所有设备需要重新登录。</p>
-        {!security && !securityError && <p role="status" className="mt-4 text-sm text-slate-300">正在加载密码状态…</p>}
-        {security && (security.has_password || security.github_verified) && (
-          <form onSubmit={changePassword} className="mt-4 space-y-4">
-            {!security.github_verified && (
-              <label className="block text-sm text-slate-200">
-                当前密码
-                <input type="password" className={field} name="current_password" autoComplete="current-password" required maxLength={128} />
-              </label>
-            )}
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block text-sm text-slate-200">
-                新密码
-                <input type="password" className={field} name="new_password" autoComplete="new-password" required minLength={6} maxLength={128} />
-              </label>
-              <label className="block text-sm text-slate-200">
-                确认新密码
-                <input type="password" className={field} name="confirm_password" autoComplete="new-password" required minLength={6} maxLength={128} />
-              </label>
+                {user.can_access_private_space
+                  ? `已认证 ${authConfig.github_private_space_org} 组织成员 · 里空间已解锁`
+                  : user.github_org_checked_at
+                    ? `未检测到 ${authConfig.github_private_space_org} 组织成员身份`
+                    : `尚未校验 ${authConfig.github_private_space_org} 组织成员身份`}
+              </span>
+              {authConfig.github_enabled && (
+                <a
+                  href="/api/auth/github/start?mode=refresh_org"
+                  className="font-medium text-violet-300 underline decoration-violet-400/50 underline-offset-4 hover:text-violet-200"
+                >
+                  重新验证组织身份
+                </a>
+              )}
             </div>
-            <button type="submit" className={primary} disabled={changing || githubBusy}>
-              {changing ? '正在保存…' : '保存密码并重新登录'}
-            </button>
-          </form>
-        )}
-        {!security?.github_verified && user.github_login && authConfig.github_enabled && (
-          <a className={`${button} mt-4`} href="/api/auth/github/start?mode=password">通过 GitHub 验证后设置密码</a>
-        )}
-        <div className="mt-2"><Result feedback={securityError} /></div>
-      </section>
-      <McpTokenSettings key={user.id} />
+          )}
+          {user.github_login && security && !security.has_password && (
+            <p className="mt-4 text-sm text-slate-300">设置站内密码后即可解绑。</p>
+          )}
+          {security?.has_password && (user.github_login || authConfig.github_enabled) && (
+            <form onSubmit={updateGithub} className="mt-4 flex flex-wrap items-end gap-3">
+              <label className="block w-full text-sm text-slate-300 sm:flex-1">
+                {user.github_login ? '确认站内密码后解绑' : '确认站内密码后绑定'}
+                <input type="password" name="password" className={field} required autoComplete="current-password" maxLength={128} />
+              </label>
+              <button type="submit" className={button} disabled={githubBusy || changing}>
+                {user.github_login ? '解绑 GitHub' : '绑定 GitHub'}
+              </button>
+            </form>
+          )}
+          {githubFeedback && <div className="mt-2"><Result feedback={githubFeedback} /></div>}
+        </section>
+
+        <section id="password" className={panel} aria-labelledby="password-settings">
+          <h2 id="password-settings" className="flex items-center gap-2 font-heading text-lg font-semibold text-white">
+            <KeyRound className="h-5 w-5 text-violet-300" aria-hidden="true" />
+            {security && !security.has_password ? '设置密码' : '修改密码'}
+          </h2>
+          <p className="mt-2 text-sm text-slate-300">保存新密码后，所有设备需要重新登录。</p>
+          {!security && !securityError && <p role="status" className="mt-4 text-sm text-slate-300">正在加载密码状态…</p>}
+          {security && (security.has_password || security.github_verified) && (
+            <form onSubmit={changePassword} className="mt-4 space-y-4">
+              {!security.github_verified && (
+                <label className="block text-sm text-slate-200">
+                  当前密码
+                  <input type="password" className={field} name="current_password" autoComplete="current-password" required maxLength={128} />
+                </label>
+              )}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-sm text-slate-200">
+                  新密码
+                  <input type="password" className={field} name="new_password" autoComplete="new-password" required minLength={6} maxLength={128} />
+                </label>
+                <label className="block text-sm text-slate-200">
+                  确认新密码
+                  <input type="password" className={field} name="confirm_password" autoComplete="new-password" required minLength={6} maxLength={128} />
+                </label>
+              </div>
+              <button type="submit" className={primary} disabled={changing || githubBusy}>
+                {changing ? '正在保存…' : '保存密码并重新登录'}
+              </button>
+            </form>
+          )}
+          {!security?.github_verified && user.github_login && authConfig.github_enabled && (
+            <a className={`${button} mt-4`} href="/api/auth/github/start?mode=password">通过 GitHub 验证后设置密码</a>
+          )}
+          <div className="mt-2"><Result feedback={securityError} /></div>
+        </section>
+        <McpTokenSettings key={user.id} />
+      </div>
     </main>
   );
 }

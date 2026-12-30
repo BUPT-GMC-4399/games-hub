@@ -26,11 +26,11 @@ export function RuntimeLogs({ gameId }: { gameId: string }) {
   }, [gameId, revision]);
 
   return (
-    <div id={`logs-${gameId}`} className="mx-3 mb-3 rounded-xl border border-violet-300/10 bg-[#0F0F22] px-4 pb-2 text-xs sm:mx-4 sm:mb-4">
+    <div id={`logs-${gameId}`} className="mx-3 mb-3 hub-panel bg-(--color-background) px-4 pb-2 text-xs sm:mx-4 sm:mb-4">
       <div className="flex items-center justify-between gap-2 text-slate-400">
         <p>最近 20 条试玩事件 · 仅作者可见</p>
         <button type="button" disabled={loading} onClick={() => setRevision(n => n + 1)}
-          className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 text-violet-200 hover:text-white disabled:opacity-60">
+          className="hub-tab shrink-0 px-2 text-violet-200 disabled:opacity-60">
           <RefreshCw aria-hidden className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
           {loading ? '读取中' : '刷新'}
         </button>
