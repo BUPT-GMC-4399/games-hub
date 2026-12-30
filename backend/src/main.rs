@@ -347,12 +347,10 @@ async fn main() -> Result<()> {
         .build()
         .context("build outbound HTTP client")?;
 
-    let mut github_games = github_games::GithubGames::from_env()?;
-    github_games.org = github_games::org::Client::load(&data_dir)?;
     let state = AppState {
         db,
         http,
-        github_games: Arc::new(github_games),
+        github_games: Arc::new(github_games::GithubGames::from_env()?),
         cfg: Arc::new(AppConfig {
             data_dir,
             frontend_dir,
@@ -368,8 +366,7 @@ async fn main() -> Result<()> {
         tokio::spawn(github_games::manage_publications(state.clone()));
     }
 
-    tokio::spawn(github_games::org::worker(state.clone()));
-    let app = github_games::org::routes(events::add_routes(Route::new()))
+    let app = events::add_routes(Route::new())
         .at(
             "/mcp",
             mcp::endpoint(state.clone(), env::var("MCP_ALLOWED_HOST").ok().as_deref()),

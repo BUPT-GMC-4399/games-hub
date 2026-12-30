@@ -40,7 +40,6 @@ try {
     if (path === '/manage/games/' + game.id || path === '/settings') return route.fulfill({ path: resolve(dist, 'index.html') });
     if (/^\/assets\/[\w.-]+\.(js|css|png|webp)$/.test(path)) return route.fulfill({ path: resolve(dist, path.slice(1)) });
     if (path === '/api/upload-limits') return json(limits);
-    if (path === edit + '/org-source') return json({ organization: 'sample-org', can_create: false, repository: null, source: null });
     if (path === '/api/auth/config') return json({ github_enabled: true });
     if (path === '/api/auth/password') return json({ has_password: true });
     if (path === '/api/auth/mcp-tokens') return json([]);
@@ -80,6 +79,7 @@ try {
     repo = { status, full_name, available: status === 'ready' };
     await page.goto(origin + '/manage/games/' + game.id);
     await panel.getByText(label).waitFor();
+    assert.equal(await page.getByText(/从 GitHub 组织公开仓库同步|创建我的公开仓库/).count(), 0);
     assert.equal(await panel.locator('input,select,button').count(), 0);
     assert.equal(await releaseLink.count(), 0);
   }

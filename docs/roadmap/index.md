@@ -90,7 +90,7 @@ title: 演进路线图与多人改造 Todolist
 | `T-102` | 旧 `bundle_id` 宽限期延迟回收与孤儿文件 GC | P0 | `backend` | `T-101` | 待认领 | - | - |
 | `T-103` | 区分 `source_type`（本地上传 vs Git 仓库）与下载链接展示 | P0 | `backend` `frontend` | `T-101` | 待认领 | - | - |
 | `T-104` | 建立 `catalog/` Submodule 清单规范与 `games-hub.json` 契约 | P0 | `docs` `deploy` | 无 | 已完成 | @hiki-long | - |
-| `T-105` | 单游戏异步拉取 ZIP 同步引擎与 GitHub Webhook 热更新接口 | P0 | `backend` | `T-103` `T-104` | 开发中 | @hiki-long | - |
+| `T-105` | 单游戏异步拉取 ZIP 同步引擎与 GitHub Webhook 热更新接口 | P0 | `backend` | `T-103` `T-104` | 待认领 | - | - |
 | `T-106` | 不可变静态资源强缓存（`immutable`）与传输优化 | P1 | `backend` | `T-101` | 待认领 | - | - |
 
 ### Milestone 1 验收标准（DoD）
@@ -220,7 +220,8 @@ title: 演进路线图与多人改造 Todolist
 
 | 日期 | 贡献者 | 任务 ID | 具体做了什么（变更摘要与进展） | 关联 PR |
 | :--- | :--- | :---: | :--- | :---: |
-| 2026-12-30 | @hiki-long | T-105 部分 | 组织公开仓库支持 HTML 和静态子目录同步、Push 通知、定时复查和回滚。HTML、ZIP、EXE 和封面原文件默认不限制体积，各自容量由 JSON 配置。目录注册表自动拉取 Release ZIP 仍待实现。 | 待关联 |
+| 2026-12-30 | @hiki-long | 同步调整 | 统一站内上传与组织私有仓库自动发布流程，补充令牌配置、部署与验收说明。 | 待关联 |
+| 2026-12-30 | @hiki-long | 上传配置 | HTML、ZIP、EXE 和封面原文件默认不限制体积，各自容量由 JSON 配置。 | #71 |
 | 2026-12-03 | @hiki-long | T-205 | 升级 `backend/src/multiplayer.rs`：向后兼容扩展 `create`（`public` 与 `≤ 1 KiB` 的 `metadata`）、新增 `list_rooms` 公开房间大厅查询、扩展 `Room`/`ServerMessage::Room`（`host_id` 离房自动顺延、`public`、`metadata`）并补充单元测试；同步更新 `docs/multiplayer/index.md` 协议文档（断线重连宽限期留待后续迭代） | 待关联 |
 | 2026-12-03 | @hiki-long | T-204 | 新增同机容器 Compose 模板 `deploy/templates/game-backend.compose.yaml` 与跨机 File Provider 模板 `deploy/templates/traefik-external-backend.yaml`（统一 `traefik-net` / `websecure` / `letsencrypt` 与 `Origin: null` CORS），编写接入指南 `docs/guide/game-backend-routing.md` 并接入文档侧边栏 | #25 |
 | 2026-12-03 | @hiki-long | T-104 | 新增 `catalog/registry.json` 初始清单、`catalog/schemas/games-hub.schema.json` 与 `catalog/schemas/registry.schema.json` 标准 JSON Schema、`catalog/templates/publish-game.yml` 子仓库 Release 构建模板，以及 `docs/guide/catalog-and-submodule.md` 中文指南并接入文档侧边栏 | #24 |

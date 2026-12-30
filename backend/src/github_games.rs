@@ -1,5 +1,4 @@
 mod managed;
-pub(crate) mod org;
 mod organization;
 mod package;
 mod publish;
@@ -10,14 +9,13 @@ pub(crate) use publish::{manage_publications, publication};
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use poem::{
     handler,
     http::StatusCode,
     web::{Data, Path, cookie::CookieJar},
 };
 use serde::Deserialize;
-use sqlx::{FromRow, PgConnection};
+use sqlx::PgConnection;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -32,8 +30,6 @@ const CACHE_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Default)]
 pub(crate) struct GithubGames {
-    pub org: org::Client,
-    client: reqwest::Client,
     organization: Option<Organization>,
     work: Notify,
     releases: Notify,
@@ -63,88 +59,9 @@ fn valid_repo_component(value: &str, max_len: usize) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-#[derive(Debug, FromRow)]
-struct Game {
-    bundle_id: Option<Uuid>,
-    updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Deserialize)]
-struct BindRepository {
-    repository: String,
-}
-
-fn repo_name(input: &str) -> Option<(&str, &str)> {
-    let input = input.trim();
-    let path = input.strip_prefix("https://github.com/").unwrap_or(input);
-    let (owner, repo) = path.trim_end_matches('/').split_once('/')?;
-    let repo = repo.strip_suffix(".git").unwrap_or(repo);
-    (valid_repo_component(owner, 39) && valid_repo_component(repo, 100)).then_some((owner, repo))
-}
-
-fn github_unavailable() -> AppError {
-    AppError::new(
-        StatusCode::BAD_GATEWAY,
-        "GitHub 暂时无法访问或请求达到上限，请稍后重试",
-    )
-}
-
-async fn linked_owner(conn: &mut PgConnection, user_id: Uuid) -> AppResult<i64> {
-    sqlx::query_scalar::<_, Option<i64>>("SELECT github_id FROM users WHERE id = $1 FOR UPDATE")
-        .bind(user_id)
-        .fetch_optional(conn)
-        .await?
-        .flatten()
-        .ok_or_else(|| AppError::forbidden("请先在账号设置中绑定 GitHub"))
-}
-
-async fn owned_game(conn: &mut PgConnection, user_id: Uuid, game_id: Uuid) -> AppResult<Game> {
-    sqlx::query_as(
-        "SELECT bundle_id, updated_at FROM games WHERE id = $1 AND author_id = $2 FOR UPDATE",
-    )
-    .bind(game_id)
-    .bind(user_id)
-    .fetch_optional(conn)
-    .await?
-    .ok_or_else(|| AppError::not_found("找不到作品"))
-}
-
-pub(crate) async fn ensure_publishable(
-    conn: &mut PgConnection,
-    bundle_id: Uuid,
-    user_id: Uuid,
-) -> AppResult<()> {
-    let blocked: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-        SELECT 1 FROM game_bundle_versions v WHERE v.bundle_id=$1 AND v.org_repo_id IS NOT NULL
-          AND NOT EXISTS (
-              SELECT 1 FROM github_org_repositories r JOIN users u ON u.id=r.user_id
-              WHERE r.repo_id=v.org_repo_id AND r.user_id=$2 AND r.github_id=u.github_id
-          )
-        )",
-    )
-    .bind(bundle_id)
-    .bind(user_id)
-    .fetch_one(conn)
-    .await?;
-    if blocked {
-        return Err(AppError::conflict("请重新关联组织公开仓库或上传新包体"));
-    }
-    Ok(())
-}
-
 impl GithubGames {
     pub(crate) fn from_env() -> anyhow::Result<Self> {
-        let mut games = Self {
-            client: reqwest::Client::builder()
-                .user_agent("BUPT-GMC-4399/games-hub")
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(8))
-                .read_timeout(Duration::from_secs(45))
-                .timeout(Duration::from_secs(60))
-                .build()?,
-            ..Self::default()
-        };
+        let mut games = Self::default();
         let token = std::env::var("GITHUB_GAMES_TOKEN").unwrap_or_default();
         if !token.trim().is_empty() {
             let org = std::env::var("GITHUB_GAMES_ORG").unwrap_or_else(|_| "BUPT-GMC-4399".into());
@@ -200,7 +117,7 @@ pub(crate) async fn retire_current(
         "INSERT INTO game_bundle_versions (bundle_id, game_id, kind, entry_file, file_size_bytes, retired_at)
          SELECT bundle_id, id, kind, entry_file, file_size_bytes, clock_timestamp()
          FROM games WHERE id = $1 AND bundle_id IS NOT NULL AND bundle_id <> $2
-         ON CONFLICT (bundle_id) DO UPDATE SET retired_at = clock_timestamp(), auto_sync = FALSE",
+         ON CONFLICT (bundle_id) DO UPDATE SET retired_at = clock_timestamp()",
     )
     .bind(game_id)
     .bind(next)
@@ -235,10 +152,6 @@ pub async fn rollback(
 ) -> AppResult<StatusCode> {
     let user = require_user(state, jar).await?;
     let mut tx = state.db.begin().await?;
-    sqlx::query("SELECT repo_id FROM github_org_repositories WHERE user_id=$1 FOR UPDATE")
-        .bind(user.id)
-        .execute(&mut *tx)
-        .await?;
     sqlx::query_scalar::<_, Uuid>("SELECT id FROM games WHERE id=$1 AND author_id=$2 FOR UPDATE")
         .bind(game_id)
         .bind(user.id)
@@ -265,7 +178,6 @@ pub async fn rollback(
             "回滚到独立 EXE 前，请先移除当前的 Windows 附件",
         ));
     }
-    ensure_publishable(&mut tx, previous, user.id).await?;
     if !tokio::fs::try_exists(state.games_dir().join(previous.to_string())).await? {
         return Err(AppError::not_found("回滚包体已不可用"));
     }
