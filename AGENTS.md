@@ -11,7 +11,7 @@
 - [.agents/](.agents/README.md)：项目规则位于 `.agents/rules/`，发布 Skill 通过 `.agents/skills` 子模块获取。
   - [worktree-and-mr.md](.agents/rules/worktree-and-mr.md)：**新需求开发与提交流程**（基于远端 `origin/main` 最新自动在 `.worktrees/<name>/` 创建精炼命名的独立工作树、隔离 `targets/frontend` 与 `targets/backend` 编译产物、推送前先本地 `rebase origin/main`，并以“常规提交前缀 + 中文说明”创建 MR/PR 合入 `main`）。
   - [auto-dispatch.md](.agents/rules/auto-dispatch.md)：**特殊指令「自动派发」规范**（触发后在任务完成并通过本地验证时自动推送 PR，等待检查通过并在可合并时自动合并；若无法合并则自动 `rebase origin/main` 处理冲突、重跑验证、重新推送并重试合并）。
-  - [release-versioning.md](.agents/rules/release-versioning.md)：**发版 Tag 与版本递增规范**（要求 `vx.x.x` 三段纯数字格式，推荐从 `v0.0.1` 依次递增，并基于远端 `origin/main` 发布）。
+  - [release-versioning.md](.agents/rules/release-versioning.md)：**发版 Tag 与版本递增规范**。正式版和 Nightly 都以生产站 `/api/health` 的实际部署版本与提交为准。GitHub Latest 和最高标签可能包含未上线的版本。
 
 ## 特殊指令
 
@@ -27,7 +27,8 @@
   - ZIP 解包必须保留路径穿越（Zip Slip）、符号链接、文件数量与解压体积上限校验。
   - 会话 Cookie 必须保持 `HttpOnly` 与 `/api` 路径隔离。
 - 测试与示例只使用合成数据；不得提交 `.env`、私钥、数据库导出或本地 `data/` 上传产物。
-- 除明确触发「自动派发」特殊指令（按 [auto-dispatch.md](.agents/rules/auto-dispatch.md) 自动推送并合并 PR）外，未经用户明确要求，不要执行 `git push`、合并 PR、打 `v*` tag 或部署远端服务器；发版打标须遵循 [release-versioning.md](.agents/rules/release-versioning.md) 的 `vx.x.x` 规范（推荐从 `v0.0.1` 递增）。
+- 除明确触发「自动派发」特殊指令（按 [auto-dispatch.md](.agents/rules/auto-dispatch.md) 自动推送并合并 PR）外，未经用户明确要求，不要执行 `git push`、合并 PR、打 `v*` tag 或部署远端服务器。
+- 正式发版按 [release-versioning.md](.agents/rules/release-versioning.md) 核对线上版本，去掉可能的 `_nightly` 后缀，**默认只递增最后一位 patch**，包括新功能和数据库迁移。只有用户明确指定时才升级中间位或首位。例如线上为 `v0.7.1`，即使保留了未部署的 `v0.8.0`，下一版仍为 `v0.7.2`。跳过已占用的末位，保留历史标签。无法确认线上版本时停止发版。
 
 ## 全站页面布局
 
