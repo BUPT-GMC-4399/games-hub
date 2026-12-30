@@ -18,6 +18,7 @@ mod seed;
 mod showcase;
 mod social;
 mod state;
+mod upload_limits;
 
 use std::{
     env,
@@ -333,6 +334,7 @@ async fn main() -> Result<()> {
     std::fs::create_dir_all(data_dir.join("games"))?;
     std::fs::create_dir_all(data_dir.join("covers"))?;
 
+    upload_limits::init(&data_dir)?;
     let db = connect_db_with_retry(&database_url).await?;
     sqlx::migrate!("./migrations").run(&db).await?;
 
@@ -345,10 +347,12 @@ async fn main() -> Result<()> {
         .build()
         .context("build outbound HTTP client")?;
 
+    let mut github_games = github_games::GithubGames::from_env()?;
+    github_games.org = github_games::org::Client::load(&data_dir)?;
     let state = AppState {
         db,
         http,
-        github_games: Arc::new(github_games::GithubGames::from_env()?),
+        github_games: Arc::new(github_games),
         cfg: Arc::new(AppConfig {
             data_dir,
             frontend_dir,
@@ -364,12 +368,14 @@ async fn main() -> Result<()> {
         tokio::spawn(github_games::manage_publications(state.clone()));
     }
 
-    let app = events::add_routes(Route::new())
+    tokio::spawn(github_games::org::worker(state.clone()));
+    let app = github_games::org::routes(events::add_routes(Route::new()))
         .at(
             "/mcp",
             mcp::endpoint(state.clone(), env::var("MCP_ALLOWED_HOST").ok().as_deref()),
         )
         .at("/api/health", get(health))
+        .at("/api/upload-limits", get(upload_limits::public_limits))
         .at("/api/auth/config", get(oauth::public_auth_config))
         .at("/api/auth/register", post(auth::register))
         .at("/api/auth/login", post(auth::login))

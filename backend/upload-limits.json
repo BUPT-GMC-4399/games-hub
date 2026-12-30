@@ -1,0 +1,14 @@
+{
+  "zip_mib": null,
+  "unpacked_mib": 2048,
+  "zip_files": 1000,
+  "exe_mib": null,
+  "html_mib": null,
+  "cover_mib": null,
+  "apk_mib": 80,
+  "trailer_mib": 80,
+  "screenshot_mib": 5,
+  "mcp_file_mib": 16,
+  "mcp_request_mib": 32,
+  "gzip_html_mib": 120
+}

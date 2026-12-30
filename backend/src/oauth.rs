@@ -1038,6 +1038,7 @@ pub async fn unlink_github(
         .await?
         .ok_or_else(|| AppError::conflict("账号状态已变更，请重试"))?;
     crate::github_games::detach_repository(&mut tx, user.id).await?;
+    crate::github_games::org::detach(&mut tx, user.id).await?;
     sqlx::query(
         "UPDATE sessions SET github_password_verified_id = NULL, github_password_verified_until = NULL
          WHERE user_id = $1 AND github_password_verified_id IS NOT NULL",

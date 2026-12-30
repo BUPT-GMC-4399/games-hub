@@ -61,6 +61,7 @@ export default defineConfig({
         items: [
           { text: 'HTTP API 速查', link: '/reference/api' },
           { text: '本地开发与部署', link: '/reference/deployment' },
+          { text: 'GitHub App 服务端配置', link: '/reference/github-app' },
           { text: '游戏后端接入与转发', link: '/guide/game-backend-routing' },
         ],
       },

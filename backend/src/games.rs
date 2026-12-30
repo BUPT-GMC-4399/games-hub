@@ -30,8 +30,7 @@ use crate::{
 };
 
 // Limit expansion of compressed inputs only. Larger HTML goes over the wire as-is.
-const MAX_UNCOMPRESSED_BYTES: u64 = 120 * 1024 * 1024;
-const MAX_ZIP_FILES: usize = 1000;
+use crate::upload_limits::{self, MIB, check_size, limits};
 const MAX_SLUG_LEN: usize = 60;
 const MAX_GAME_TAGS: usize = 3;
 const COPY_BUFFER_BYTES: usize = 128 * 1024;
@@ -347,7 +346,7 @@ fn parse_tags(raw: &str, previous: &[String]) -> Result<Vec<String>, AppError> {
     Ok(tags)
 }
 
-fn sanitize_rel_path(raw: &str) -> Option<PathBuf> {
+pub(crate) fn sanitize_rel_path(raw: &str) -> Option<PathBuf> {
     let normalized = raw.replace('\\', "/");
     if normalized.contains('\0') {
         return None;
@@ -485,7 +484,12 @@ pub(crate) fn store_game_bundle(upload: GameUpload, dest_dir: &Path) -> AppResul
         GameUpload::Html(upload) => store_html(&tmp_dir, upload),
         GameUpload::GzipHtml(upload) => store_gzip_html(&tmp_dir, upload.file),
         GameUpload::Exe(upload) => store_exe(&tmp_dir, upload),
-        GameUpload::Zip(upload) => extract_zip_bundle(upload.file, upload.bytes, &tmp_dir),
+        GameUpload::Zip(upload) => extract_zip_bundle(
+            upload.file,
+            upload.bytes,
+            &tmp_dir,
+            (limits().unpacked_mib * MIB) as u64,
+        ),
     };
 
     let result = res.and_then(|bundle| {
@@ -502,6 +506,7 @@ pub(crate) fn store_game_bundle(upload: GameUpload, dest_dir: &Path) -> AppResul
 fn store_exe(dir: &Path, mut upload: UploadFile) -> AppResult<StoredBundle> {
     use sha2::{Digest, Sha256};
     let bytes = upload.bytes;
+    check_size(bytes, limits().exe_mib)?;
     let file = upload.file.as_file_mut();
     let invalid = || AppError::bad_request("请选择完整的 Windows EXE 游戏文件，不能上传 DLL");
     file.rewind()?;
@@ -606,6 +611,7 @@ fn html_bundle(bytes: u64) -> StoredBundle {
 
 fn store_html(dir: &Path, upload: UploadFile) -> AppResult<StoredBundle> {
     let bytes = upload.bytes;
+    check_size(bytes, limits().html_mib)?;
     if bytes == 0 {
         return Err(AppError::bad_request("HTML file must not be empty"));
     }
@@ -615,7 +621,10 @@ fn store_html(dir: &Path, upload: UploadFile) -> AppResult<StoredBundle> {
 
 fn store_gzip_html(dir: &Path, mut compressed: NamedTempFile) -> AppResult<StoredBundle> {
     compressed.rewind()?;
-    let mut input = MultiGzDecoder::new(compressed).take(MAX_UNCOMPRESSED_BYTES + 1);
+    let max_html = limits()
+        .gzip_html_mib
+        .min(limits().html_mib.unwrap_or(usize::MAX));
+    let mut input = MultiGzDecoder::new(compressed).take((max_html * MIB) as u64 + 1);
     let mut output = fs::File::create(dir.join("index.html"))?;
     let mut buffer = vec![0; COPY_BUFFER_BYTES];
     let mut bytes = 0;
@@ -627,10 +636,10 @@ fn store_gzip_html(dir: &Path, mut compressed: NamedTempFile) -> AppResult<Store
             break;
         }
         bytes += read as u64;
-        if bytes > MAX_UNCOMPRESSED_BYTES {
-            return Err(AppError::bad_request(
-                "解压后的 HTML 超过 120 MiB，请直接上传 HTML 原件",
-            ));
+        if bytes > (max_html * MIB) as u64 {
+            return Err(AppError::bad_request(format!(
+                "解压后的 HTML 超过 {max_html} MiB"
+            )));
         }
         output.write_all(&buffer[..read])?;
     }
@@ -644,7 +653,9 @@ fn extract_zip_bundle(
     mut input: impl Read + Seek,
     bytes: u64,
     tmp_dir: &Path,
+    max_unpacked: u64,
 ) -> AppResult<StoredBundle> {
+    check_size(bytes, limits().zip_mib)?;
     if bytes == 0 {
         return Err(AppError::bad_request("ZIP archive must not be empty"));
     }
@@ -653,6 +664,13 @@ fn extract_zip_bundle(
         .map_err(|_| AppError::bad_request("invalid ZIP archive"))?;
 
     // Pass 1: collect sanitized file paths to detect if everything sits under a single root folder.
+    let too_large = || {
+        AppError::bad_request(format!(
+            "ZIP uncompressed size exceeds {} MiB",
+            max_unpacked / (MIB as u64)
+        ))
+    };
+    let mut declared = 0u64;
     let mut entries: Vec<(usize, PathBuf)> = Vec::new();
     for i in 0..archive.len() {
         let entry = archive
@@ -670,10 +688,15 @@ fn extract_zip_bundle(
         if should_skip_archive_path(&rel) {
             continue;
         }
+        declared = declared.saturating_add(entry.size());
+        if declared > max_unpacked {
+            return Err(too_large());
+        }
         entries.push((i, rel));
-        if entries.len() > MAX_ZIP_FILES {
+        if entries.len() > limits().zip_files {
             return Err(AppError::bad_request(format!(
-                "too many files in ZIP (max {MAX_ZIP_FILES})"
+                "too many files in ZIP (max {})",
+                limits().zip_files
             )));
         }
     }
@@ -682,6 +705,7 @@ fn extract_zip_bundle(
         return Err(AppError::bad_request("ZIP archive contains no files"));
     }
 
+    upload_limits::check_space(tmp_dir, declared)?;
     let common_root: Option<String> = {
         let first_root = entries[0]
             .1
@@ -738,15 +762,17 @@ fn extract_zip_bundle(
             .by_index(idx)
             .map_err(|_| AppError::bad_request("corrupted ZIP entry"))?;
         let mut out = BufWriter::with_capacity(COPY_BUFFER_BYTES, fs::File::create(&target)?);
+        let expected = entry.size();
         let mut limited = entry
             .by_ref()
-            .take(MAX_UNCOMPRESSED_BYTES.saturating_sub(total_bytes) + 1);
+            .take(expected.min(max_unpacked.saturating_sub(total_bytes)) + 1);
         let written = io::copy(&mut limited, &mut out)?;
         total_bytes = total_bytes.saturating_add(written);
-        if total_bytes > MAX_UNCOMPRESSED_BYTES {
-            return Err(AppError::bad_request(
-                "ZIP uncompressed size exceeds 120MB limit",
-            ));
+        if total_bytes > max_unpacked {
+            return Err(too_large());
+        }
+        if written != expected {
+            return Err(AppError::bad_request("ZIP 文件实际大小与声明不一致"));
         }
         out.flush()?;
     }
@@ -774,6 +800,7 @@ fn store_cover_image(
     covers_dir: &Path,
     game_id: Uuid,
 ) -> AppResult<String> {
+    check_size(upload.bytes, limits().cover_mib)?;
     if upload.bytes == 0 {
         return Err(AppError::bad_request("cover image must not be empty"));
     }
@@ -1150,6 +1177,7 @@ pub(crate) struct ParsedGameForm {
     pub category: Option<String>,
     pub tags: Option<String>,
     pub space_tags: Option<String>,
+    pub archive_slot: Option<tokio::sync::SemaphorePermit<'static>>,
     pub game_file: Option<GameUpload>,
     pub windows_file: Option<GameUpload>,
     pub remove_windows: bool,
@@ -1179,7 +1207,14 @@ pub(crate) async fn read_bounded_field(
     Ok(buf)
 }
 
-async fn read_upload(field: Field, dir: PathBuf, name: &'static str) -> AppResult<UploadFile> {
+async fn read_upload(
+    field: Field,
+    dir: PathBuf,
+    name: &'static str,
+    max_mib: Option<usize>,
+) -> AppResult<UploadFile> {
+    let target_dir = dir.clone();
+    let mut next_check = 0;
     let (file, path) = tokio::task::spawn_blocking(move || UploadFile::create(&dir))
         .await
         .map_err(AppError::internal)??
@@ -1198,6 +1233,11 @@ async fn read_upload(field: Field, dir: PathBuf, name: &'static str) -> AppResul
             break;
         }
         bytes += read as u64;
+        check_size(bytes, max_mib)?;
+        if bytes >= next_check {
+            upload_limits::check_space(&target_dir, read as u64)?;
+            next_check = bytes + (16 * MIB) as u64;
+        }
         file.write_all(&buffer[..read]).await?;
     }
     file.flush().await?;
@@ -1223,6 +1263,9 @@ async fn parse_game_multipart(
         AppError::bad_request("invalid multipart payload")
     })? {
         let name = field.name().unwrap_or("").to_owned();
+        if matches!(name.as_str(), "game_file" | "game_html_gzip") && form.game_file.is_some() {
+            return Err(AppError::bad_request("请仅上传一份游戏包"));
+        }
         match name.as_str() {
             "release_version" | "release_notes" | "requirements" | "android_file"
             | "trailer_file" | "screenshot_file" | "remove_android" | "remove_trailer"
@@ -1256,14 +1299,24 @@ async fn parse_game_multipart(
                         return Err(AppError::bad_request("请仅上传一个 Windows EXE 附件"));
                     }
                     form.windows_file = Some(GameUpload::Exe(
-                        read_upload(field, state.games_dir(), "windows_file").await?,
+                        read_upload(field, state.games_dir(), "windows_file", limits().exe_mib)
+                            .await?,
                     ));
                 }
             }
             "game_file" => {
                 let filename = field.file_name().unwrap_or("index.html");
                 if !filename.is_empty() {
-                    let kind = match game_extension(filename).as_str() {
+                    let extension = game_extension(filename);
+                    let max = match extension.as_str() {
+                        "zip" => {
+                            form.archive_slot = Some(upload_limits::archive_slot()?);
+                            limits().zip_mib
+                        }
+                        "exe" => limits().exe_mib,
+                        _ => limits().html_mib,
+                    };
+                    let kind = match extension.as_str() {
                         "html" | "htm" => GameUpload::Html,
                         "zip" => GameUpload::Zip,
                         "exe" => GameUpload::Exe,
@@ -1274,19 +1327,26 @@ async fn parse_game_multipart(
                         }
                     };
                     form.game_file = Some(kind(
-                        read_upload(field, state.games_dir(), "game_file").await?,
+                        read_upload(field, state.games_dir(), "game_file", max).await?,
                     ));
                 }
             }
             "game_html_gzip" => {
                 form.game_file = Some(GameUpload::GzipHtml(
-                    read_upload(field, state.games_dir(), "game_html_gzip").await?,
+                    read_upload(
+                        field,
+                        state.games_dir(),
+                        "game_html_gzip",
+                        Some(limits().gzip_html_mib),
+                    )
+                    .await?,
                 ));
             }
             "cover_file" => {
                 let filename = field.file_name().unwrap_or("cover.png").to_owned();
                 if !filename.is_empty() {
-                    let upload = read_upload(field, state.covers_dir(), "cover").await?;
+                    let upload =
+                        read_upload(field, state.covers_dir(), "cover", limits().cover_mib).await?;
                     form.cover_file = Some((filename, upload));
                 }
             }
@@ -1481,6 +1541,12 @@ pub(crate) async fn save_game(
 
     let id = previous.map_or_else(Uuid::new_v4, |game| game.id);
     let next_bundle = form.game_file.as_ref().map(|_| Uuid::new_v4());
+    if let Some(current) = previous_bundle
+        && next_bundle.is_none()
+        && status == GameStatus::Published
+    {
+        crate::github_games::ensure_publishable(&mut tx, current, author_id).await?;
+    }
     let mut kept_previous = false;
     if previous_bundle.is_some()
         && let Some(next) = next_bundle
@@ -1499,6 +1565,7 @@ pub(crate) async fn save_game(
     let remove_cover = form.remove_cover;
     let file_state = state.clone();
     let (new_bundle, new_cover, new_windows) = tokio::task::spawn_blocking(move || {
+        let _slot = form.archive_slot;
         let cover = form
             .cover_file
             .map(|(name, upload)| store_cover_image(&name, upload, &file_state.covers_dir(), id))
@@ -2161,7 +2228,7 @@ mod tests {
         use poem::{Endpoint, http::Method};
         let tmp = tempdir().unwrap();
         let (app, cookie) = upload_app(&db, tmp.path()).await;
-        let html_size = MAX_UNCOMPRESSED_BYTES + 1;
+        let html_size = (limits().gzip_html_mib * MIB) as u64 + 1;
         let exe_size = 80 * 1024 * 1024 + 1;
         let cover_size = 5 * 1024 * 1024 + 1;
         let exe = exe_sample();
@@ -2637,7 +2704,15 @@ mod tests {
         };
         let size = 80 * 1024 * 1024 + 1;
         assert_eq!(store(size, "large").unwrap().file_size_bytes, size as i64);
-        let err = store(MAX_UNCOMPRESSED_BYTES + 1, "rejected").unwrap_err();
+        // Exercise a small injected expansion limit without allocating a multi-GiB archive.
+        let zip = build_zip(&[("index.html", b"12345")]);
+        let err = extract_zip_bundle(
+            Cursor::new(&zip),
+            zip.len() as u64,
+            &dir.path().join("rejected"),
+            4,
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("ZIP uncompressed size"));
         assert!(!dir.path().join("rejected").exists());
     }

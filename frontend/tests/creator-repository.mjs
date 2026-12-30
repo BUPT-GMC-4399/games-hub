@@ -2,6 +2,8 @@
 // All requests are intercepted. No GitHub account, database or running service is needed.
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+const limits = JSON.parse(readFileSync(new URL('../../backend/upload-limits.json', import.meta.url), 'utf8'));
 import { chromium } from 'playwright-core';
 
 const dist = resolve(process.argv[2] || 'dist');
@@ -37,6 +39,8 @@ try {
     const json = data => route.fulfill({ json: data });
     if (path === '/manage/games/' + game.id || path === '/settings') return route.fulfill({ path: resolve(dist, 'index.html') });
     if (/^\/assets\/[\w.-]+\.(js|css|png|webp)$/.test(path)) return route.fulfill({ path: resolve(dist, path.slice(1)) });
+    if (path === '/api/upload-limits') return json(limits);
+    if (path === edit + '/org-source') return json({ organization: 'sample-org', can_create: false, repository: null, source: null });
     if (path === '/api/auth/config') return json({ github_enabled: true });
     if (path === '/api/auth/password') return json({ has_password: true });
     if (path === '/api/auth/mcp-tokens') return json([]);
