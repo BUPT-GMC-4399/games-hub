@@ -96,6 +96,7 @@ h1, h2, h3, .font-heading {
     aspect-ratio: 1900 / 828;
     max-width: 55%;
     background: var(--cover-art) center / cover no-repeat;
+    opacity: .9;
     mask-image: var(--cover-fade);
   }
 }
