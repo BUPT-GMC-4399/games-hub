@@ -76,8 +76,33 @@ npm run build
 | `DOCS_DIR` | `<FRONTEND_DIR>/docs` | 可选覆盖纯静态文档目录；生产环境直接位于 `/dist/docs` |
 | `COOKIE_SECURE` | `false` | 是否为会话 Cookie 启用 `Secure`（HTTPS 生产环境为 `true`） |
 | `MCP_ALLOWED_HOST` | *未设置* | 额外允许接入 `/mcp` 的主机名（生产 Compose 自动绑定为 `APP_DOMAIN`） |
+| `GITHUB_GAMES_ORG` | `BUPT-GMC-4399` | 存放作者私有作品仓库的 GitHub 组织 |
+| `GITHUB_GAMES_TOKEN` | *未设置* | 后端用于建仓、检查组织成员身份、管理维护权限和发布 Release 的细粒度个人访问令牌 |
 | `ADMIN_USERNAMES` | *未设置* | 逗号分隔的初始管理员用户名列表，启动时自动提权 |
 | `RUST_LOG` | `info` | `tracing` 日志级别 |
+
+## 自动创建作品仓库
+
+留空令牌即可关闭 GitHub 同步，站内上传、发布和回滚照常可用。启用后，后台会为已绑定 GitHub 且保存过作品的作者自动创建组织私有仓库，包括只有草稿或里空间作品的作者。只有表空间已发布作品的网页包、EXE 和 APK 会同步，已有作品也会补同步。请在启用前确认[同步范围与历史版本保留规则](/guide/uploading-games#自动发布-github-release)。
+
+1. 核对[组织基础权限](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/setting-base-permissions-for-an-organization)。`BUPT-GMC-4399` 当前为 `Read`，成员可读组织私有仓库。此设置影响组织的所有仓库。请勿向作品仓库添加外部协作者。
+2. 使用有权在组织内创建私有仓库、管理协作者和发布 Release 的成员账号，[创建细粒度个人访问令牌](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)（fine-grained PAT）。将资源所有者设为该组织，确保令牌覆盖新建仓库，并完成组织要求的审批。所需权限见下表。
+3. 直接运行后端时，将 `GITHUB_GAMES_ORG` 和 `GITHUB_GAMES_TOKEN` 注入后端进程。生产部署时，在服务器 `compose.server.yaml` 同目录的 `.env` 中设置这两项，限制文件读取权限并重新创建 `app` 容器。
+
+| 令牌权限 | 访问级别 | 用途 |
+| --- | --- | --- |
+| 仓库 `Administration` | 读写 | [创建仓库](https://docs.github.com/en/rest/repos/repos#create-an-organization-repository)、[管理维护权限](https://docs.github.com/en/rest/collaborators/collaborators#add-a-repository-collaborator) |
+| 仓库 `Contents` | 读写 | [创建与发布 Release](https://docs.github.com/en/rest/releases/releases#create-a-release)、[上传附件](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset) |
+| 组织 `Members` | 只读 | [核对组织成员身份](https://docs.github.com/en/rest/orgs/members#get-organization-membership-for-a-user) |
+
+组织令牌只保存在服务端。请勿将它放进前端配置、作品包、源码仓库或公开日志。生产 Compose 仅向 `app` 注入令牌。仓库根目录的 `docker-compose.yml` 只启动开发数据库。
+
+### 权限与排查
+
+- 仅目标组织的活跃成员可获得本人仓库的维护权限（`maintain`）。等待邀请确认不影响自动发布，过期邀请由后台处理。组织外作者可以查看[同步状态](/reference/api#github-作品仓库与自动发布)，不会收到邀请、仓库名或 Release 链接。
+- 解绑或离开组织后，后台只回收由站点发放的维护权限。管理员主动撤销或降低维护权限后，后台报告冲突，请管理员核实后处理。
+- 后台核对仓库归属和 GitHub 仓库 ID。仓库被删除后，后台会尝试按原名新建。若已有同名仓库，系统报告冲突，请管理员核实归属。系统不会接管同名仓库。
+- 同步失败时，后台会自动重试。持续失败时，请检查组织名、令牌有效期、权限及组织审批状态。解绑时若无法回收授权，检查日志中的 `creator_repository_sync_failed`（`phase=revoking`）和仓库归属。旧授权回收成功后，才能向改绑的账号授予维护权限。
 
 ## 生产一体化部署架构
 

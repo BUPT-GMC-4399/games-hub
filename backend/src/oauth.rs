@@ -735,6 +735,7 @@ pub async fn github_callback(
                     return Err(AppError::conflict("账号状态已变更，请重新打开个人配置"));
                 }
                 tracing::info!(event = "github_linked", org_member = identity.org_member);
+                state.github_games.wake();
                 let msg = if identity.org_member && !identity.org_name.is_empty() {
                     format!("GitHub 已绑定，已验证 {} 组织成员身份并解锁里空间", identity.org_name)
                 } else {
@@ -1045,6 +1046,7 @@ pub async fn unlink_github(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    state.github_games.wake();
     tracing::info!(event = "github_unlinked");
     Ok(Json(updated))
 }

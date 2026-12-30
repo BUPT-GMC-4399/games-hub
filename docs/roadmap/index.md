@@ -11,7 +11,7 @@ title: 演进路线图与多人改造 Todolist
 ## 1. 演进目标与架构原则
 
 1. **主仓库轻量、多源分发**：团队共建与官方游戏通过 `.gitmodules` 做源码索引，各游戏仓库独立构建并发布 `dist.zip` 到 Release，由主站按需拉取 ZIP 校验解压落盘，不把游戏源码与构建产物塞进主仓库或 `FROM scratch` 镜像。
-2. **本地上传与 Git 彻底解耦**：社区创作者上传的游戏仅持久化在服务器数据卷（或对象存储）中，不进入 Git；与 Git 仓库托管的游戏共用同一套沙盒分发引擎，体验一致。
+2. **站内上传与自动发布**。服务器保存社区游戏的主版本。启用[GitHub 同步](/guide/uploading-games#自动发布-github-release)后，后台将符合条件的作品包发布到组织私有仓库的 Release。团队目录单独维护。
 3. **单游戏零停机热更新**：引入不可变版本记录（`game_releases`）与旧包体宽限期回收（Graceful GC），无论是上传新包体还是子仓库单独触发更新，均只原子切换单个游戏的 `bundle_id`，不影响主站运行与正在游玩的玩家。
 4. **支持有后台的沙盒与外部后端发现（Traefik 统一转发）**：
    - 多游戏独立后端统一采用 **Docker 内部网络隔离 + Traefik v3 统一 443 端口反向代理**，游戏后端容器不映射宿主机端口，从根源消除端口冲突并自动签发 HTTPS/WSS 证书（同机容器与跨机外部后端均由 Traefik 承接流量）。
@@ -104,7 +104,7 @@ title: 演进路线图与多人改造 Todolist
   - 启动后台定时任务清理超期未引用目录，并支持扫描清理磁盘孤儿目录（Orphan GC）。
 - **`T-103` 来源隔离与下载链接**
   - `games` 表新增 `source_type`（`upload` | `git_submodule` | `git_external`）、`repo_url`、`download_url`、`git_ref`。
-  - 本地上传游戏只落盘服务器 `DATA_DIR`、不跟随 Git；详情页与卡片清晰展示来源徽章、源码仓库链接及发行包下载链接。
+  - 站内上传的游戏使用服务器 `DATA_DIR` 中的包体。详情页与卡片可展示作品来源、源码仓库链接及发行包下载链接。
 - **`T-104` Submodule 清单与发布契约**
   - 制定 `catalog/registry.json` 与子仓库 `games-hub.json` Schema，明确 `.gitmodules` 仅做源码索引与版本锁，实际部署产物通过各子仓库 CI 发布 `dist.zip` 到 Release。
   - 提供标准子仓库 GitHub Actions 发布工作流模板。

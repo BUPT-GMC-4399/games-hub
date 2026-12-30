@@ -11,6 +11,7 @@
     "test:assets": "node tests/play-assets.mjs",
     "test:windows": "node tests/windows-download.mjs",
     "test:community": "node tests/community.mjs",
+    "test:repository": "node tests/creator-repository.mjs",
     "test:showcase": "node tests/windows-download.mjs --showcase",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173"

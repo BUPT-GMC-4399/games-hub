@@ -350,7 +350,7 @@ mod tests {
         let state = AppState {
             db: db.clone(),
             http: reqwest::Client::new(),
-            github_games: Arc::new(GithubGames::new().unwrap()),
+            github_games: Arc::new(GithubGames::default()),
             cfg: Arc::new(AppConfig {
                 data_dir: tmp.path().to_owned(),
                 frontend_dir: tmp.path().join("frontend"),

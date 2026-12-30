@@ -112,6 +112,8 @@ Games Hub 使用 **Streamable HTTP** 提供 MCP 服务。匿名客户端可以�
 
 `upload_game` 直接接收作品字段。`update_my_game` 在 `changes` 对象中接收相同字段，省略的字段保留原值。
 
+站点启用[自动发布 GitHub Release](/guide/uploading-games#自动发布-github-release)后，已绑定 GitHub 的作者通过 MCP 发布或更新表空间作品时，后台也会将游戏包同步到组织私有仓库。仅组织成员可下载这些 Release 附件。
+
 | 字段 | 用途 |
 | :--- | :--- |
 | `title`、`slug`、`summary`、`description`、`tags` | 设置作品信息，`tags` 为逗号分隔的字符串，最多填写 3 个标签 |
