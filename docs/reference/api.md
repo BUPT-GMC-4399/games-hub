@@ -215,6 +215,10 @@ AI-Slop 仅接受 `kind=suggestion`。提交 `kind=bug` 返回 403。作品转�
 
 创建或编辑作品时，使用 `multipart/form-data` 的 `game_file` 上传主文件。网页游戏可用 `windows_file` 同时上传或单独替换 EXE。省略该字段保留现有附件，传 `remove_windows=true` 移除附件。没有网页包时只传 EXE 会创建独立 Windows 游戏。
 
+通过 `game_file` 上传的 HTML、ZIP 原文件和 EXE，以及 Windows 附件（`windows_file`）和封面图（`cover_file`）均无单文件大小上限。ZIP 解压后最多 1000 个文件，总大小不超过 120 MiB。
+
+使用 `game_html_gzip` 代替 `game_file` 传输压缩后的 HTML 时，解压后同样不得超过 120 MiB。更大的 HTML 请用 `game_file` 直接上传原件，网页端会[自动切换](/guide/uploading-games#体积与数量上限)。
+
 附带 EXE 的网页作品保留 `single_html` 或 `zip_bundle` 类型，另返回 `windows_entry_file`（小写 SHA-256 加 `.exe`）和 `windows_size_bytes`。独立 Windows 作品使用 `kind=windows_exe`、`entry_file` 和 `file_size_bytes`，没有网页试玩地址。按 `kind=windows_exe` 筛选时包含这两种可下载作品。
 
 同一表单还接受下列可选字段。编辑时省略字段会保留已有值，传入空文本会清空相应说明。

@@ -30,7 +30,7 @@ env:
   NODE_VERSION: '22'
   # 静态产物输出目录：前端构建工具项目通常为 dist；纯静态项目可改为 . 或 public
   BUILD_DIR: 'dist'
-  # 打包体积上限（默认 60 MiB，兼容主站 GitHub Release 导入与 ZIP 80 MiB 限制）
+  # 子仓库发布模板的 dist.zip 大小上限，默认 60 MiB
   MAX_ZIP_BYTES: '62914560'
   MAX_ZIP_FILES: '1000'
 

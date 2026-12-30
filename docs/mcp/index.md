@@ -119,7 +119,7 @@ Games Hub 使用 **Streamable HTTP** 提供 MCP 服务。匿名客户端可以�
 | `title`、`slug`、`summary`、`description`、`tags` | 设置作品信息，`tags` 为逗号分隔的字符串，最多填写 3 个标签 |
 | `category` | 默认 `arcade`。设为 `AI-Slop` 时，作品在[独立页面](/guide/uploading-games#作品分类)展示，仅接收文字建议 |
 | `html` 或 `zip_base64` | 上传单 HTML 源码或标准 Base64 编码的 ZIP，二选一，原文件最大 16 MiB |
-| `cover` 或 `remove_cover` | `cover` 传入 `filename` 和标准 Base64 编码的 `content_base64`，最大 5 MiB。用 `remove_cover: true` 移除封面 |
+| `cover` 或 `remove_cover` | `cover` 传入 `filename` 和标准 Base64 编码的 `content_base64`。封面无单独大小上限，编码后计入请求体。用 `remove_cover: true` 移除封面 |
 | `status` | `draft` 或 `published`。发布时作品必须有可运行的包体 |
 
 例如，给已有作品替换包体并发布时，调用 `update_my_game` 并传入以下参数。
@@ -136,7 +136,7 @@ Games Hub 使用 **Streamable HTTP** 提供 MCP 服务。匿名客户端可以�
 
 ### 上传较大的文件
 
-MCP JSON 请求体最大 32 MiB。更大的文件可用相同令牌调用 HTTP Multipart 接口。原文件上限为 HTML 40 MiB、ZIP 80 MiB、封面 5 MiB，包体使用与网页上传相同的校验规则。
+MCP JSON 请求体最大 32 MiB，HTML 或 ZIP 原文件最大 16 MiB。超出任一限制时，可用相同令牌调用 HTTP `multipart/form-data` 接口。该接口对 HTML、ZIP 原文件和封面不设单文件大小上限，仍执行[站内 ZIP 解压校验](/guide/uploading-games#体积与数量上限)。
 
 ```bash
 # 新建草稿并上传

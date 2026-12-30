@@ -23,8 +23,9 @@
 
 ### 2. 准备游戏文件
 
-- **单文件作品**：将 HTML、CSS、JavaScript 写在一个 `.html` 文件中（不超过 `40 MiB`）。
-- **多文件工程**：构建生成静态产物目录（包含 `index.html` 与相对路径资源），将其压缩为 `.zip`（压缩包不超过 `80 MiB`）。
+- **单文件作品**可将 HTML、CSS 和 JavaScript 写在一个 `.html` 文件中。
+- **多文件工程**请将 `index.html` 和相对路径引用的静态资源打成 `.zip`。解压后最多 1000 个文件，总大小不超过 120 MiB。
+- **Windows 游戏**请将运行所需资源打包到单个 `.exe` 中，可独立发布或作为网页游戏的下载附件。
 
 ::: tip 先用内置或示例作品体验
 首次空库启动时，Games Hub 会自动初始化两款单 HTML 示例作品（《霓虹漂移》与《轨道节拍》）。仓库的 [`examples/multiplayer-tic-tac-toe.html`](https://github.com/BUPT-GMC-4399/games-hub/blob/main/examples/multiplayer-tic-tac-toe.html) 还提供了一个可直接上传体验的双人联机井字棋单文件示例。
@@ -34,7 +35,7 @@
 
 1. 点击顶部导航栏的 <a href="/manage/games/new" target="_self"><strong>上传作品</strong></a>。
 2. 填写标题、简介和作品分类。对于由 AI 生成且很少迭代的原型，选择 [AI-Slop](/guide/uploading-games#作品分类)。
-3. 上传游戏文件（`.html` / `.htm` 或 `.zip`）以及可选的封面图（未上传封面时系统会自动生成街机风 SVG 封面）。
+3. 上传游戏文件和可选的封面图。站内上传的 HTML、ZIP 原文件、EXE 和封面均无单文件大小上限。详见[上传规范](/guide/uploading-games#体积与数量上限)。
 4. 选择「保存草稿」或「发布作品」。发布后，作品按所选分类和空间展示。
 
 ## 试玩快捷键与反馈

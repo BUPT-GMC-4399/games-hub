@@ -25,7 +25,7 @@ hero:
 
 features:
   - title: 上传与分发
-    details: 支持 HTML 和 ZIP 网页游戏试玩。独立 Windows EXE 最大 80 MiB，登录后可下载。
+    details: 支持 HTML 和 ZIP 网页游戏试玩。登录后可下载 Windows EXE 和 Android APK。
     link: /guide/uploading-games
     linkText: 查看上传规范
   - title: 主流引擎无缝导出
