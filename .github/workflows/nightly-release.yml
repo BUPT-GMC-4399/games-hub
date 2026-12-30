@@ -17,13 +17,15 @@ jobs:
   tag:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      APP_DOMAIN: ${{ vars.APP_DOMAIN || 'games.luty.tech' }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check for changes since the last release
+      - name: Check for changes since the live deployment
         id: changes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,31 +42,26 @@ jobs:
 
           git fetch --force --tags origin main
           target="$(git rev-parse FETCH_HEAD)"
-          stable="$(gh release view --json tagName,isDraft,isPrerelease \
-            --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')"
-          if [[ ! "$stable" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo '::error::The latest Release must be a published stable version.'
+          health="$(curl -fsS --retry 2 --max-time 10 -H 'Cache-Control: no-cache' \
+            "https://${APP_DOMAIN}/api/health?nightly=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")"
+          version="$(jq -er 'select(.status == "ok") | .version | strings' <<< "$health")"
+          base="$(jq -er '.revision | strings' <<< "$health")"
+          if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(_nightly)?$ || ! "$base" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Production did not report a valid deployed version and revision.'
             exit 1
           fi
-          nightly="${stable}_nightly"
-          stable_ref="refs/tags/$stable"
-          nightly_ref="refs/tags/$nightly"
-          refs="$(git ls-remote origin "$stable_ref" "$stable_ref^{}" "$nightly_ref" "$nightly_ref^{}")"
-          stable_object="$(awk -v ref="$stable_ref" '$2 == ref { print $1 }' <<< "$refs")"
-          old_object="$(awk -v ref="$nightly_ref" '$2 == ref { print $1 }' <<< "$refs")"
-          if [[ -z "$stable_object" ]]; then
-            echo "::error::The stable tag $stable is missing."
+          stable="${version%_nightly}"
+          stable_commit="$(git rev-parse --verify "refs/tags/${stable}^{commit}")"
+          if [[ "$version" == "$stable" && "$stable_commit" != "$base" ]]; then
+            echo '::error::The live release revision does not match its stable tag.'
             exit 1
           fi
-          base_ref="$stable_ref"
-          base_object="$stable_object"
-          if [[ -n "$old_object" ]]; then
-            base_ref="$nightly_ref"
-            base_object="$old_object"
+          if ! git merge-base --is-ancestor "$stable_commit" "$base" || ! git merge-base --is-ancestor "$base" "$target"; then
+            echo '::error::Expected the stable tag, live revision and main to share a release history.'
+            exit 1
           fi
-          base="$(awk -v ref="$base_ref^{}" '$2 == ref { print $1 }' <<< "$refs")"
-          base="$(git rev-parse --verify "${base:-$base_object}^{commit}")"
-          if [[ "$(git rev-list --count "$base..$target")" == 0 ]]; then
+          echo "Comparing production $version ($base) with main ($target)."
+          if [[ "$base" == "$target" ]]; then
             echo 'No new commits. Skipping Nightly.'
             exit 0
           fi
@@ -75,7 +72,15 @@ jobs:
             1) ;;
             *) exit "$diff_status" ;;
           esac
-          printf 'ref=%s\nold_object=%s\ntarget=%s\n' "$nightly_ref" "$old_object" "$target" >> "$GITHUB_OUTPUT"
+          # A tag can move before its deployment succeeds. Use it only for the push lease.
+          nightly_ref="refs/tags/${stable}_nightly"
+          old_object="$(git ls-remote origin "$nightly_ref" | cut -f1)"
+          if [[ "$old_object" == "$target" ]]; then
+            echo '::error::This Nightly tag already points to main but is not live. Check the deployment run.'
+            exit 1
+          fi
+          printf 'ref=%s\nold_object=%s\ntarget=%s\nversion=%s\nbase=%s\n' \
+            "$nightly_ref" "$old_object" "$target" "$version" "$base" >> "$GITHUB_OUTPUT"
 
       - name: Push the Nightly tag
         if: steps.changes.outputs.ref != ''
@@ -84,6 +89,8 @@ jobs:
           TAG_REF: ${{ steps.changes.outputs.ref }}
           OLD_OBJECT: ${{ steps.changes.outputs.old_object }}
           TARGET: ${{ steps.changes.outputs.target }}
+          LIVE_VERSION: ${{ steps.changes.outputs.version }}
+          LIVE_REVISION: ${{ steps.changes.outputs.base }}
         run: |
           set -euo pipefail
           if [[ -z "$GH_TOKEN" ]]; then
@@ -93,6 +100,13 @@ jobs:
           remote_main="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
           if [[ "$remote_main" != "$TARGET" ]]; then
             echo '::error::main advanced during the Nightly check. No tag was pushed.'
+            exit 1
+          fi
+          if ! curl -fsS --retry 2 --max-time 10 -H 'Cache-Control: no-cache' \
+            "https://${APP_DOMAIN}/api/health?push=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            | jq -e --arg version "$LIVE_VERSION" --arg revision "$LIVE_REVISION" \
+              '.status == "ok" and .version == $version and .revision == $revision' >/dev/null; then
+            echo '::error::Could not confirm the same live deployment. No tag was pushed.'
             exit 1
           fi
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
