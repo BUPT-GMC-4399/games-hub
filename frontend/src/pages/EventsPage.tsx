@@ -19,9 +19,7 @@ export function EventsPage(props: EventsProps) {
         <EventView key={`${eventId}:${user?.id}`} {...props} eventId={eventId} />
       </> : <>
         <header className="hub-cover event-poster">
-          <p className="hub-eyebrow text-violet-200">Game Jam &amp; Events</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl lg:text-[2.75rem]">活动广场</h1>
-          <p className="mt-2 text-sm leading-6 text-slate-200 sm:text-base">参加限时创作挑战，<span className="max-sm:block">试玩社区参赛作品。</span></p>
+          <h1 className="text-3xl font-bold leading-tight tracking-tight text-white sm:text-4xl xl:text-5xl">活动广场</h1>
           {user?.is_admin && <button className="hub-btn hub-primary mt-5" onClick={() => onNavigate('/admin/events')}>
             <Settings2 size={17} aria-hidden />活动管理
           </button>}

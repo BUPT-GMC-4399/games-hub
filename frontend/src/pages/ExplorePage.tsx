@@ -85,19 +85,10 @@ export function ExplorePage({
   return (
     <main className="mx-auto max-w-7xl px-4 pb-16 pt-5 sm:px-6 sm:pt-8">
       {aiSlop ? (
-        <section aria-labelledby="explore-title" className="hub-cover ai-banner">
-          <div className="hub-eyebrow flex items-center gap-2 text-violet-200">
-            <svg viewBox="0 0 17 5" width="51" height="15" fill="currentColor" className="text-rose-400" aria-hidden>
-              {[0, 6, 12].map(x => <path key={x} transform={`translate(${x} 0)`} d="M0 1h1V0h1v1h1V0h1v1h1v2H4v1H3v1H2V4H1V3H0z" />)}
-            </svg>
-            AI PROTOTYPES
-          </div>
-          <h1 id="explore-title" className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl lg:text-[2.75rem]">
-            AI-Slop
+        <section aria-labelledby="explore-title" className="hub-cover ai-banner p-5 sm:p-8 lg:p-10">
+          <h1 id="explore-title" className="text-2xl font-bold leading-tight tracking-tight text-white min-[375px]:text-3xl sm:text-4xl xl:text-5xl">
+            <span className="block">AISlop，</span><span className="block text-violet-100">快速验证游戏创意</span>
           </h1>
-          <p className="mt-2 max-w-sm text-sm leading-6 text-slate-200 sm:text-base">
-            由 AI 生成、迭代较少的游戏原型。<br />可提建议，不支持 Bug 反馈。
-          </p>
           <div className="mt-5 flex flex-wrap gap-2.5">
             <button type="button" className="hub-btn hub-primary" onClick={onOpenUpload}><Plus size={18} aria-hidden />上传原型</button>
             {!!playable.length && !error && (
