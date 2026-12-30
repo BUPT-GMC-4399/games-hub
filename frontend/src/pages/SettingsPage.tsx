@@ -332,6 +332,13 @@ export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPa
                   : '绑定后可使用 GitHub 登录当前账号。'
                 : '管理员尚未开启 GitHub 登录。'}
           </p>
+          {(user.github_login || authConfig.github_enabled) && (
+            <p className="mt-2 text-sm leading-6 text-slate-400">
+              站点启用同步后，绑定账号的公开作品会自动同步网页包、EXE 和 APK 至组织私有仓库，仅组织成员可查看和维护。
+              {user.github_login && '解绑会停止后续同步并收回仓库维护权限，站内作品保持原有发布状态。'}
+              解绑或下架不会删除已同步的版本。
+            </p>
+          )}
           {user.github_login && authConfig.github_private_space_org && (
             <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-violet-300/15 bg-(--color-background) px-3.5 py-2.5 text-xs">
               <span

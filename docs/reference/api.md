@@ -34,7 +34,7 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `GET` | `/api/auth/github/start` | 否 | 发起 GitHub OAuth 登录或绑定跳转 |
 | `GET` | `/api/auth/github/callback` | 否 | GitHub OAuth 回调处理 |
 | `POST` | `/api/auth/github/link` | 是 | 确认将当前账号绑定到 GitHub |
-| `POST` | `/api/auth/github/unlink` | 是 | 解除 GitHub 账号绑定 |
+| `POST` | `/api/auth/github/unlink` | 是 | 解绑 GitHub，停止后续同步，异步回收站点发放的仓库维护权限。站内作品保持原有发布状态。改绑其他账号时须等旧授权回收成功才能重新授权 |
 
 ## 作品管理与试玩
 
@@ -62,6 +62,33 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 上传和编辑表单的 `category` 字段接受 `arcade`、`action`、`puzzle`、`strategy`、`rpg`、`3d`、`rhythm`、`casual`、`other` 和 `AI-Slop`。新建时默认 `arcade`，编辑时省略该字段保留原分类。
 
 分类与空间权限相互独立。表单中 `space_tags=normal` 表示表空间。里空间使用 `restricted`、`nsfw` 或两者的逗号分隔组合，不能与 `normal` 混用。列表默认查询表空间，具备里空间权限的用户可用 `space=private` 查询里空间，或用 `space=all` 查询两个空间。
+
+### GitHub 作品仓库与自动发布
+
+以下接口使用登录会话 Cookie。作者在站内上传作品，服务器保存主版本，后台按[同步范围与发布规则](/guide/uploading-games#自动发布-github-release)自动发布到组织私有仓库。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/github/game-repository` | 查询当前作者的作品仓库状态 |
+| `GET` | `/api/my-games/:id/github-release` | 按作品 UUID 查询当前版本的同步状态、发布链接和站内回滚能力 |
+| `POST` | `/api/my-games/:id/rollback` | 使用服务器保存的文件回滚到七天内可用的上一版包体，成功返回 204 |
+
+**作品同步状态**包含 `status`、`release_url`（Release 链接或 `null`）和 `can_rollback`（布尔值，表示能否在站内回滚）。`status` 取值为 `inactive`（当前无需同步）、`pending`（等待发布）、`retrying`（失败后自动重试）或 `published`（已发布）。即使状态为 `published`，组织外作者的 `release_url` 仍为 `null`。
+
+**仓库状态**包含 `status`、`full_name`（`组织/仓库名` 或 `null`）和 `available`（布尔值，仅 `ready` 时为 `true`）。维护权限邀请待接受时，后台仍可发布 Release。
+
+| `status` | 含义与处理 |
+| --- | --- |
+| `unlinked` | 请先绑定 GitHub 账号 |
+| `disabled` | 站点未启用同步，仍可在站内上传文件 |
+| `ineligible` | 尚未满足建仓条件，请先保存作品 |
+| `pending` | 正在准备仓库或授权 |
+| `invited` | 请在 GitHub 接受仓库维护邀请 |
+| `expired` | 邀请已失效，后台会自动处理 |
+| `ready` | 仓库和维护权限已就绪 |
+| `restricted` | 当前账号不是目标组织的活跃成员，作品可同步，`full_name` 为 `null`，不授予维护权限 |
+| `conflict` | 仓库归属或名称冲突，或维护权限已被撤销，请联系管理员 |
+| `failed` | 建仓或授权失败，后台会重试，持续失败时请联系管理员 |
 
 ## 活动与 Game Jam
 

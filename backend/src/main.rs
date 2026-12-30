@@ -348,7 +348,7 @@ async fn main() -> Result<()> {
     let state = AppState {
         db,
         http,
-        github_games: Arc::new(github_games::GithubGames::new()?),
+        github_games: Arc::new(github_games::GithubGames::from_env()?),
         cfg: Arc::new(AppConfig {
             data_dir,
             frontend_dir,
@@ -359,6 +359,10 @@ async fn main() -> Result<()> {
 
     seed::seed_if_empty(&state).await?;
     tokio::spawn(github_games::maintain(state.clone()));
+    if state.github_games.enabled() {
+        tokio::spawn(github_games::manage_repositories(state.clone()));
+        tokio::spawn(github_games::manage_publications(state.clone()));
+    }
 
     let app = events::add_routes(Route::new())
         .at(
@@ -399,17 +403,8 @@ async fn main() -> Result<()> {
             get(games::list_games).post(games::upload_game),
         )
         .at("/api/my-games", get(games::list_my_games))
-        .at(
-            "/api/github/game-repository",
-            get(github_games::get_repository)
-                .put(github_games::bind_repository)
-                .delete(github_games::unbind_repository),
-        )
-        .at("/api/github/game-repository/assets", get(github_games::release_assets))
-        .at(
-            "/api/my-games/:id/github-release",
-            get(github_games::versions).post(github_games::import_release),
-        )
+        .at("/api/github/game-repository", github_games::repository_endpoint())
+        .at("/api/my-games/:id/github-release", get(github_games::publication))
         .at("/api/my-games/:id/rollback", post(github_games::rollback))
         .at("/api/my-games/:id/runtime-logs", get(runtime::recent))
         .at(

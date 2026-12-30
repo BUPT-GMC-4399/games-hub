@@ -1434,19 +1434,18 @@ pub(crate) async fn save_game(
     let id = previous.map_or_else(Uuid::new_v4, |game| game.id);
     let next_bundle = form.game_file.as_ref().map(|_| Uuid::new_v4());
     let mut kept_previous = false;
-    if let Some(previous_bundle) = previous_bundle {
-        if let Some(next_bundle) = next_bundle {
-            kept_previous = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM game_bundle_versions WHERE game_id = $1)",
-            )
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-            if kept_previous {
-                crate::github_games::retire_current(&mut tx, id, next_bundle).await?;
-            }
-        } else if status == GameStatus::Published {
-            crate::github_games::ensure_publishable(&mut tx, previous_bundle, author_id).await?;
+    if previous_bundle.is_some()
+        && let Some(next) = next_bundle
+    {
+        kept_previous = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM game_bundle_versions WHERE game_id = $1)
+                 OR EXISTS(SELECT 1 FROM github_game_publications WHERE game_id = $1)",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if kept_previous {
+            crate::github_games::retire_current(&mut tx, id, next).await?;
         }
     }
     let remove_cover = form.remove_cover;
@@ -1585,6 +1584,7 @@ pub(crate) async fn save_game(
     };
     tx.commit().await?;
 
+    state.github_games.wake();
     form.showcase.commit();
     if let Some(old) = &existing {
         old.showcase.retire(state, &showcase).await;
@@ -2097,7 +2097,7 @@ mod tests {
         let state = AppState {
             db: db.clone(),
             http: reqwest::Client::new(),
-            github_games: Arc::new(crate::github_games::GithubGames::new().unwrap()),
+            github_games: Arc::new(crate::github_games::GithubGames::default()),
             cfg: Arc::new(crate::state::AppConfig {
                 data_dir: tmp.path().to_owned(),
                 frontend_dir: Default::default(),
@@ -2320,7 +2320,7 @@ mod tests {
         let state = AppState {
             db: db.clone(),
             http: reqwest::Client::new(),
-            github_games: Arc::new(crate::github_games::GithubGames::new().unwrap()),
+            github_games: Arc::new(crate::github_games::GithubGames::default()),
             cfg: Arc::new(crate::state::AppConfig {
                 data_dir: tmp.path().to_owned(),
                 frontend_dir: tmp.path().join("frontend"),

@@ -5,14 +5,14 @@
 [![CI](https://github.com/BUPT-GMC-4399/games-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/BUPT-GMC-4399/games-hub/actions/workflows/ci.yml)
 [![在线体验](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-games.luty.tech-7C3AED)](https://games.luty.tech)
 
-**Games Hub** 是面向网页游戏创作者的发布与试玩社区。将可在浏览器运行的游戏上传或从 GitHub Release 导入，就能发布可分享的沙盒试玩页。
+**Games Hub** 是面向网页游戏创作者的发布与试玩社区。将可在浏览器运行的游戏上传到站点，就能发布可分享的沙盒试玩页。
 
 [在线试玩](https://games.luty.tech) · [文档中心](https://games.luty.tech/docs/) · [贡献指南](CONTRIBUTING.md) · [路线图与任务认领](docs/roadmap/index.md)
 
 ## 功能特性
 
 - **上传与发布**。网页端接受单文件 `.html` / `.htm`（最大 40 MiB）、静态 `.zip` 工程包或独立 Windows `.exe`（后两种最大 80 MiB）。同一作品页可提供网页试玩、Windows EXE 和 Android APK 下载。创作者可添加预告片、截图、版本说明和运行要求。登录玩家也可从桌面游戏库下载 Windows 版。[上传与打包规范](docs/guide/uploading-games.md) · [引擎导出指南](docs/guide/engines-and-export.md)
-- **GitHub Release 导入**。绑定 GitHub 账号和自己名下的公开仓库后，可在「我的看板」导入最大 60 MiB 的 Release ZIP 附件。更新沿用原试玩链接和互动数据，七天内可回滚包体。[导入步骤](docs/guide/uploading-games.md#从-github-release-导入) · [发布 Skill](.agents/README.md#发布-skill)
+- **自动发布 GitHub Release**。服务器保存游戏主版本。启用同步后，后台为已绑定 GitHub 且有作品的作者在组织内创建与站内用户名同名的私有仓库，自动同步已发布表空间作品的网页包、EXE 和 APK，包括已有作品。仅组织成员可访问 GitHub 上的版本。草稿和里空间作品不上传。[同步范围与回滚](docs/guide/uploading-games.md#自动发布-github-release) · [发布 Skill](.agents/README.md#发布-skill)
 - **AI-Slop 专区**。上传或编辑时，创作者可以将主要由 AI 生成、迭代较少的原型放入 `/ai-slop`。专区独立于游戏广场，允许提交建议，关闭 Bug 报告。
 - **活动与 Game Jam**。在 `/events` 浏览活动和报名，Game Jam 进行期间可提交、替换和撤回本人的公开作品。管理员可在 `/admin/events` 编辑活动、管理发布状态、查看报名名单和移除投稿。[活动组织指南](docs/guide/events.md)
 - **玩家数据**。登录后在「我的看板 → 游玩历史」继续游玩、导入导出个人存档和自定义内容。游戏可使用同一套[玩家数据接口](docs/guide/player-data.md)保存本机草稿，并让玩家主动公开题库与对局回放。个人存档的用法见[单文件示例](examples/player-data.html)。
@@ -36,7 +36,7 @@
 games-hub/
 ├── backend/                     # Rust + Poem 3 后端服务
 │   ├── migrations/              # PostgreSQL 数据库迁移脚本
-│   └── src/                     # 认证、作品管理、GitHub 导入、联机、MCP 与社交
+│   └── src/                     # 认证、作品管理、GitHub 自动发布、联机、MCP 与社交
 ├── frontend/                    # React + TypeScript + Vite 前端应用
 │   └── src/
 │       ├── api.ts               # 强类型接口客户端与领域模型
@@ -128,6 +128,8 @@ npm run dev
 | `DOCS_DIR` | `<FRONTEND_DIR>/docs` | 可选覆盖纯静态文档产物目录（生产默认位于 `/dist/docs`） |
 | `COOKIE_SECURE` | `false` | 是否为会话 Cookie 启用 `Secure` 属性（生产 HTTPS 下为 `true`） |
 | `MCP_ALLOWED_HOST` | *未设置* | 额外允许接入 `/mcp` 的主机名，例如 `games.example.com`。本地回环地址始终允许，生产 Compose 使用 `APP_DOMAIN`。 |
+| `GITHUB_GAMES_ORG` | `BUPT-GMC-4399` | 存放作者私有作品仓库的 GitHub 组织 |
+| `GITHUB_GAMES_TOKEN` | *未设置* | 后端专用，需仓库 `Administration` 和 `Contents` 读写权限、组织 `Members` 只读权限。留空关闭 GitHub 同步，站内发布照常可用。[权限与配置](docs/reference/deployment.md#自动创建作品仓库) |
 | `ADMIN_USERNAMES` | *未设置* | 逗号分隔的用户名列表，启动时为已存在的对应账号授予管理员权限 |
 | `RUST_LOG` | `info` | `tracing` 日志输出级别 |
 

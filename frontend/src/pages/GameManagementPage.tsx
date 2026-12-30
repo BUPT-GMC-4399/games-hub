@@ -10,11 +10,10 @@ import {
   GAME_UPLOAD_LIMITS_MIB,
   MAX_SCREENSHOTS,
   showcaseUrl,
-  type GameBundleVersions,
   type GameSaveProgress,
   type GameStatus,
+  type GithubGameRelease,
   type GithubGameRepository,
-  type GithubReleaseAsset,
   type ManagedGame,
   type UserPublic,
 } from '../api';
@@ -53,15 +52,15 @@ export function GameManagementPage({
           <button type="button" onClick={onOpenAuth} className={primaryClass}>登录 / 注册</button>
         </div>
       ) : (
-        <GameEditor gameKey={gameKey} submissionEvent={submissionEvent} githubLinked={!!user.github_login} onNavigate={onNavigate} onSaved={onSaved} onDeleted={onDeleted} />
+        <GameEditor gameKey={gameKey} submissionEvent={submissionEvent} onNavigate={onNavigate} onSaved={onSaved} onDeleted={onDeleted} />
       )}
     </main>
   );
 }
 
 function GameEditor({
-  gameKey, submissionEvent, githubLinked, onNavigate, onSaved, onDeleted,
-}: Pick<GameManagementPageProps, 'submissionEvent' | 'onNavigate' | 'onSaved' | 'onDeleted'> & { gameKey: string; githubLinked: boolean }) {
+  gameKey, submissionEvent, onNavigate, onSaved, onDeleted,
+}: Pick<GameManagementPageProps, 'gameKey' | 'submissionEvent' | 'onNavigate' | 'onSaved' | 'onDeleted'>) {
   const [game, setGame] = useState<ManagedGame | null>(null);
   const [error, setError] = useState('');
 
@@ -109,11 +108,7 @@ function GameEditor({
       {game && (
         <GithubReleasePanel
           game={game}
-          githubLinked={githubLinked}
-          onChanged={(saved, published) => {
-            setGame(saved);
-            if (published) onSaved(saved);
-          }}
+          onChanged={saved => { setGame(saved); onSaved(saved); }}
         />
       )}
       {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : gameKey === 'new' || game ? (
@@ -130,161 +125,105 @@ function GameEditor({
   );
 }
 
-function GithubReleasePanel({ game, githubLinked, onChanged }: {
+const repositoryStates: Record<GithubGameRepository['status'], string> = {
+  unlinked: '未绑定 GitHub',
+  disabled: '站点未启用自动发布',
+  ineligible: '暂不符合仓库分配条件',
+  pending: '正在分配个人作品仓库',
+  invited: '请在 GitHub 接受邀请以获得维护权限。站点会自动发布，无需等待邀请确认。',
+  expired: '仓库维护邀请已失效，请联系管理员。',
+  ready: '组织私有仓库已就绪',
+  restricted: '仅组织成员可查看和维护私有仓库。站点仍会自动同步。',
+  conflict: '仓库名称或归属冲突，或维护权限已被收回。请联系管理员确认。',
+  failed: '仓库暂不可用，仍可正常上传作品。',
+};
+
+const releaseStates: Record<GithubGameRelease['status'], string> = {
+  inactive: '当前无需同步',
+  pending: '等待自动发布',
+  retrying: '正在自动重试',
+  published: '已同步至组织私有仓库',
+};
+
+function GithubReleasePanel({ game, onChanged }: {
   game: ManagedGame;
-  githubLinked: boolean;
-  onChanged: (saved: ManagedGame, published: boolean) => void;
+  onChanged: (saved: ManagedGame) => void;
 }) {
   const [repository, setRepository] = useState<GithubGameRepository | null>(null);
-  const [versions, setVersions] = useState<GameBundleVersions | null>(null);
-  const [repoInput, setRepoInput] = useState('');
-  const [tag, setTag] = useState('');
-  const [assets, setAssets] = useState<GithubReleaseAsset[] | null>(null);
-  const [assetId, setAssetId] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState('');
+  const [release, setRelease] = useState<GithubGameRelease | null>();
+  const repoName = repository?.status === 'restricted' ? null : repository?.full_name;
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.githubGameRepository(), api.gameBundleVersions(game.id)])
-      .then(([binding, bundles]) => {
-        if (active) { setRepository(binding); setVersions(bundles); }
-      })
-      .catch((err: Error) => { if (active) setError(err.message); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    let timer: number;
+    setRelease(undefined);
+    setRepository(null);
+
+    async function load(attempt: number) {
+      // A repository lookup failure must not hide the site's rollback action.
+      const [repo, result] = await Promise.all([
+        api.githubGameRepository().catch(() => null),
+        api.githubGameRelease(game.id).catch(() => null),
+      ]);
+      if (!active) return;
+      setRepository(repo);
+      setRelease(result);
+      const waiting = repo?.status === 'pending' || result?.status === 'pending' || result?.status === 'retrying';
+      if (waiting && attempt < 5) {
+        timer = window.setTimeout(() => load(attempt + 1), 2000 * 2 ** attempt);
+      }
+    }
+
+    void load(0);
+    return () => { active = false; clearTimeout(timer); };
   }, [game.id, game.updated_at]);
 
-  async function run(label: string, action: () => Promise<void>) {
-    setBusy(label);
+  async function rollback() {
+    if (!window.confirm('确定将站内上一版游戏包重新发布为当前版本？')) return;
+    setBusy(true);
     setError('');
-    setMessage('');
     try {
-      await action();
+      await api.rollbackGameBundle(game.id);
+      onChanged(await api.getMyGame(game.id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败，请重试');
+      setError((err as Error).message);
     } finally {
-      setBusy('');
+      setBusy(false);
     }
   }
 
-  async function refresh(published: boolean) {
-    const saved = await api.getMyGame(game.id);
-    onChanged(saved, published);
-    setVersions(await api.gameBundleVersions(game.id));
-  }
-
-  function clearAssets() {
-    setAssets(null);
-    setAssetId('');
-  }
-
   return (
-    <details className={`${panelClass} mb-4`}>
-      <summary className="min-h-11 cursor-pointer rounded-xl px-4 py-3 text-sm font-semibold text-violet-200 hover:text-white">
-        从 GitHub 导入 Release
-      </summary>
-      <div className="grid gap-4 border-t border-violet-300/12 p-4" aria-busy={!!busy || loading}>
-        {!githubLinked ? (
-          <p className={hintClass}>先在账号设置中绑定 GitHub，再添加自己的公开作品仓库。</p>
-        ) : loading ? (
-          <p role="status" className={hintClass}>正在读取作品仓库…</p>
-        ) : (
-          <>
-            {repository && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="min-w-0 break-words text-sm text-slate-200">
-                  <a href={`https://github.com/${repository.full_name}`} target="_blank" rel="noreferrer" className="text-violet-200 underline">{repository.full_name}</a>
-                  {!repository.available && ' · 仓库不可用'}
-                </p>
-                <button type="button" className={secondaryClass} disabled={!!busy} onClick={() => {
-                  if (!window.confirm('解绑后，从这个仓库导入的已发布作品会转为草稿。确定解绑？')) return;
-                  void run('正在解绑…', async () => {
-                    await api.unbindGithubGameRepository();
-                    setRepository(null);
-                    clearAssets();
-                    await refresh(false);
-                    setMessage('已解除作品仓库绑定');
-                  });
-                }}>解绑仓库</button>
-              </div>
-            )}
-            {!repository?.available ? (
-              <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end" onSubmit={(event) => {
-                event.preventDefault();
-                void run('正在核对仓库归属…', async () => {
-                  setRepository(await api.bindGithubGameRepository(repoInput));
-                  clearAssets();
-                  setMessage('已绑定作品仓库');
-                });
-              }}>
-                <label className={labelClass}>
-                  个人公开仓库
-                  <input className={inputClass} placeholder="owner/repo" value={repoInput} required onChange={(event) => setRepoInput(event.target.value)} />
-                </label>
-                <button type="submit" className={secondaryClass} disabled={!!busy}>{repository ? '重新核验' : '绑定仓库'}</button>
-              </form>
-            ) : (
-              <>
-                <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end" onSubmit={(event) => {
-                  event.preventDefault();
-                  clearAssets();
-                  void run('正在查询 Release…', async () => {
-                    const matches = await api.githubReleaseAssets(tag.trim());
-                    setAssets(matches);
-                    if (matches.length === 1) setAssetId(String(matches[0].id));
-                  });
-                }}>
-                  <label className={labelClass}>
-                    Release 标签
-                    <input className={inputClass} placeholder="例如 neon-drift-v1.0.0" value={tag} required maxLength={255} disabled={!!busy} onChange={(event) => { setTag(event.target.value); clearAssets(); }} />
-                  </label>
-                  <button type="submit" className={secondaryClass} disabled={!!busy}>查找附件</button>
-                </form>
-                {assets && (assets.length === 0 ? (
-                  <p role="status" className={hintClass}>这个 Release 没有符合 60 MiB 上限的 ZIP 附件。</p>
-                ) : (
-                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-                    <label className={labelClass}>
-                      可试玩的 ZIP 附件
-                      <select className={inputClass} value={assetId} disabled={!!busy} onChange={(event) => setAssetId(event.target.value)}>
-                        <option value="">选择附件</option>
-                        {assets.map((asset) => <option key={asset.id} value={asset.id}>{asset.name} · {formatBytes(asset.size)}</option>)}
-                      </select>
-                    </label>
-                    <button type="button" className={primaryClass} disabled={!!busy || !assetId} onClick={() => {
-                      void run('正在下载并校验作品…', async () => {
-                        await api.importGithubRelease(game.id, Number(assetId));
-                        await refresh(true);
-                        setMessage('Release 已发布');
-                      });
-                    }}>导入并发布</button>
-                  </div>
-                ))}
-              </>
-            )}
-          </>
-        )}
-        {versions?.current?.asset_name && <p className={`${hintClass} break-words`}>当前附件 · {versions.current.asset_name}</p>}
-        {versions?.previous && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className={`${hintClass} min-w-0 break-words`}>上一版 · {versions.previous.asset_name ?? '手动上传的作品包'}</p>
-            <button type="button" className={secondaryClass} disabled={!!busy} onClick={() => {
-              if (!window.confirm('确定将上一版重新发布为当前版本？')) return;
-              void run('正在回滚…', async () => {
-                await api.rollbackGameBundle(game.id);
-                await refresh(true);
-                setMessage('已发布上一版');
-              });
-            }}>回滚上一版</button>
-          </div>
-        )}
-        {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
-        {(busy || message) && <p role="status" className={hintClass}>{busy || message}</p>}
+    <section aria-labelledby="github-release" className={`${panelClass} mb-4 flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm`}>
+      <div className="min-w-0 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 id="github-release" className="font-semibold text-white">GitHub Release</h2>
+          <span role="status" className={release?.status === 'published' ? 'text-emerald-300' : 'text-slate-300'}>
+            {release ? releaseStates[release.status] : release === null ? '同步状态暂不可用' : '正在读取…'}
+          </span>
+        </div>
+        {repository && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-slate-400">
+          {repoName && <a href={`https://github.com/${repoName}`} target="_blank" rel="noreferrer"
+            className="inline-flex max-w-full items-center gap-1.5 break-all text-violet-200 hover:underline">
+            {repoName}<ExternalLink size={15} className="shrink-0" aria-hidden />
+          </a>}
+          <span>{repositoryStates[repository.status]}</span>
+          {repository.status === 'unlinked' && <a href="/settings#github-settings" className="text-violet-200 underline">前往个人配置</a>}
+        </div>}
+        {error && <p role="alert" className="text-rose-200">{error}</p>}
       </div>
-    </details>
+      <div className="flex flex-wrap gap-2">
+        {repoName && release?.status === 'published' && release.release_url?.startsWith(`https://github.com/${repoName}/releases/`) && (
+          <a href={release.release_url} target="_blank" rel="noreferrer" className={secondaryClass}>
+            查看 Release<ExternalLink size={16} aria-hidden />
+          </a>
+        )}
+        {release?.can_rollback && <button type="button" className={secondaryClass} disabled={busy} onClick={rollback}>
+          {busy ? '正在回滚…' : '回滚上一版'}
+        </button>}
+      </div>
+    </section>
   );
 }
 
@@ -585,7 +524,12 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
               </select>
               <span id="game-status-hint" className={hintClass}>
                 {status === 'draft' ? '草稿仅作者可见。' : '保存后，玩家可以在线试玩或登录下载游戏。'}
-                {!game && status === 'draft' && '保存后可从 GitHub 导入 Release 附件。'}
+                {status === 'published' && spaceTags.includes('normal') ? (
+                  <span className="mt-1 block text-amber-200">
+                    站点启用同步且账号已绑定 GitHub 时，网页包、EXE 和 APK 会自动同步至组织私有仓库，仅组织成员可查看。解绑或下架不会删除已同步的版本。
+                  </span>
+                ) : game?.status === 'published' && game.space_tags.includes('normal') &&
+                  '转为草稿或移入里空间不会删除私有仓库中已同步的版本。'}
               </span>
             </label>
             <label

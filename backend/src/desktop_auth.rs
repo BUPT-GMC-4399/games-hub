@@ -240,7 +240,7 @@ mod tests {
                 .connect_lazy("postgres://localhost/games_hub_test")
                 .unwrap(),
             http: reqwest::Client::new(),
-            github_games: Arc::new(crate::github_games::GithubGames::new().unwrap()),
+            github_games: Arc::new(crate::github_games::GithubGames::default()),
             cfg: Arc::new(crate::state::AppConfig {
                 data_dir: Default::default(),
                 frontend_dir: Default::default(),

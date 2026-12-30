@@ -515,7 +515,7 @@ mod tests {
         AppState {
             db,
             http: reqwest::Client::new(),
-            github_games: Arc::new(GithubGames::new().unwrap()),
+            github_games: Arc::new(GithubGames::default()),
             cfg: Arc::new(AppConfig {
                 data_dir: dir.to_path_buf(),
                 frontend_dir: dir.join("frontend"),

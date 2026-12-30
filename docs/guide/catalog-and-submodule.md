@@ -1,6 +1,8 @@
 # 多游戏目录清单与 Submodule 接入指南
 
-本文面向参与 **Games Hub** 共建的游戏开发者与维护者，说明平台为何采用「**Git Submodule 索引源码 + 子仓库 CI 发布 `dist.zip` 到 Release + 主站按需校验拉取落盘**」的分发架构，以及如何接入新游戏仓库。
+如果你只想把自己的游戏发布到 Games Hub，请查看[上传与自动发布 GitHub Release](/guide/uploading-games#自动发布-github-release)。组织为作者自动创建的作品仓库无需登记到 `catalog/`，也无需添加子模块。
+
+本文介绍团队单独维护的游戏目录、发布模板和子模块接入流程。主站目录的[自动同步仍在规划中](/roadmap/)。
 
 ## 为什么采用源码索引与产物解耦架构
 
@@ -9,7 +11,7 @@
 1. **`.gitmodules` 与 `catalog/registry.json` 只做索引与版本锁**：
    - 主仓库通过 `catalog/games/<slug>` 挂载子仓库的 Git Submodule，仅记录源码地址与锁定版本，**不直接从主仓库构建或打包游戏产物**。
    - `catalog/registry.json` 集中登记所有 Git 来源游戏（`git_submodule` 与 `git_external`）的元索引、对应 `games-hub.json` 路径及同步策略。
-   - **社区本地上传作品（`upload`）不进入 Git**：创作者通过网页端上传的包体仅保存在服务端数据库与 `DATA_DIR` 数据卷中，与仓库清单彻底解耦。
+   - **社区上传作品**以服务端数据库和 `DATA_DIR` 中的版本为准。后台向组织私有仓库发布 Release 附件，与团队目录清单相互独立。
 2. **子仓库独立构建并发布 `dist.zip` 到 GitHub Release**：
    - 各游戏可使用任意技术栈（纯静态 HTML、Vite/React/TypeScript、Godot 4、Unity WebGL 等），在各自仓库通过标准工作流打包 `dist.zip` 并生成 `dist.zip.sha256` 校验文件。
 3. **主站按需拉取、校验并原子落盘**：
@@ -110,7 +112,7 @@
    - 若为纯静态 HTML 或引擎预导出项目，请按实际目录调整模板中的 `env.BUILD_DIR`（默认 `dist`）。
    - 校验入口 HTML 存在、无符号链接（symlink）、文件数不超过 `1000`。
 4. **打包与签名输出**：
-   - 在 `BUILD_DIR` 内直接打包生成 `dist.zip`（确保 `index.html` 位于 ZIP 顶层），并校验包体不超过 `60 MiB`（GitHub Release 导入兼容上限；直接网页上传上限为 `80 MiB`）。
+   - 在 `BUILD_DIR` 内打包生成 `dist.zip`，确保 `index.html` 位于 ZIP 顶层。该子仓库模板的上限为 `60 MiB`，站内上传 ZIP 的上限为 `80 MiB`。
    - 计算 `sha256sum` 生成 `dist.zip.sha256`，同时自动生成包含 `artifact_url`、`sha256`、`artifact_size_bytes`、`download_url`、`git_ref` 的完整 `games-hub.json` 资产。
 5. **发布 GitHub Release**：上传 `dist.zip`、`dist.zip.sha256` 与 `games-hub.json` 至对应 Tag 的 Release。
 
@@ -167,4 +169,4 @@ git submodule add https://github.com/BUPT-GMC-4399/game-neon-drift.git catalog/g
 
 - 校验 `catalog/registry.json` 与子仓库 `games-hub.json` 语法及 Schema 合法性（确保 `slug`、`repo_url`、`submodule_path` 与 `.gitmodules` 完全一致）。
 - 若修改了文档，在 `docs/` 下运行 `npm run build` 确认构建无报错。
-- 发起 PR 合入 `main`，待主站同步引擎拉取解压后即可在广场上线试玩。
+- 发起 PR 合入 `main` 后，游戏会登记到团队目录。当前在广场上线试玩仍需[上传游戏](/guide/uploading-games)。
