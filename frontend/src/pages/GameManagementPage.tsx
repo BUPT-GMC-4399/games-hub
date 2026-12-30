@@ -7,7 +7,8 @@ import {
   AI_SLOP_CATEGORY,
   api,
   formatBytes,
-  GAME_UPLOAD_LIMITS_MIB,
+  type UploadLimits,
+  type OrgStatus,
   MAX_SCREENSHOTS,
   showcaseUrl,
   type GameSaveProgress,
@@ -52,23 +53,23 @@ export function GameManagementPage({
           <button type="button" onClick={onOpenAuth} className={primaryClass}>登录 / 注册</button>
         </div>
       ) : (
-        <GameEditor gameKey={gameKey} submissionEvent={submissionEvent} onNavigate={onNavigate} onSaved={onSaved} onDeleted={onDeleted} />
+        <GameEditor githubLinked={!!user.github_login} gameKey={gameKey} submissionEvent={submissionEvent} onNavigate={onNavigate} onSaved={onSaved} onDeleted={onDeleted} />
       )}
     </main>
   );
 }
 
 function GameEditor({
-  gameKey, submissionEvent, onNavigate, onSaved, onDeleted,
-}: Pick<GameManagementPageProps, 'gameKey' | 'submissionEvent' | 'onNavigate' | 'onSaved' | 'onDeleted'>) {
+  gameKey, submissionEvent, githubLinked, onNavigate, onSaved, onDeleted,
+}: Pick<GameManagementPageProps, 'gameKey' | 'submissionEvent' | 'onNavigate' | 'onSaved' | 'onDeleted'> & { githubLinked: boolean }) {
   const [game, setGame] = useState<ManagedGame | null>(null);
+  const [limits, setLimits] = useState<UploadLimits | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (gameKey === 'new') return;
     let active = true;
-    api.getMyGame(gameKey)
-      .then((saved) => { if (active) setGame(saved); })
+    Promise.all([api.uploadLimits(), gameKey === 'new' ? null : api.getMyGame(gameKey)])
+      .then(([config, saved]) => { if (active) { setLimits(config); setGame(saved); } })
       .catch((err: Error) => { if (active) setError(err.message); });
     return () => { active = false; };
   }, [gameKey]);
@@ -105,14 +106,30 @@ function GameEditor({
           <button type="button" className="hub-btn" onClick={() => onNavigate(`/events/${submissionEvent}`)}>返回活动</button>
         </div>
       )}
+      {game && githubLinked && (
+        <details className={panelClass + ' mb-4'}>
+          <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-violet-200">从 GitHub 组织公开仓库同步 HTML</summary>
+          <div className="border-t border-violet-300/12 p-4">
+            <OrgGamePanel key={game.updated_at} game={game} refresh={async published => {
+              const saved = await api.getMyGame(game.id);
+              setGame(saved);
+              if (published) onSaved(saved);
+            }} />
+          </div>
+        </details>
+      )}
+      {!game && gameKey === 'new' && githubLinked && (
+        <p className="mb-4 text-sm text-slate-300">从组织公开仓库同步 HTML 时，请先保存草稿，再选择游戏文件。</p>
+      )}
       {game && (
         <GithubReleasePanel
           game={game}
           onChanged={saved => { setGame(saved); onSaved(saved); }}
         />
       )}
-      {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : gameKey === 'new' || game ? (
+      {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : limits && (gameKey === 'new' || game) ? (
         <GameForm
+          limits={limits}
           key={game?.updated_at ?? 'new'}
           game={game}
           onSaved={(saved) => { setGame(saved); onSaved(saved); }}
@@ -227,6 +244,145 @@ function GithubReleasePanel({ game, onChanged }: {
   );
 }
 
+function OrgGamePanel({ game, refresh }: { game: ManagedGame; refresh: (published: boolean) => Promise<void> }) {
+  const [status, setStatus] = useState<OrgStatus | null>(null);
+  const [entries, setEntries] = useState<string[] | null>(null);
+  const [path, setPath] = useState('');
+  const [auto, setAuto] = useState(true);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const repo = status?.repository;
+  const source = status?.source;
+  const current = path === source?.org_path;
+
+  function update(next: OrgStatus) {
+    setStatus(next);
+    setPath(next.source?.org_path ?? '');
+    setAuto(next.source?.auto_sync ?? true);
+  }
+
+  useEffect(() => {
+    let active = true;
+    api.orgStatus(game.id).then(next => { if (active) update(next); })
+      .catch((err: Error) => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [game.id]);
+
+  async function run(label: string, action: () => Promise<void>) {
+    setBusy(label);
+    setError('');
+    try {
+      await action();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '操作失败，请重试');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  return (
+    <section className="grid min-w-0 gap-3" aria-label="组织仓库">
+      {status && !repo && (
+        <>
+          <p className={hintClass}>每位作者可关联一个 {status.organization} 公开仓库，多款作品可以共用。已有仓库请联系管理员关联。</p>
+          {status.can_create && (
+            <button className={secondaryClass + ' justify-self-start'} type="button" disabled={!!busy} onClick={() => {
+              if (!window.confirm('将在组织下创建一个公开仓库，并邀请你的 GitHub 账号写入。确认创建？')) return;
+              void run('正在创建仓库…', async () => {
+                try { await api.createOrgRepo(); } finally { update(await api.orgStatus(game.id)); }
+              });
+            }}>创建我的公开仓库</button>
+          )}
+        </>
+      )}
+      {repo && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <a className="break-all text-violet-200 underline" href={'https://github.com/' + repo.full_name}
+              target="_blank" rel="noreferrer">{repo.full_name} · {repo.default_branch}</a>
+            <button type="button" className={secondaryClass} disabled={!!busy} onClick={() => {
+              if (!window.confirm('解除后，关联该组织仓库的所有作品会转为草稿，GitHub 上的文件和权限保留。确认解除？')) return;
+              void run('正在解除关联…', async () => {
+                await api.detachOrgRepo();
+                setEntries(null);
+                update(await api.orgStatus(game.id));
+                await refresh(false);
+              });
+            }}>解除关联</button>
+          </div>
+          {source && (
+            <div className="grid gap-1 rounded-lg bg-slate-950/30 p-3 text-sm">
+              <span className="break-all">{source.org_path} · <a className="text-violet-200 underline"
+                href={'https://github.com/' + repo.full_name + '/commit/' + source.org_commit}
+                target="_blank" rel="noreferrer">{source.org_commit.slice(0, 8)}</a></span>
+              <span className={hintClass}>
+                {game.status === 'draft' ? '草稿暂停同步' : source.auto_sync ? '自动同步已开启' : '自动同步已关闭'}
+                {source.checked_at && ' · 上次检查 ' + new Date(source.checked_at).toLocaleString('zh-CN')}
+              </span>
+              {source.sync_error && <p role="alert" className="text-amber-200">{source.sync_error}。继续使用上一份成功导入的文件。</p>}
+            </div>
+          )}
+          <p className={hintClass}>提交单个 HTML，或选择子目录中的 index.html 一并同步目录资源。首次使用请先接受 GitHub 写入邀请。</p>
+          <div className="flex flex-wrap items-end gap-2">
+            {entries && entries.length > 0 && (
+              <label className={labelClass + ' min-w-0 flex-1'}>游戏入口
+                <select className={inputClass} value={path} disabled={!!busy} onChange={event => {
+                  const next = event.target.value;
+                  setPath(next);
+                  setAuto(next === source?.org_path ? source.auto_sync : true);
+                }}>
+                  <option value="">请选择 HTML</option>
+                  {entries.map(file => <option key={file} value={file}>{file}</option>)}
+                </select>
+              </label>
+            )}
+            <button className={secondaryClass} type="button" disabled={!!busy} onClick={() => {
+              void run('正在读取默认分支…', async () => {
+                const list = await api.orgEntries();
+                setEntries(list);
+                if (!list.includes(path)) {
+                  setPath(list.length === 1 ? list[0] : '');
+                  setAuto(true);
+                }
+              });
+            }}>{entries ? '刷新文件列表' : '选择游戏文件'}</button>
+          </div>
+          {entries?.length === 0 && <p className={hintClass}>默认分支中没有可用的 HTML。</p>}
+          {path && (
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={auto} disabled={!!busy} onChange={event => {
+                  const enabled = event.target.checked;
+                  setAuto(enabled);
+                  if (!current || !source) return;
+                  void run('正在保存设置…', async () => {
+                    try {
+                      await api.toggleOrgSync(game.id, enabled);
+                      setStatus({ ...status, source: { ...source, auto_sync: enabled } });
+                    } catch (err) {
+                      setAuto(source.auto_sync);
+                      throw err;
+                    }
+                  });
+                }} />随默认分支自动同步
+              </label>
+              <button className={primaryClass} type="button" disabled={!!busy} onClick={() => {
+                if (!window.confirm('拉取 ' + path + ' 并立即发布？当前未保存的表单修改将丢失。')) return;
+                void run('正在拉取并校验作品…', async () => {
+                  await api.syncOrgGame(game.id, path, auto);
+                  await refresh(true);
+                });
+              }}>{current && game.status === 'published' ? '拉取最新版本' : '导入并发布'}</button>
+            </div>
+          )}
+        </>
+      )}
+      {busy && <p role="status" className={hintClass}>{busy}</p>}
+      {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
+    </section>
+  );
+}
+
 function LocalPreview({ file, video = false }: { file: File; video?: boolean }) {
   const [src, setSrc] = useState('');
   useEffect(() => {
@@ -240,7 +396,7 @@ function LocalPreview({ file, video = false }: { file: File; video?: boolean }) 
     : <img alt={file.name} src={src} className="aspect-video w-full rounded-lg object-cover" />;
 }
 
-function Attachment({ game, kind }: { game: ManagedGame | null; kind: 'android' | 'trailer' }) {
+function Attachment({ game, kind, limits }: { limits: UploadLimits; game: ManagedGame | null; kind: 'android' | 'trailer' }) {
   const [remove, setRemove] = useState(false);
   const [file, setFile] = useState<File>();
   const current = game?.showcase?.[kind];
@@ -254,8 +410,8 @@ function Attachment({ game, kind }: { game: ManagedGame | null; kind: 'android' 
         <input ref={input} type="file" name={kind + '_file'} accept={video ? '.mp4' : '.apk'}
           className={fileClass} disabled={remove} onChange={e => setFile(e.target.files?.[0])} />
         <span className={hintClass}>{video
-          ? `MP4，最大 ${GAME_UPLOAD_LIMITS_MIB.trailer} MiB。建议使用 H.264 视频和 AAC 音频。`
-          : `APK，最大 ${GAME_UPLOAD_LIMITS_MIB.apk} MiB。作为网页或 Windows 作品的附件，登录后可下载。`}</span>
+          ? `MP4，最大 ${limits.trailer_mib} MiB。建议使用 H.264 视频和 AAC 音频。`
+          : `APK，最大 ${limits.apk_mib} MiB。作为网页或 Windows 作品的附件，登录后可下载。`}</span>
       </label>
       {current && <label className="flex items-center gap-2 text-sm text-slate-300">
         <input type="checkbox" name={'remove_' + kind} value="true" checked={remove} onChange={e => {
@@ -300,8 +456,13 @@ function GameCategory({ game }: { game: ManagedGame | null }) {
   );
 }
 
-function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'onSaved' | 'onDeleted'> & {
+function sizeHint(mib: number | null) {
+  return mib === null ? '' : '（最大 ' + mib + ' MiB）';
+}
+
+function GameForm({ game, onSaved, onDeleted, limits }: Pick<GameManagementPageProps, 'onSaved' | 'onDeleted'> & {
   game: ManagedGame | null;
+  limits: UploadLimits;
 }) {
   const [status, setStatus] = useState<GameStatus>(game?.status ?? 'draft');
   const [spaceTags, setSpaceTags] = useState<string[]>(
@@ -370,8 +531,8 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
     setError('');
     try {
       const saved = game
-        ? await api.updateMyGame(game.id, data, setProgress)
-        : await api.uploadGame(data, setProgress);
+        ? await api.updateMyGame(game.id, data, limits, setProgress)
+        : await api.uploadGame(data, limits, setProgress);
       onSaved(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败');
@@ -561,7 +722,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
               <input ref={gameInput} type="file" name="game_file" accept=".html,.htm,.zip,.exe" aria-describedby="game-file-hint" className={fileClass}
                 onChange={e => { setSelectedMain(e.target.files?.[0]); suggestTitle(e.target.files?.[0]); }} />
               <span id="game-file-hint" className={hintClass}>
-                选择或拖入 HTML、ZIP 或独立 EXE。EXE 需包含运行资源。
+                选择或拖入 HTML{sizeHint(limits.html_mib)}、ZIP{sizeHint(limits.zip_mib)} 或独立 EXE{sizeHint(limits.exe_mib)}。ZIP 解压后最多 {limits.unpacked_mib} MiB、{limits.zip_files} 个文件。EXE 需包含运行资源。
               </span>
             </label>
             {!nativeOnly && <label className={labelClass}>
@@ -570,7 +731,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
               {game?.windows_size_bytes && <span className={hintClass}>当前 EXE · {formatBytes(game.windows_size_bytes)} · 选择新文件可替换</span>}
               <input ref={windowsInput} name="windows_file" type="file" accept=".exe" className={fileClass}
                 disabled={removeWindows} onChange={e => suggestTitle(e.target.files?.[0])} />
-              <span className={hintClass}>同一作品页可同时试玩网页版和下载 EXE。仅提供 EXE 时发布为独立 Windows 游戏。</span>
+              <span className={hintClass}>同一作品页可同时试玩网页版和下载 EXE{sizeHint(limits.exe_mib)}。仅提供 EXE 时发布为独立 Windows 游戏。</span>
             </label>}
             {game?.windows_entry_file && <label className="flex items-center gap-2 text-sm text-slate-300">
               <input type="checkbox" checked={removeWindows} onChange={e => {
@@ -579,7 +740,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
               }} />
               保存时移除 Windows 附件
             </label>}
-            <Attachment game={game} kind="android" />
+            <Attachment game={game} limits={limits} kind="android" />
           </section>
 
           <section aria-labelledby="game-cover" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
@@ -605,7 +766,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                   setRemoveCover(false);
                 }}
               />
-              <span id="game-cover-hint" className={hintClass}>支持 PNG、JPG、WebP 或 GIF。</span>
+              <span id="game-cover-hint" className={hintClass}>支持 PNG、JPG、WebP 或 GIF{sizeHint(limits.cover_mib)}。</span>
             </label>
             {(preview || removeCover) && (
               <button type="button" className={secondaryClass} onClick={() => {
@@ -622,7 +783,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
         <section className={`${panelClass} min-w-0 space-y-4 p-4 sm:p-6 lg:col-span-2`} aria-labelledby="media-title">
           <h2 id="media-title" className={sectionHeading}><Images aria-hidden />作品展示</h2>
           <div className="grid min-w-0 gap-6 md:grid-cols-[2fr_3fr]">
-            <Attachment game={game} kind="trailer" />
+            <Attachment game={game} limits={limits} kind="trailer" />
             <div className="min-w-0 space-y-3">
               <label className={labelClass}>宣传图与实机截图（{shotCount} / {MAX_SCREENSHOTS}）
                 <input type="file" multiple accept=".png,.jpg,.jpeg,.webp" className={fileClass}
@@ -637,7 +798,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                     setError('');
                     setShots([...shots, ...files]);
                   }} />
-                <span className={hintClass}>PNG、JPG 或 WebP，每张最大 {GAME_UPLOAD_LIMITS_MIB.screenshot} MiB。新图按选择顺序排在已有图片后。</span>
+                <span className={hintClass}>PNG、JPG 或 WebP，每张最大 {limits.screenshot_mib} MiB。新图按选择顺序排在已有图片后。</span>
               </label>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {game && savedShots.map((shot, index) => {

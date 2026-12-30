@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { api } from '../src/api.ts';
+import { readFileSync } from 'node:fs';
+const limits = JSON.parse(readFileSync(new URL('../../backend/upload-limits.json', import.meta.url), 'utf8'));
 
 // Inspect the outgoing multipart fields without sending the synthetic files.
 globalThis.XMLHttpRequest = class {
@@ -15,11 +17,11 @@ globalThis.XMLHttpRequest = class {
 const MiB = 1024 ** 2;
 const chunk = new Blob([new Uint8Array(MiB)]);
 const data = new Blob(Array(121).fill(chunk));
-function save(key, name, bytes, edit = false) {
+function save(key, name, bytes, edit = false, policy = limits) {
   const form = new FormData();
   form.set(key, data.slice(0, bytes), name);
   const progress = () => {};
-  return edit ? api.updateMyGame('fixture', form, progress) : api.uploadGame(form, progress);
+  return edit ? api.updateMyGame('fixture', form, policy, progress) : api.uploadGame(form, policy, progress);
 }
 
 // Larger HTML must bypass gzip to avoid the server's decompression safeguard.
@@ -49,5 +51,13 @@ for (const [key, name, max] of [
 ]) {
   await save(key, name, max * MiB);
   await assert.rejects(save(key, name, max * MiB + 1), /MiB/);
+}
+const custom = { ...limits, zip_mib: 3, exe_mib: 2, html_mib: 4, cover_mib: 1 };
+for (const [key, name, max] of [
+  ['game_file', 'demo.zip', 3], ['game_file', 'demo.exe', 2], ['windows_file', 'demo.exe', 2],
+  ['game_file', 'game.html', 4], ['cover_file', 'cover.png', 1],
+]) {
+  await save(key, name, max * MiB, true, custom);
+  await assert.rejects(save(key, name, max * MiB + 1, false, custom), /MiB/);
 }
 console.log('Upload validation and HTML gzip boundaries passed.');

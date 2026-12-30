@@ -83,7 +83,7 @@ npm run build
 
 ## 自动创建作品仓库
 
-留空令牌即可关闭 GitHub 同步，站内上传、发布和回滚照常可用。启用后，后台会为已绑定 GitHub 且保存过作品的作者自动创建组织私有仓库，包括只有草稿或里空间作品的作者。只有表空间已发布作品的网页包、EXE 和 APK 会同步，已有作品也会补同步。请在启用前确认[同步范围与历史版本保留规则](/guide/uploading-games#自动发布-github-release)。
+留空令牌即可关闭私有仓库发布，站内上传、发布和回滚照常可用。启用后，后台会为已绑定 GitHub 且保存过作品的作者自动创建组织私有仓库，包括只有草稿或里空间作品的作者。只有表空间已发布作品的网页包、EXE 和 APK 会同步，已有作品也会补同步。请在启用前确认[同步范围与历史版本保留规则](/guide/uploading-games#自动发布-github-release)。
 
 1. 核对[组织基础权限](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/setting-base-permissions-for-an-organization)。`BUPT-GMC-4399` 当前为 `Read`，成员可读组织私有仓库。此设置影响组织的所有仓库。请勿向作品仓库添加外部协作者。
 2. 使用有权在组织内创建私有仓库、管理协作者和发布 Release 的成员账号，[创建细粒度个人访问令牌](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)（fine-grained PAT）。将资源所有者设为该组织，确保令牌覆盖新建仓库，并完成组织要求的审批。所需权限见下表。
@@ -132,6 +132,56 @@ release payload (games-hub-release-vX.Y.Z.tar.gz)
    ```
 
 3. 流水线依次验证标签位于 `origin/main` 历史中、运行后端测试与 `clippy`、构建前端与纯静态文档、编译 musl 静态二进制、将 `frontend/dist` 与 `docs/.vitepress/dist` 合并打包后发布 GitHub Release。
-4. `production` 环境的 Runner 通过 Cloudflare Tunnel 连接 `DEPLOY_HOST`，并用 `DEPLOY_SSH_HOST_KEY` 校验服务器身份。上传发布包后，服务器构建 `FROM scratch` 镜像并更新应用容器。
+4. `production` 环境的 Runner 通过 SSH 直连 `DEPLOY_HOST`，并用 `DEPLOY_SSH_HOST_KEY` 校验服务器身份。上传发布包后，服务器构建 `FROM scratch` 镜像并更新应用容器。
 5. 流水线在服务器和公网检查 `/docs/`，并核对 `/api/health` 返回的 Tag 和提交号。
 6. **重新部署或回滚**可在 GitHub Actions 中选择包含当前部署配置的 `v*` 标签，再手动运行 `Release & Deploy Games Hub`。
+
+## 上传容量
+
+后端内置 `backend/upload-limits.json`。要在部署后调整，将该文件完整复制到 `DATA_DIR/upload-limits.json`。生产 Compose 默认挂载宿主机的 `./data/` 到容器的 `/data/`，本地开发默认目录为 `backend/data/`。修改后重启服务并刷新作品编辑页，无需重新构建。文件不存在时使用内置值。格式错误、缺项、多余字段、零值或溢出会阻止启动。HTML、ZIP 原文件、EXE 和封面使用 `null` 表示不设单文件上限。
+
+```json
+{
+  "zip_mib": null,
+  "unpacked_mib": 2048,
+  "zip_files": 1000,
+  "exe_mib": null,
+  "html_mib": null,
+  "cover_mib": null,
+  "apk_mib": 80,
+  "trailer_mib": 80,
+  "screenshot_mib": 5,
+  "mcp_file_mib": 16,
+  "mcp_request_mib": 32,
+  "gzip_html_mib": 120
+}
+```
+
+- 所有非空的 `_mib` 值以 MiB 为单位，1 GiB 等于 1024 MiB。`zip_mib` 控制网页和 HTTP Multipart 的 ZIP 原文件。`exe_mib` 独立控制 EXE 主文件及附件。调整后不会删除旧作品。
+- `unpacked_mib` 与 `zip_files` 同时限制 ZIP 解压和组织仓库的静态目录。`html_mib` 限制单文件及组织仓库入口。压缩传输 HTML 时，还会检查解压上限 `gzip_html_mib`，较大文件由前端直接上传原件。封面、APK、预告片和单张截图分别使用 `cover_mib`、`apk_mib`、`trailer_mib`、`screenshot_mib`。
+- MCP JSON 内联文件受 `mcp_file_mib` 和对应类型限制，请求体上限 `mcp_request_mib` 还需容纳 Base64 和元数据。网页上传的 HTML 和封面分块写入临时文件。MCP JSON 会占用内存，大文件请用 HTTP Multipart。
+- 通过 `GET /api/upload-limits` 核对生效值。代理需要允许整个表单（含附件和封装开销），并给慢速上传留足读取时间。例如 10 Mbit/s 上传 1 GiB 约需 15 分钟。Traefik 入口的读取超时由外部代理管理。
+- 每个进程最多并行处理两份 ZIP 或组织公开仓库同步任务。磁盘须容纳临时包、解压文件、当前版本和回滚版本。空间不足时检查数据卷，勿手工删除仍被引用的目录。
+
+## 组织仓库与 GitHub App
+
+已有密钥时，请直接查看 [GitHub App 服务端配置](/reference/github-app)，按实际容器挂载目录安装并验收。发版不会自动传送私钥。
+
+公开仓库同步从 GitHub 拉取游戏，单独使用 GitHub App，与私有仓库发布的 `GITHUB_GAMES_TOKEN` 无关。选择安装范围时，建议只选择用于游戏发布的作者仓库。
+
+不配置 App 时，管理员可以在「用户管理 → 管理组织仓库」关联 `BUPT-GMC-4399` 的现有公开仓库，需自行确认作者写入权限。公开读取受 GitHub 匿名请求配额限制。自动建仓、写入邀请和推送通知需配置 GitHub App，站点 OAuth 登录可以独立配置。
+
+1. 为目标组织创建并安装专用 GitHub App。授予 [Contents 读取权限](https://docs.github.com/en/rest/git/trees) 和 [Administration 写入权限](https://docs.github.com/en/rest/collaborators/collaborators#add-a-repository-collaborator)。确认安装范围覆盖新仓库，并审核组织的公开建仓和协作者策略。配置后，绑定 GitHub 的站点用户可以主动创建自己的公开仓库。请按组织需要设置站点注册范围。
+2. Webhook 指向 `https://你的域名/api/github/org-webhook`，使用 JSON，订阅 Push。设置至少 32 字节的随机 Secret。服务校验原始请求体的 [X-Hub-Signature-256](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)。4 MiB 以上的通知由定时检查补偿。
+3. 在 `DATA_DIR` 放置 App 的 RSA 私钥 `github-app.pem` 以及以下 `github-app.json`。将示例值替换为真实配置，安装 ID 与 App ID 分别填写。仅允许服务账号读取，切勿提交密钥或放入静态资源目录。
+
+```json
+{
+  "organization": "BUPT-GMC-4399",
+  "app_id": 12345,
+  "installation_id": 67890,
+  "webhook_secret": "<替换为与 GitHub 一致的随机密钥>"
+}
+```
+
+重启后先用测试仓库验证首次导入、推送和回滚。服务只读取默认分支当前提交对应的文件，不执行仓库代码。仓库改为私有、被转移或入口丢失时，后端停止更新并保留原版。如需下架，请撤回作品或解除关联。移除站点关联后，GitHub 上的写入权限由组织管理员单独管理。
