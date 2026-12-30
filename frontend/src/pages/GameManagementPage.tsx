@@ -7,7 +7,7 @@ import {
   AI_SLOP_CATEGORY,
   api,
   formatBytes,
-  type UploadLimits,
+  GAME_UPLOAD_LIMITS_MIB,
   MAX_SCREENSHOTS,
   showcaseUrl,
   type GameSaveProgress,
@@ -62,13 +62,13 @@ function GameEditor({
   gameKey, submissionEvent, onNavigate, onSaved, onDeleted,
 }: Pick<GameManagementPageProps, 'gameKey' | 'submissionEvent' | 'onNavigate' | 'onSaved' | 'onDeleted'>) {
   const [game, setGame] = useState<ManagedGame | null>(null);
-  const [limits, setLimits] = useState<UploadLimits | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (gameKey === 'new') return;
     let active = true;
-    Promise.all([api.uploadLimits(), gameKey === 'new' ? null : api.getMyGame(gameKey)])
-      .then(([config, saved]) => { if (active) { setLimits(config); setGame(saved); } })
+    api.getMyGame(gameKey)
+      .then((saved) => { if (active) setGame(saved); })
       .catch((err: Error) => { if (active) setError(err.message); });
     return () => { active = false; };
   }, [gameKey]);
@@ -111,9 +111,8 @@ function GameEditor({
           onChanged={saved => { setGame(saved); onSaved(saved); }}
         />
       )}
-      {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : limits && (gameKey === 'new' || game) ? (
+      {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : gameKey === 'new' || game ? (
         <GameForm
-          limits={limits}
           key={game?.updated_at ?? 'new'}
           game={game}
           onSaved={(saved) => { setGame(saved); onSaved(saved); }}
@@ -241,7 +240,7 @@ function LocalPreview({ file, video = false }: { file: File; video?: boolean }) 
     : <img alt={file.name} src={src} className="aspect-video w-full rounded-lg object-cover" />;
 }
 
-function Attachment({ game, kind, limits }: { limits: UploadLimits; game: ManagedGame | null; kind: 'android' | 'trailer' }) {
+function Attachment({ game, kind }: { game: ManagedGame | null; kind: 'android' | 'trailer' }) {
   const [remove, setRemove] = useState(false);
   const [file, setFile] = useState<File>();
   const current = game?.showcase?.[kind];
@@ -255,8 +254,8 @@ function Attachment({ game, kind, limits }: { limits: UploadLimits; game: Manage
         <input ref={input} type="file" name={kind + '_file'} accept={video ? '.mp4' : '.apk'}
           className={fileClass} disabled={remove} onChange={e => setFile(e.target.files?.[0])} />
         <span className={hintClass}>{video
-          ? `MP4，最大 ${limits.trailer_mib} MiB。建议使用 H.264 视频和 AAC 音频。`
-          : `APK，最大 ${limits.apk_mib} MiB。作为网页或 Windows 作品的附件，登录后可下载。`}</span>
+          ? `MP4，最大 ${GAME_UPLOAD_LIMITS_MIB.trailer} MiB。建议使用 H.264 视频和 AAC 音频。`
+          : `APK，最大 ${GAME_UPLOAD_LIMITS_MIB.apk} MiB。作为网页或 Windows 作品的附件，登录后可下载。`}</span>
       </label>
       {current && <label className="flex items-center gap-2 text-sm text-slate-300">
         <input type="checkbox" name={'remove_' + kind} value="true" checked={remove} onChange={e => {
@@ -301,13 +300,8 @@ function GameCategory({ game }: { game: ManagedGame | null }) {
   );
 }
 
-function sizeHint(mib: number | null) {
-  return mib === null ? '' : '（最大 ' + mib + ' MiB）';
-}
-
-function GameForm({ game, onSaved, onDeleted, limits }: Pick<GameManagementPageProps, 'onSaved' | 'onDeleted'> & {
+function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'onSaved' | 'onDeleted'> & {
   game: ManagedGame | null;
-  limits: UploadLimits;
 }) {
   const [status, setStatus] = useState<GameStatus>(game?.status ?? 'draft');
   const [spaceTags, setSpaceTags] = useState<string[]>(
@@ -376,8 +370,8 @@ function GameForm({ game, onSaved, onDeleted, limits }: Pick<GameManagementPageP
     setError('');
     try {
       const saved = game
-        ? await api.updateMyGame(game.id, data, limits, setProgress)
-        : await api.uploadGame(data, limits, setProgress);
+        ? await api.updateMyGame(game.id, data, setProgress)
+        : await api.uploadGame(data, setProgress);
       onSaved(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败');
@@ -567,7 +561,7 @@ function GameForm({ game, onSaved, onDeleted, limits }: Pick<GameManagementPageP
               <input ref={gameInput} type="file" name="game_file" accept=".html,.htm,.zip,.exe" aria-describedby="game-file-hint" className={fileClass}
                 onChange={e => { setSelectedMain(e.target.files?.[0]); suggestTitle(e.target.files?.[0]); }} />
               <span id="game-file-hint" className={hintClass}>
-                选择或拖入 HTML{sizeHint(limits.html_mib)}、ZIP{sizeHint(limits.zip_mib)} 或独立 EXE{sizeHint(limits.exe_mib)}。ZIP 解压后最多 {limits.unpacked_mib} MiB、{limits.zip_files} 个文件。EXE 需包含运行资源。
+                选择或拖入 HTML、ZIP 或独立 EXE。EXE 需包含运行资源。
               </span>
             </label>
             {!nativeOnly && <label className={labelClass}>
@@ -576,7 +570,7 @@ function GameForm({ game, onSaved, onDeleted, limits }: Pick<GameManagementPageP
               {game?.windows_size_bytes && <span className={hintClass}>当前 EXE · {formatBytes(game.windows_size_bytes)} · 选择新文件可替换</span>}
               <input ref={windowsInput} name="windows_file" type="file" accept=".exe" className={fileClass}
                 disabled={removeWindows} onChange={e => suggestTitle(e.target.files?.[0])} />
-              <span className={hintClass}>同一作品页可同时试玩网页版和下载 EXE{sizeHint(limits.exe_mib)}。仅提供 EXE 时发布为独立 Windows 游戏。</span>
+              <span className={hintClass}>同一作品页可同时试玩网页版和下载 EXE。仅提供 EXE 时发布为独立 Windows 游戏。</span>
             </label>}
             {game?.windows_entry_file && <label className="flex items-center gap-2 text-sm text-slate-300">
               <input type="checkbox" checked={removeWindows} onChange={e => {
@@ -585,7 +579,7 @@ function GameForm({ game, onSaved, onDeleted, limits }: Pick<GameManagementPageP
               }} />
               保存时移除 Windows 附件
             </label>}
-            <Attachment game={game} limits={limits} kind="android" />
+            <Attachment game={game} kind="android" />
           </section>
 
           <section aria-labelledby="game-cover" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
@@ -611,7 +605,7 @@ function GameForm({ game, onSaved, onDeleted, limits }: Pick<GameManagementPageP
                   setRemoveCover(false);
                 }}
               />
-              <span id="game-cover-hint" className={hintClass}>支持 PNG、JPG、WebP 或 GIF{sizeHint(limits.cover_mib)}。</span>
+              <span id="game-cover-hint" className={hintClass}>支持 PNG、JPG、WebP 或 GIF。</span>
             </label>
             {(preview || removeCover) && (
               <button type="button" className={secondaryClass} onClick={() => {
@@ -628,7 +622,7 @@ function GameForm({ game, onSaved, onDeleted, limits }: Pick<GameManagementPageP
         <section className={`${panelClass} min-w-0 space-y-4 p-4 sm:p-6 lg:col-span-2`} aria-labelledby="media-title">
           <h2 id="media-title" className={sectionHeading}><Images aria-hidden />作品展示</h2>
           <div className="grid min-w-0 gap-6 md:grid-cols-[2fr_3fr]">
-            <Attachment game={game} limits={limits} kind="trailer" />
+            <Attachment game={game} kind="trailer" />
             <div className="min-w-0 space-y-3">
               <label className={labelClass}>宣传图与实机截图（{shotCount} / {MAX_SCREENSHOTS}）
                 <input type="file" multiple accept=".png,.jpg,.jpeg,.webp" className={fileClass}
@@ -643,7 +637,7 @@ function GameForm({ game, onSaved, onDeleted, limits }: Pick<GameManagementPageP
                     setError('');
                     setShots([...shots, ...files]);
                   }} />
-                <span className={hintClass}>PNG、JPG 或 WebP，每张最大 {limits.screenshot_mib} MiB。新图按选择顺序排在已有图片后。</span>
+                <span className={hintClass}>PNG、JPG 或 WebP，每张最大 {GAME_UPLOAD_LIMITS_MIB.screenshot} MiB。新图按选择顺序排在已有图片后。</span>
               </label>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {game && savedShots.map((shot, index) => {

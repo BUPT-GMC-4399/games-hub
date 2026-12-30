@@ -286,21 +286,10 @@ export function nativeUrl(game: GameCardItem) {
 
 export const showcaseUrl = (id: string, asset: ShowcaseFile) =>
   `/api/showcase/${id}/${encodeURIComponent(asset.file)}`;
-export interface UploadLimits {
-  zip_mib: number | null;
-  unpacked_mib: number;
-  zip_files: number;
-  gzip_html_mib: number;
-  exe_mib: number | null;
-  html_mib: number | null;
-  cover_mib: number | null;
-  apk_mib: number;
-  trailer_mib: number;
-  screenshot_mib: number;
-  mcp_file_mib: number;
-  mcp_request_mib: number;
-}
+export const GAME_UPLOAD_LIMITS_MIB = { apk: 80, trailer: 80, screenshot: 5 } as const;
 export const MAX_SCREENSHOTS = 8;
+// The server bounds decompression, so send larger HTML files uncompressed.
+const MAX_GZIP_HTML_BYTES = 120 * 1024 ** 2;
 
 export interface McpToken {
   id: string;
@@ -317,19 +306,16 @@ async function sendGameForm(
   url: string,
   method: 'POST' | 'PATCH',
   form: FormData,
-  limits: UploadLimits,
   onProgress: (progress: GameSaveProgress) => void,
 ): Promise<ManagedGame> {
   const game = form.get('game_file');
-  const maxGame = game instanceof File && /\.exe$/i.test(game.name) ? limits.exe_mib
-    : game instanceof File && /\.zip$/i.test(game.name) ? limits.zip_mib : limits.html_mib;
   const files = [
-    ['game_file', /\.(html?|zip|exe)$/i, 'HTML、ZIP 或 EXE 游戏文件', maxGame],
-    ['windows_file', /\.exe$/i, 'Windows EXE 文件', limits.exe_mib],
-    ['cover_file', /\.(png|jpe?g|webp|gif)$/i, 'PNG、JPG、WebP 或 GIF 封面图片', limits.cover_mib],
-    ['android_file', /\.apk$/i, 'Android APK', limits.apk_mib],
-    ['trailer_file', /\.mp4$/i, 'MP4 预告片', limits.trailer_mib],
-    ['screenshot_file', /\.(png|jpe?g|webp)$/i, 'PNG、JPG 或 WebP 宣传图', limits.screenshot_mib],
+    ['game_file', /\.(html?|zip|exe)$/i, 'HTML、ZIP 或 EXE 游戏文件'],
+    ['windows_file', /\.exe$/i, 'Windows EXE 文件'],
+    ['cover_file', /\.(png|jpe?g|webp|gif)$/i, 'PNG、JPG、WebP 或 GIF 封面图片'],
+    ['android_file', /\.apk$/i, 'Android APK', GAME_UPLOAD_LIMITS_MIB.apk],
+    ['trailer_file', /\.mp4$/i, 'MP4 预告片', GAME_UPLOAD_LIMITS_MIB.trailer],
+    ['screenshot_file', /\.(png|jpe?g|webp)$/i, 'PNG、JPG 或 WebP 宣传图', GAME_UPLOAD_LIMITS_MIB.screenshot],
   ] as const;
   for (const [key, pattern, label, max] of files) {
     for (const asset of form.getAll(key)) {
@@ -337,14 +323,14 @@ async function sendGameForm(
         throw new Error(`请选择${label}。`);
       }
       if (!asset.size) throw new Error(`文件“${asset.name}”不能为空。`);
-      if (max !== null && asset.size > max * 1024 ** 2) {
+      if (max !== undefined && asset.size > max * 1024 ** 2) {
         throw new Error(`请选择不超过 ${max} MiB 的${label}。`);
       }
     }
   }
   const hasFiles = files.some(([key]) => form.has(key));
   const html = game instanceof File && /\.html?$/i.test(game.name);
-  if (html && game.size >= 256 * 1024 && game.size <= limits.gzip_html_mib * 1024 ** 2 && typeof CompressionStream === 'function') {
+  if (html && game.size >= 256 * 1024 && game.size <= MAX_GZIP_HTML_BYTES && typeof CompressionStream === 'function') {
     onProgress({ stage: 'preparing' });
     let compressed: Blob | undefined;
     try {
@@ -535,16 +521,15 @@ export const api = {
   getGame: (slug: string) => request<GameDetail>(`/api/games/${encodeURIComponent(slug)}`),
   listMyGames: () => request<ManagedGameCard[]>('/api/my-games'),
   getMyGame: (id: string) => request<ManagedGame>(`/api/my-games/${encodeURIComponent(id)}`),
-  uploadLimits: () => request<UploadLimits>('/api/upload-limits', { cache: 'no-store' }),
   githubGameRepository: () => request<GithubGameRepository>('/api/github/game-repository'),
   githubGameRelease: (id: string) =>
     request<GithubGameRelease>(`/api/my-games/${encodeURIComponent(id)}/github-release`),
   rollbackGameBundle: (id: string) =>
     request<void>(`/api/my-games/${encodeURIComponent(id)}/rollback`, { method: 'POST' }),
-  uploadGame: (formData: FormData, limits: UploadLimits, onProgress: (progress: GameSaveProgress) => void) =>
-    sendGameForm('/api/games', 'POST', formData, limits, onProgress),
-  updateMyGame: (id: string, formData: FormData, limits: UploadLimits, onProgress: (progress: GameSaveProgress) => void) =>
-    sendGameForm(`/api/my-games/${encodeURIComponent(id)}`, 'PATCH', formData, limits, onProgress),
+  uploadGame: (formData: FormData, onProgress: (progress: GameSaveProgress) => void) =>
+    sendGameForm('/api/games', 'POST', formData, onProgress),
+  updateMyGame: (id: string, formData: FormData, onProgress: (progress: GameSaveProgress) => void) =>
+    sendGameForm(`/api/my-games/${encodeURIComponent(id)}`, 'PATCH', formData, onProgress),
   deleteMyGame: (id: string) =>
     request<void>(`/api/my-games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   deleteGame: (slug: string) =>

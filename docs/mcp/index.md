@@ -136,7 +136,7 @@ Games Hub 使用 **Streamable HTTP** 提供 MCP 服务。匿名客户端可以�
 
 ### 上传较大的文件
 
-实际生效的限制见 `GET /api/upload-limits`。默认 MCP JSON 请求体最大 32 MiB，HTML 或 ZIP 原文件最大 16 MiB。超出任一限制时，可用相同令牌调用 HTTP `multipart/form-data` 接口。该接口默认对 HTML、ZIP 原文件和封面不设单文件大小上限，仍执行[站内 ZIP 解压校验](/guide/uploading-games#体积与数量上限)。
+MCP JSON 请求体最大 32 MiB，HTML 或 ZIP 原文件最大 16 MiB。超出任一限制时，可用相同令牌调用 HTTP `multipart/form-data` 接口。该接口对 HTML、ZIP 原文件和封面不设单文件大小上限，仍执行[站内 ZIP 解压校验](/guide/uploading-games#体积与数量上限)。
 
 ```bash
 # 新建草稿并上传
