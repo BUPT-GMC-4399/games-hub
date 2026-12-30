@@ -166,30 +166,3 @@ release payload (games-hub-release-vX.Y.Z.tar.gz)
 4. `production` 环境的 Runner 通过 SSH 直连 `DEPLOY_HOST`，并用 `DEPLOY_SSH_HOST_KEY` 校验服务器身份。上传发布包后，服务器构建 `FROM scratch` 镜像并更新应用容器。
 5. 流水线在服务器和公网检查 `/docs/`，并核对 `/api/health` 返回的 Tag 和提交号。
 6. **重新部署或回滚**可在 GitHub Actions 中选择包含当前部署配置的 `v*` 标签，再手动运行 `Release & Deploy Games Hub`。
-
-## 上传容量
-
-后端内置 `backend/upload-limits.json`。要在部署后调整，将该文件完整复制到 `DATA_DIR/upload-limits.json`。生产 Compose 默认挂载宿主机的 `./data/` 到容器的 `/data/`，本地开发默认目录为 `backend/data/`。修改后重启服务并刷新作品编辑页，无需重新构建。文件不存在时使用内置值。格式错误、缺项、多余字段、零值或溢出会阻止启动。HTML、ZIP 原文件、EXE 和封面使用 `null` 表示不设单文件上限。
-
-```json
-{
-  "zip_mib": null,
-  "unpacked_mib": 2048,
-  "zip_files": 1000,
-  "exe_mib": null,
-  "html_mib": null,
-  "cover_mib": null,
-  "apk_mib": 80,
-  "trailer_mib": 80,
-  "screenshot_mib": 5,
-  "mcp_file_mib": 16,
-  "mcp_request_mib": 32,
-  "gzip_html_mib": 120
-}
-```
-
-- 所有非空的 `_mib` 值以 MiB 为单位，1 GiB 等于 1024 MiB。`zip_mib` 控制网页和 HTTP Multipart 的 ZIP 原文件。`exe_mib` 独立控制 EXE 主文件及附件。调整后不会删除旧作品。
-- `unpacked_mib` 与 `zip_files` 限制 ZIP 的解压大小和文件数。`html_mib` 限制单个 HTML 文件。压缩传输 HTML 时，还会检查解压上限 `gzip_html_mib`，较大文件由前端直接上传原件。封面、APK、预告片和单张截图分别使用 `cover_mib`、`apk_mib`、`trailer_mib`、`screenshot_mib`。
-- MCP JSON 内联文件受 `mcp_file_mib` 和对应类型限制，请求体上限 `mcp_request_mib` 还需容纳 Base64 和元数据。网页上传的 HTML 和封面分块写入临时文件。MCP JSON 会占用内存，大文件请用 HTTP Multipart。
-- 通过 `GET /api/upload-limits` 核对生效值。代理需要允许整个表单（含附件和封装开销），并给慢速上传留足读取时间。例如 10 Mbit/s 上传 1 GiB 约需 15 分钟。Traefik 入口的读取超时由外部代理管理。
-- 每个进程最多并行处理两份 ZIP。磁盘须容纳临时包、解压文件、当前版本和回滚版本。空间不足时检查数据卷，勿手工删除仍被引用的目录。

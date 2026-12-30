@@ -69,5 +69,4 @@ npm run dev
 
 - **游戏开发**　[双人井字棋示例](examples/multiplayer-tic-tac-toe.html) · [联机与语音](docs/multiplayer/index.md) · [玩家存档](docs/guide/player-data.md) · [MCP](docs/mcp/index.md) · [HTTP API](docs/reference/api.md)
 - **参与共建**　[贡献指南](CONTRIBUTING.md) · [路线图](docs/roadmap/index.md) · [沙盒与安全](docs/guide/sandbox-and-security.md)
-- **[上传容量](docs/reference/deployment.md#上传容量)**　将 [upload-limits.json](backend/upload-limits.json) 复制到 `DATA_DIR` 后调整，重启生效。HTML、ZIP 原文件、EXE 和封面默认不限大小。
 - **站点运维**　[环境变量与部署](docs/reference/deployment.md) · [版本规范](.agents/rules/release-versioning.md) · [推送 `vX.Y.Z` 标签触发发布](.github/workflows/release-deploy.yml)

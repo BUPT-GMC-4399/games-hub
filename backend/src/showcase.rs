@@ -21,7 +21,6 @@ use tempfile::TempPath;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use uuid::Uuid;
 
-use crate::upload_limits::limits;
 const MAX_SHOTS: usize = 8;
 const MIB: u64 = 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -127,12 +126,12 @@ impl Changes {
         };
         let ext = crate::games::game_extension(filename);
         let limit = match (name, ext.as_str()) {
-            ("android_file", "apk") if self.android.is_none() => limits().apk_mib as u64,
-            ("trailer_file", "mp4") if self.trailer.is_none() => limits().trailer_mib as u64,
+            ("android_file", "apk") if self.android.is_none() => 80,
+            ("trailer_file", "mp4") if self.trailer.is_none() => 80,
             ("screenshot_file", "png" | "jpg" | "jpeg" | "webp")
                 if self.screenshots.len() < MAX_SHOTS =>
             {
-                limits().screenshot_mib as u64
+                5
             }
             _ => {
                 return Err(AppError::bad_request(

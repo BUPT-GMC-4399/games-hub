@@ -32,7 +32,8 @@ use crate::{
     state::AppState,
 };
 
-use crate::upload_limits::{self, MIB, limits};
+const MAX_GAME_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CREATOR_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 
 struct GamesMcp {
     state: AppState,
@@ -131,9 +132,9 @@ struct GameChanges {
     /// Up to three comma-separated tags. Use an empty string to clear them.
     tags: Option<String>,
     status: Option<GameStatus>,
-    /// Single-file HTML source, size limited by /api/upload-limits. Mutually exclusive with zip_base64.
+    /// Single-file HTML source, at most 16 MiB. Mutually exclusive with zip_base64.
     html: Option<String>,
-    /// Standard Base64-encoded browser game ZIP, size limited by /api/upload-limits.
+    /// Standard Base64-encoded browser game ZIP, at most 16 MiB decoded.
     zip_base64: Option<String>,
     cover: Option<CoverUpload>,
     /// Remove the current cover. Mutually exclusive with cover.
@@ -146,7 +147,7 @@ struct GameChanges {
 struct CoverUpload {
     /// Image filename ending in PNG, JPG, JPEG, WebP or GIF.
     filename: String,
-    /// Standard Base64-encoded image. See /api/upload-limits for file and request sizes.
+    /// Standard Base64-encoded image. The entire MCP request must fit in 32 MiB.
     content_base64: String,
 }
 
@@ -234,21 +235,13 @@ impl GameChanges {
                 "provide either cover or remove_cover",
             ));
         }
-        let archive_slot = self
-            .zip_base64
-            .as_ref()
-            .map(|_| upload_limits::archive_slot())
-            .transpose()?;
         let game_file = match (self.html, self.zip_base64) {
             (Some(_), Some(_)) => {
                 return Err(AppError::bad_request("provide either html or zip_base64"));
             }
             (Some(html), None) => {
-                if html.len() > limits().mcp_file_mib * MIB {
-                    return Err(AppError::bad_request(format!(
-                        "html exceeds {} MiB",
-                        limits().mcp_file_mib
-                    )));
+                if html.len() > MAX_GAME_BYTES {
+                    return Err(AppError::bad_request("html exceeds 16 MiB"));
                 }
                 Some(GameUpload::Html(UploadFile::from_bytes(
                     &state.games_dir(),
@@ -256,7 +249,7 @@ impl GameChanges {
                 )?))
             }
             (None, Some(encoded)) => {
-                let data = decode_file(&encoded, "zip_base64", limits().mcp_file_mib * MIB)?;
+                let data = decode_file(&encoded, "zip_base64", MAX_GAME_BYTES)?;
                 Some(GameUpload::Zip(UploadFile::from_bytes(
                     &state.games_dir(),
                     &data,
@@ -265,11 +258,7 @@ impl GameChanges {
             (None, None) => None,
         };
         let cover_file = if let Some(cover) = self.cover {
-            let data = decode_file(
-                &cover.content_base64,
-                "cover",
-                limits().mcp_request_mib * MIB,
-            )?;
+            let data = decode_file(&cover.content_base64, "cover", MAX_CREATOR_REQUEST_BYTES)?;
             Some((
                 cover.filename,
                 UploadFile::from_bytes(&state.covers_dir(), &data)?,
@@ -286,7 +275,6 @@ impl GameChanges {
             tags: self.tags,
             status: self.status,
             game_file,
-            archive_slot,
             cover_file,
             remove_cover: self.remove_cover,
             ..Default::default()
@@ -465,7 +453,7 @@ pub(crate) fn endpoint(
     let creator = Arc::new(mcp_service(
         state.clone(),
         GamesMcp::tool_router() + GamesMcp::creator_tools(),
-        config.with_max_request_body_bytes(limits().mcp_request_mib * MIB),
+        config.with_max_request_body_bytes(MAX_CREATOR_REQUEST_BYTES),
     ));
 
     public.around(move |public, mut req: Request| {

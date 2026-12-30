@@ -22,14 +22,14 @@ export default defineConfig({
 
 1. 在 Godot 导出预设中选择 **Web**，入口文件名保持为 `index.html`。
 2. **避免依赖 `SharedArrayBuffer`**：如果项目不是强依赖多线程，建议在 Godot 4 中关闭 `Thread Support`（多线程需要主站下发 COOP/COEP 响应头，容易与跨域资源或外部脚本冲突）。
-3. 导出完成后，将 `.html`、`.js`、`.wasm`、`.pck` 等同目录文件一起打成 `.zip` 上传，注意总解压体积不超过 `2 GiB`。
+3. 导出完成后，将 `.html`、`.js`、`.wasm`、`.pck` 等同目录文件一起打成 `.zip` 上传，注意总解压体积不超过 `120 MiB`。
 
 ## Unity WebGL
 
 1. 在 **Build Settings → WebGL → Player Settings → Publishing Settings** 中：
    - **Compression Format**：推荐设为 **Disabled**（或启用 **Decompression Fallback**）。由于静态文件服务器默认直接按原始文件分发，未开启 Decompression Fallback 的 `.br` / `.gz` 压缩产物可能因缺少对应的 `Content-Encoding` 响应头而无法加载。
 2. 导出目录中保留 `index.html`、`Build/` 与 `TemplateData/`，将整个导出目录打包为 `.zip`。
-3. 留意 `Build/` 内 `.data` 与 `.wasm` 的总解压体积，确保在 `2 GiB` 限制以内。
+3. 留意 `Build/` 内 `.data` 与 `.wasm` 的总解压体积，确保在 `120 MiB` 限制以内。
 
 ## 画布、输入与音频最佳实践
 
