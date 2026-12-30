@@ -225,7 +225,6 @@ export function App() {
           key={`${route.aiSlop}:${refreshKey}:${user?.id}`}
           onSearchChange={setSearchQuery}
           aiSlop={route.aiSlop}
-          onNavigate={navigate}
           user={user}
           searchQuery={searchQuery}
           refreshKey={refreshKey}

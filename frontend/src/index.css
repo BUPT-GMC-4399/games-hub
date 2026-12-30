@@ -76,6 +76,45 @@ h1, h2, h3, .font-heading {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
+@layer components {
+  .hub-cover {
+    --cover-fade: linear-gradient(to right, transparent, #0002 11%, #0008 23%, #000e 37%, black 50%);
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding: 2rem clamp(1.25rem, 3.2vw, 3rem);
+    border: 1px solid #c4b4ff40;
+    border-radius: 1.25rem;
+  }
+
+  .hub-cover::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 0 auto;
+    height: 100%;
+    aspect-ratio: 1900 / 828;
+    max-width: 55%;
+    background: var(--cover-art) center / cover no-repeat;
+    mask-image: var(--cover-fade);
+  }
+}
+
+@media (width < 48rem) {
+  .hub-cover {
+    /* Reserve the artwork's 1900 × 828 aspect ratio below the controls. */
+    padding-bottom: calc(100% * 828 / 1900 + .5rem);
+  }
+
+  .hub-cover::after {
+    top: auto;
+    height: auto;
+    width: 100%;
+    max-width: none;
+    mask-image: linear-gradient(transparent, #0002 8%, #000b 21%, black 38%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

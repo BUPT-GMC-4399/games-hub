@@ -1,29 +1,22 @@
 .event-poster {
-  position: relative;
-  isolation: isolate;
+  --cover-art: url("../assets/events-cover.webp");
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  min-height: 15rem;
-  padding: 2rem clamp(1.5rem, 3.2vw, 3rem);
-  padding-right: min(45%, 32rem);
-  overflow: hidden;
-  border-radius: 1.25rem;
-  border-color: #c4b4ff40;
+  min-height: 16.5rem;
+  padding-right: min(50%, 35rem);
   background: linear-gradient(110deg, #191735, #292059 74%);
 }
 
-.event-poster::before {
-  position: absolute;
-  z-index: -1;
-  content: "";
-  inset: 0 0 auto auto;
-  height: 100%;
-  aspect-ratio: 2;
-  max-width: 57%;
-  background: url('../assets/jam-cup.svg') 70% center / cover no-repeat;
-  mask-image: linear-gradient(to right, transparent, black 38%);
+@media (width >= 48rem) {
+  /* Long event names and themes can make the header much taller than the art. */
+  .event-detail::after {
+    max-height: clamp(16.5rem, 30vw, 22rem);
+    margin-block: auto;
+    mask-image: var(--cover-fade), linear-gradient(transparent, black 12% 88%, transparent);
+    mask-composite: intersect;
+  }
 }
 
 .event-phase {
@@ -100,17 +93,11 @@
   .event-open { grid-area: 1 / 3; }
 }
 
-@media (max-width: 44rem) {
-  .event-poster { padding: 1.25rem; min-height: 11rem; }
-  .event-poster:not(.event-index)::before {
-    width: 100%;
-    max-width: 100%;
-    opacity: .25;
-    mask-image: linear-gradient(to right, transparent 12%, black 85%);
-  }
-  .event-index { padding-right: 43%; }
-  .event-index::before { max-width: 52%; background-position: 69% center; }
+@media (width < 48rem) {
+  .event-poster { padding-top: 1.25rem; padding-right: 1.25rem; }
+}
 
+@media (max-width: 44rem) {
   .event-ticket { padding: 1rem; grid-template-columns: minmax(0, 1fr) auto; gap: .75rem; }
   .event-date { display: none; }
   .event-schedule { grid-column: 1 / -1; }

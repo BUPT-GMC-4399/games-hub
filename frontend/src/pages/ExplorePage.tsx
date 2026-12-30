@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CalendarDays, Dices, Flame, Globe, Heart, Layers, Lock, Play, Plus, Search, Sparkles, Users } from 'lucide-react';
+import { Dices, Flame, Globe, Heart, Layers, Lock, Play, Plus, Search, Sparkles, Users } from 'lucide-react';
 import { AI_SLOP_CATEGORY, api, type GameCardItem, type SpaceView, type UserPublic } from '../api';
 import { GameCard } from '../components/GameCard';
 import './explore.css';
@@ -10,7 +10,6 @@ interface ExplorePageProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
   refreshKey: number;
-  onNavigate: (path: string) => void;
   onOpenGame: (game: GameCardItem) => void;
   onOpenAuthor: (username: string) => void;
   onOpenUpload: () => void;
@@ -31,7 +30,7 @@ const SPACES = [
 ] as const;
 
 export function ExplorePage({
-  user, aiSlop, searchQuery, onSearchChange, refreshKey, onNavigate, onOpenGame, onOpenAuthor, onOpenUpload, onOpenAuth,
+  user, aiSlop, searchQuery, onSearchChange, refreshKey, onOpenGame, onOpenAuthor, onOpenUpload, onOpenAuth,
 }: ExplorePageProps) {
   const [sort, setSort] = useState(aiSlop ? 'newest' : 'trending');
   const [followingOnly, setFollowingOnly] = useState(false);
@@ -85,30 +84,22 @@ export function ExplorePage({
 
   return (
     <main className="mx-auto max-w-7xl px-4 pb-16 pt-5 sm:px-6 sm:pt-8">
-      <section aria-labelledby="explore-title" className="arcade-banner" data-ai={aiSlop}>
-        <div className="relative">
+      {aiSlop ? (
+        <section aria-labelledby="explore-title" className="hub-cover ai-banner">
           <div className="hub-eyebrow flex items-center gap-2 text-violet-200">
             <svg viewBox="0 0 17 5" width="51" height="15" fill="currentColor" className="text-rose-400" aria-hidden>
               {[0, 6, 12].map(x => <path key={x} transform={`translate(${x} 0)`} d="M0 1h1V0h1v1h1V0h1v1h1v2H4v1H3v1H2V4H1V3H0z" />)}
             </svg>
-            {aiSlop ? 'AI PROTOTYPES' : 'INDIE ARCADE'}
+            AI PROTOTYPES
           </div>
           <h1 id="explore-title" className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl lg:text-[2.75rem]">
-            {aiSlop ? 'AI-Slop' : '游戏广场'}
+            AI-Slop
           </h1>
           <p className="mt-2 max-w-sm text-sm leading-6 text-slate-200 sm:text-base">
-            {aiSlop
-              ? <>由 AI 生成、迭代较少的游戏原型。<br />可提建议，不支持 Bug 反馈。</>
-              : '试玩独立游戏，分享你的作品，和大家一起创作。'}
+            由 AI 生成、迭代较少的游戏原型。<br />可提建议，不支持 Bug 反馈。
           </p>
           <div className="mt-5 flex flex-wrap gap-2.5">
-            {aiSlop ? (
-              <button type="button" className="hub-btn hub-primary" onClick={onOpenUpload}><Plus size={18} aria-hidden />上传原型</button>
-            ) : (
-              <button type="button" className="hub-btn hub-primary" onClick={() => onNavigate('/events')}>
-                <CalendarDays size={17} aria-hidden />参加活动
-              </button>
-            )}
+            <button type="button" className="hub-btn hub-primary" onClick={onOpenUpload}><Plus size={18} aria-hidden />上传原型</button>
             {!!playable.length && !error && (
               <button type="button" disabled={loading} className="hub-btn border-white/25 bg-black/25 hover:bg-white/15"
                 onClick={() => onOpenGame(playable[Math.floor(Math.random() * playable.length)])}>
@@ -116,8 +107,26 @@ export function ExplorePage({
               </button>
             )}
           </div>
-        </div>
-      </section>
+        </section>
+      ) : (
+        <section aria-labelledby="explore-title" className="hub-cover home-banner rounded-3xl border border-violet-400/20 bg-gradient-to-br from-[#171433] via-[#131227] to-[#1A1228] p-5 sm:p-8 lg:p-10">
+          <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-violet-600/20 blur-3xl" />
+          <div aria-hidden className="pointer-events-none absolute -bottom-24 left-1/3 size-64 rounded-full bg-rose-500/15 blur-3xl" />
+          <div className="relative">
+            <h1 id="explore-title" className="text-2xl font-bold leading-tight tracking-tight text-white min-[375px]:text-3xl sm:text-4xl xl:text-5xl">
+              <span className="block">上传游戏，</span><span className="block text-violet-100">与同好一起碰撞火花</span>
+            </h1>
+            <button
+              type="button"
+              onClick={() => (user ? onOpenUpload() : onOpenAuth('register'))}
+              className="mt-5 inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-violet-700 to-rose-700 px-5 text-sm font-semibold text-white shadow-lg shadow-violet-700/30 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+            >
+              <Plus className="h-4 w-4" aria-hidden />
+              {user ? '上传我的作品' : '免费注册并上传'}
+            </button>
+          </div>
+        </section>
+      )}
 
       <div className="relative mt-5 sm:hidden">
         <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
