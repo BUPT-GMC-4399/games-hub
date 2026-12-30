@@ -59,7 +59,7 @@ impl Owner {
 struct SearchGames {
     /// Search title, summary, and author name.
     q: Option<String>,
-    /// Filter by category, for example `puzzle` or `arcade`.
+    /// Filter by category, for example `puzzle` or `arcade`. Specify `AI-Slop` to browse those prototypes separately.
     category: Option<String>,
     /// Page size, from 1 to 60. Defaults to 24.
     limit: Option<i64>,

@@ -67,6 +67,7 @@ export interface UpdateAdminSettingsReq {
 }
 
 export type GameStatus = 'draft' | 'published';
+export const AI_SLOP_CATEGORY = 'AI-Slop';
 
 export type SpaceTag = 'normal' | 'restricted' | 'nsfw';
 export type SpaceView = 'surface' | 'private' | 'all';
@@ -187,8 +188,52 @@ export interface ManagedGame extends Omit<GameDetail, 'kind' | 'entry_file' | 'p
 
 export type ManagedGameCard = Pick<
   ManagedGame,
-  'id' | 'title' | 'slug' | 'status' | 'kind' | 'cover_url' | 'updated_at'
+  'id' | 'title' | 'slug' | 'status' | 'kind' | 'category' | 'space_tags' | 'cover_url' | 'updated_at'
 >;
+
+export interface EventInput {
+  title: string;
+  kind: 'game_jam' | 'event';
+  theme: string;
+  description: string;
+  rules: string;
+  starts_at: string;
+  ends_at: string;
+  published: boolean;
+}
+
+export interface HubEvent extends EventInput {
+  id: string;
+  phase: 'upcoming' | 'active' | 'ended';
+  participant_count: number;
+  submission_count: number;
+  joined: boolean;
+}
+
+export interface EventSubmission {
+  game_id: string;
+  slug: string;
+  title: string;
+  category: string;
+  cover_url: string | null;
+  author_username: string;
+  author_display_name: string;
+}
+
+export interface EventDetail extends HubEvent {
+  submissions: EventSubmission[];
+  my_game_id: string | null;
+}
+
+export interface AdminEventDetail extends EventDetail {
+  participants: {
+    user_id: string;
+    username: string;
+    display_name: string;
+    joined_at: string;
+    hidden_submission: boolean;
+  }[];
+}
 
 export interface CommentItem {
   id: string;
@@ -355,6 +400,32 @@ export interface PlayerSlot {
 }
 
 export const api = {
+  listEvents: () => request<HubEvent[]>('/api/events'),
+  getEvent: (id: string) => request<EventDetail>(`/api/events/${encodeURIComponent(id)}`),
+  setEventRegistration: (id: string, join: boolean) =>
+    request<void>(`/api/events/${encodeURIComponent(id)}/join`, { method: join ? 'PUT' : 'DELETE' }),
+  submitEventGame: (id: string, gameId: string) =>
+    request<void>(`/api/events/${encodeURIComponent(id)}/submission`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ game_id: gameId }),
+    }),
+  withdrawEventGame: (id: string) =>
+    request<void>(`/api/events/${encodeURIComponent(id)}/submission`, { method: 'DELETE' }),
+  listAdminEvents: () => request<HubEvent[]>('/api/admin/events'),
+  getAdminEvent: (id: string) => request<AdminEventDetail>(`/api/admin/events/${encodeURIComponent(id)}`),
+  saveAdminEvent: (id: string | undefined, payload: EventInput) =>
+    request<{ id: string }>(id ? `/api/admin/events/${encodeURIComponent(id)}` : '/api/admin/events', {
+      method: id ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deleteAdminEvent: (id: string) =>
+    request<void>(`/api/admin/events/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  removeEventSubmission: (id: string, gameId: string) =>
+    request<void>(`/api/admin/events/${encodeURIComponent(id)}/submissions/${encodeURIComponent(gameId)}`, { method: 'DELETE' }),
+  removeHiddenSubmission: (id: string, userId: string) =>
+    request<void>(`/api/admin/events/${encodeURIComponent(id)}/participants/${encodeURIComponent(userId)}/submission`, { method: 'DELETE' }),
   authConfig: () => request<PublicAuthConfig>('/api/auth/config'),
   me: () => request<{ user: UserPublic | null }>('/api/auth/me'),
   register: (payload: { username: string; display_name?: string; password: string }) =>

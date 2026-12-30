@@ -66,8 +66,18 @@ const RUNTIME_V2: &str = concat!(
     "</script>"
 );
 
+pub(crate) const AI_SLOP_CATEGORY: &str = "AI-Slop";
 const ALLOWED_CATEGORIES: &[&str] = &[
-    "arcade", "action", "puzzle", "strategy", "rpg", "3d", "rhythm", "casual", "other",
+    "arcade",
+    "action",
+    "puzzle",
+    "strategy",
+    "rpg",
+    "3d",
+    "rhythm",
+    "casual",
+    "other",
+    AI_SLOP_CATEGORY,
 ];
 
 pub fn default_space_tags() -> Vec<String> {
@@ -232,6 +242,7 @@ struct MyGame {
     title: String,
     status: GameStatus,
     kind: Option<String>,
+    category: String,
     space_tags: Vec<String>,
     #[schemars(with = "String")]
     updated_at: DateTime<Utc>,
@@ -309,13 +320,12 @@ fn validate_slug(raw: &str) -> AppResult<&str> {
     Ok(slug)
 }
 
-fn normalize_category(raw: &str) -> String {
-    let c = raw.trim().to_ascii_lowercase();
-    if ALLOWED_CATEGORIES.contains(&c.as_str()) {
-        c
-    } else {
-        "arcade".to_owned()
-    }
+fn canonical_category(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    ALLOWED_CATEGORIES
+        .iter()
+        .copied()
+        .find(|category| category.eq_ignore_ascii_case(trimmed))
 }
 
 fn parse_tags(raw: &str, previous: &[String]) -> Result<Vec<String>, AppError> {
@@ -830,12 +840,15 @@ pub(crate) async fn query_games(
         {
             qb.push(" AND g.kind = ").push_bind(kind.clone());
         }
-        if let Some(ref cat) = query.category
+        if let Some(cat) = query.category.as_deref().map(str::trim)
             && !cat.is_empty()
-            && cat != "all"
+            && !cat.eq_ignore_ascii_case("all")
         {
             qb.push(" AND g.category = ")
-                .push_bind(cat.to_ascii_lowercase());
+                .push_bind(canonical_category(cat).unwrap_or(cat).to_owned());
+        } else {
+            // The main catalogue and its count exclude the opt-in prototype section.
+            qb.push(" AND g.category <> ").push_bind(AI_SLOP_CATEGORY);
         }
         if let Some(ref tag) = query.tag {
             let t = tag.trim().to_ascii_lowercase();
@@ -1041,7 +1054,7 @@ pub async fn list_my_games(
 
 pub(crate) async fn fetch_my_games(db: &PgPool, owner: Uuid) -> AppResult<Vec<MyGameCard>> {
     let games = sqlx::query_as::<_, MyGame>(
-        "SELECT id, slug, title, status, kind, space_tags, updated_at, cover_file
+        "SELECT id, slug, title, status, kind, category, space_tags, updated_at, cover_file
          FROM games WHERE author_id = $1 ORDER BY updated_at DESC, id",
     )
     .bind(owner)
@@ -1370,7 +1383,7 @@ pub(crate) async fn save_game(
     let category = form
         .category
         .as_deref()
-        .map(normalize_category)
+        .map(|raw| canonical_category(raw).unwrap_or("arcade").to_owned())
         .or_else(|| previous.map(|game| game.category.clone()))
         .unwrap_or_else(|| "arcade".to_owned());
     let previous_tags = previous.map_or(&[][..], |game| game.tags.as_slice());
@@ -2535,6 +2548,68 @@ mod tests {
             assert!(validate_slug(invalid).is_err(), "accepted {invalid:?}");
         }
         assert!(validate_slug(&"a".repeat(MAX_SLUG_LEN + 1)).is_err());
+    }
+
+    #[test]
+    fn category_names_keep_existing_genres_and_normalize_ai_slop() {
+        assert_eq!(canonical_category("  ai-sLOP "), Some("AI-Slop"));
+        assert_eq!(canonical_category("Puzzle"), Some("puzzle"));
+        assert_eq!(canonical_category("unknown"), None);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a local PostgreSQL DATABASE_URL"]
+    async fn ai_slop_is_opt_in_and_respects_catalogue_visibility(db: PgPool) {
+        let owner = Uuid::new_v4();
+        sqlx::query("INSERT INTO users (id,username,display_name,password_hash) VALUES ($1,'player','Player','')")
+            .bind(owner)
+            .execute(&db)
+            .await
+            .unwrap();
+        for (slug, category, status, space) in [
+            ("game", "puzzle", "published", "normal"),
+            ("prototype", "AI-Slop", "published", "normal"),
+            ("hidden", "AI-Slop", "published", "restricted"),
+            ("draft", "AI-Slop", "draft", "normal"),
+        ] {
+            sqlx::query(
+                "INSERT INTO games (id,bundle_id,slug,title,author_id,kind,category,status,space_tags)
+                 VALUES ($1,$1,$2,$2,$3,'single_html',$4,$5,ARRAY[$6])",
+            )
+            .bind(Uuid::new_v4())
+            .bind(slug)
+            .bind(owner)
+            .bind(category)
+            .bind(status)
+            .bind(space)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        for (category, slug) in [
+            (None, "game"),
+            (Some("all"), "game"),
+            (Some("Puzzle"), "game"),
+            (Some("ai-slop"), "prototype"),
+        ] {
+            let query = ListGamesQuery {
+                category: category.map(str::to_owned),
+                space: Some("all".into()),
+                ..Default::default()
+            };
+            let result = query_games(&db, query, None, false).await.unwrap();
+            assert_eq!(result.total, 1);
+            assert_eq!(result.items.len(), 1);
+            assert_eq!(result.items[0].item.slug, slug);
+        }
+        let owned = fetch_my_games(&db, owner).await.unwrap();
+        assert_eq!(
+            owned
+                .iter()
+                .filter(|item| item.game.category == "AI-Slop")
+                .count(),
+            3
+        );
     }
 
     #[test]

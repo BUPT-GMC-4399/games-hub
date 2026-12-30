@@ -76,8 +76,8 @@ export function ProfilePage({
 
   if (loading) {
     return (
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        <div role="status" className="h-44 animate-pulse rounded-3xl bg-[#151428]">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+        <div role="status" className="h-44 animate-pulse hub-panel">
           <span className="sr-only">正在加载创作者主页…</span>
         </div>
       </main>
@@ -91,7 +91,7 @@ export function ProfilePage({
         <button
           type="button"
           onClick={() => onNavigate('/')}
-          className="mt-4 inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white"
+          className="hub-btn hub-primary mt-4"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           返回游戏广场
@@ -104,28 +104,28 @@ export function ProfilePage({
   const shownList = tab === 'games' ? profile.games : profile.liked_games;
 
   return (
-    <main className="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6">
+    <main className="mx-auto max-w-7xl px-4 pb-16 pt-6 sm:px-6">
       <button
         type="button"
         onClick={() => onNavigate('/')}
-        className="mb-4 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-300/15 bg-[#141326] px-3 text-xs font-medium text-slate-300 transition hover:border-violet-400/40 hover:text-white"
+        className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm text-slate-300 hover:text-violet-200"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         返回广场
       </button>
 
-      <section className="rounded-3xl border border-violet-300/18 bg-gradient-to-br from-[#171530] to-[#121124] p-4 sm:p-6">
+      <section className="hub-panel bg-linear-to-br from-violet-500/10 to-transparent p-5 sm:p-8">
         <div className="flex flex-wrap items-start justify-between gap-5">
           <div className="flex min-w-0 items-start gap-3 sm:gap-4">
             <Avatar name={profile.user.display_name} hue={profile.user.avatar_hue} src={avatarUrl(profile.user.id, profile.user.avatar_version)} size="lg" />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-heading text-2xl font-bold text-white">
+                <h1 className="hub-title">
                   {profile.user.display_name}
                 </h1>
                 {profile.user.can_access_private_space && <OrgVerifiedBadge size="md" />}
                 {profile.user.is_admin && (
-                  <span className="rounded-full border border-amber-400/35 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                  <span className="rounded-full border border-amber-400/35 bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-200">
                     管理员
                   </span>
                 )}
@@ -133,7 +133,7 @@ export function ProfilePage({
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-violet-300/80">
                 <span>@{profile.user.username}</span>
                 {profile.user.github_login && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-400/25 bg-slate-800/60 px-2 py-0.5 text-[11px] text-slate-200">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-400/25 bg-slate-800/60 px-2 py-0.5 text-xs text-slate-200">
                     <GitHubIcon className="h-3 w-3" />@{profile.user.github_login}
                   </span>
                 )}
@@ -150,7 +150,7 @@ export function ProfilePage({
                 <button
                   type="button"
                   onClick={() => onNavigate('/settings')}
-                  className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-300/20 bg-[#1B1933] px-3.5 text-xs font-medium text-slate-100 hover:border-violet-400/50"
+                  className="hub-btn"
                 >
                   <Settings className="h-4 w-4" aria-hidden="true" />
                   个人配置
@@ -158,7 +158,7 @@ export function ProfilePage({
                 <button
                   type="button"
                   onClick={onOpenUpload}
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-rose-500 px-4 text-xs font-semibold text-white hover:brightness-110"
+                  className="hub-btn hub-primary"
                 >
                   <Plus className="h-4 w-4" aria-hidden="true" />
                   上传作品
@@ -170,11 +170,7 @@ export function ProfilePage({
                 onClick={handleFollow}
                 aria-pressed={profile.is_following}
                 disabled={followPending}
-                className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition disabled:opacity-60 ${
-                  profile.is_following
-                    ? 'border border-violet-300/25 bg-[#1D1B36] text-slate-200 hover:border-rose-400/50'
-                    : 'bg-gradient-to-r from-violet-600 to-rose-500 text-white hover:brightness-110'
-                }`}
+                className={profile.is_following ? 'hub-btn' : 'hub-btn hub-primary'}
               >
                 {profile.is_following ? (
                   <>
@@ -193,7 +189,7 @@ export function ProfilePage({
         </div>
 
         {followError && <p role="alert" className="mt-3 text-sm text-rose-300">{followError}</p>}
-        <dl className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-5 sm:gap-3">
+        <dl className="mt-6 grid grid-cols-3 gap-y-4 border-t border-white/10 pt-5 sm:grid-cols-5">
           {[
             { label: '发布作品', value: profile.game_count, icon: Plus },
             { label: '累计游玩', value: profile.total_plays, icon: Play },
@@ -203,10 +199,10 @@ export function ProfilePage({
           ].map((stat) => (
             <div
               key={stat.label}
-              className="rounded-2xl border border-violet-300/12 bg-[#0F0F22]/80 px-4 py-3"
+              className="flex flex-col-reverse gap-1 sm:pl-4 sm:not-first:border-l sm:not-first:border-white/10"
             >
               <dt className="text-xs text-slate-400">{stat.label}</dt>
-              <dd className="mt-1 font-heading text-xl font-bold text-white font-mono-num">
+              <dd className="font-mono-num text-xl font-bold text-white">
                 {stat.value}
               </dd>
             </div>
@@ -219,11 +215,7 @@ export function ProfilePage({
           type="button"
           onClick={() => setTab('games')}
           aria-pressed={tab === 'games'}
-          className={`h-10 cursor-pointer rounded-xl px-4 text-sm font-semibold transition ${
-            tab === 'games'
-              ? 'bg-violet-600 text-white'
-              : 'border border-violet-300/15 bg-[#141326] text-slate-300 hover:text-white'
-          }`}
+          className="hub-tab"
         >
           发布的作品 ({profile.games.length})
         </button>
@@ -231,11 +223,7 @@ export function ProfilePage({
           type="button"
           onClick={() => setTab('liked')}
           aria-pressed={tab === 'liked'}
-          className={`h-10 cursor-pointer rounded-xl px-4 text-sm font-semibold transition ${
-            tab === 'liked'
-              ? 'bg-rose-500 text-white'
-              : 'border border-violet-300/15 bg-[#141326] text-slate-300 hover:text-white'
-          }`}
+          className="hub-tab"
         >
           赞过的作品 ({profile.liked_games.length})
         </button>
@@ -243,11 +231,11 @@ export function ProfilePage({
 
       <section className="mt-5">
         {shownList.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-violet-300/18 bg-[#141326]/60 py-14 text-center text-sm text-slate-400">
+          <div className="hub-panel border-dashed py-14 text-center text-sm text-slate-400">
             {tab === 'games' ? '还没有发布任何作品' : '还没有赞过任何作品'}
           </div>
         ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="game-grid">
             {shownList.map((g) => (
               <GameCard
                 key={g.id}

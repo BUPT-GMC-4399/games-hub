@@ -1,0 +1,22 @@
+.home-banner {
+  --cover-art: url("../assets/home-cover.webp");
+}
+
+.home-banner::after {
+  background-position: 36% top;
+}
+
+.ai-banner {
+  --cover-art: url("../assets/ai-slop-cover.webp");
+  background: #14203a;
+}
+
+.game-grid {
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+}
+
+@media (width < 48rem) {
+  .ai-banner { padding-top: 1.25rem; }
+}

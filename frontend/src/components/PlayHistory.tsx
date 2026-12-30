@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, Play, Trash2 } from 'lucide-react';
 import { api, formatBytes, formatRelativeTime, type HistoryPage, type PlayerKind, type PlayerSlot } from '../api';
 
-const button = 'inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-violet-300/20 px-3 text-sm text-violet-200 hover:bg-violet-400/10 disabled:cursor-default disabled:opacity-50';
+const button = 'hub-btn px-3';
 const labels = { save: '云存档', custom: '自定义内容' };
 
 function PlayerFiles({ gameId, playerId }: { gameId: string; playerId: string }) {
@@ -134,7 +134,7 @@ export function PlayHistory({ playerId, onNavigate }: { playerId: string; onNavi
           <button className={button} disabled={!page?.has_more} onClick={() => setOffset(offset + 10)} aria-label="下一页游玩历史"><ChevronRight className="size-4" /></button>
         </div>}
       </div>
-      <div className="divide-y divide-violet-300/12 rounded-2xl border border-violet-300/15 bg-[#151428]">
+      <div className="divide-y divide-violet-300/12 hub-panel">
         {error ? <p role="alert" className="p-4 text-sm text-rose-300">{error}
           <button className="ml-2 cursor-pointer underline" onClick={() => setRetry(n => n + 1)}>重试</button>
         </p> : !page ? <p role="status" className="p-4 text-sm text-slate-400">正在加载历史…</p>
@@ -148,7 +148,7 @@ export function PlayHistory({ playerId, onNavigate }: { playerId: string; onNavi
                 </div>
                 <button className={button} aria-expanded={expanded === item.game_id}
                   onClick={() => setExpanded(expanded === item.game_id ? '' : item.game_id)}>存档与自定义内容</button>
-                <button className={button + ' bg-violet-600 text-white hover:bg-violet-500'}
+                <button className={button + ' hub-primary'}
                   onClick={() => onNavigate(`/play/${item.slug}`)}><Play className="size-4" aria-hidden /> 继续游玩</button>
               </div>
               {expanded === item.game_id && <PlayerFiles playerId={playerId} gameId={item.game_id} />}

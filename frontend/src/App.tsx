@@ -6,13 +6,16 @@ import { Navbar } from './components/Navbar';
 import { AdminPage } from './pages/AdminPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { EventsPage } from './pages/EventsPage';
+import { AdminEventsPage } from './pages/AdminEventsPage';
 import { ExplorePage } from './pages/ExplorePage';
 import { GameManagementPage } from './pages/GameManagementPage';
 import { PlayPage } from './pages/PlayPage';
 import { ProfilePage } from './pages/ProfilePage';
 
 type Route =
-  | { page: 'explore' }
+  | { page: 'explore'; aiSlop: boolean }
+  | { page: 'events' | 'adminEvents'; eventId?: string }
   | { page: 'play'; slug: string; card?: GameCardItem; desktop?: boolean }
   | { page: 'profile'; username: string }
   | { page: 'manage'; gameKey: string }
@@ -21,6 +24,8 @@ type Route =
   | { page: 'dashboard' };
 
 function parseRoute(pathname: string): Route {
+  const events = /^\/(admin\/)?events(?:\/(new|[0-9a-f-]{36}))?\/?$/.exec(pathname);
+  if (events) return { page: events[1] ? 'adminEvents' : 'events', eventId: events[2] };
   if (/^\/admin\/?$/.test(pathname)) return { page: 'admin' };
   if (/^\/settings\/?$/.test(pathname)) return { page: 'settings' };
   if (/^\/(?:dashboard|manage\/games)\/?$/.test(pathname)) return { page: 'dashboard' };
@@ -30,7 +35,7 @@ function parseRoute(pathname: string): Route {
   if (playMatch) return { page: 'play', desktop: !!playMatch[1], slug: decodeRouteSegment(playMatch[2]) };
   const userMatch = /^\/u\/([^/]+)\/?$/.exec(pathname);
   if (userMatch) return { page: 'profile', username: decodeRouteSegment(userMatch[1]) };
-  return { page: 'explore' };
+  return { page: 'explore', aiSlop: /^\/ai-slop\/?$/.test(pathname) };
 }
 
 function decodeRouteSegment(segment: string): string {
@@ -66,11 +71,12 @@ export function App() {
   const [refreshKey, setRefreshKey] = useState(0);
 
   const navigate = useCallback((path: string, replace = false, card?: GameCardItem) => {
-    if (window.location.pathname !== path) {
+    const target = new URL(path, window.location.origin);
+    if (window.location.href !== target.href) {
       if (replace) window.history.replaceState(null, '', path);
       else window.history.pushState(null, '', path);
     }
-    const next = parseRoute(path);
+    const next = parseRoute(target.pathname);
     setRoute(next.page === 'play' && card?.slug === next.slug ? { ...next, card } : next);
     window.scrollTo({ top: 0 });
   }, []);
@@ -136,7 +142,8 @@ export function App() {
   }
 
   function openUpload() {
-    navigate('/manage/games/new');
+    if (!user) setAuthMode('login');
+    navigate(route.page === 'explore' && route.aiSlop ? '/manage/games/new?category=AI-Slop' : '/manage/games/new');
   }
 
   function handlePasswordChanged() {
@@ -146,7 +153,9 @@ export function App() {
     setRefreshKey((k) => k + 1);
   }
 
-  const requiresLogin = route.page === 'admin' || route.page === 'settings' || route.page === 'dashboard';
+  const eventId = new URLSearchParams(window.location.search).get('event');
+  const submissionEvent = eventId && /^[0-9a-f-]{36}$/.test(eventId) ? eventId : undefined;
+  const requiresLogin = route.page === 'admin' || route.page === 'adminEvents' || route.page === 'settings' || route.page === 'dashboard';
 
   const player = route.page === 'play' && (
     <PlayPage
@@ -172,13 +181,17 @@ export function App() {
   return (
     <div className="ambient-bg flex min-h-dvh flex-col">
       <Navbar
+        currentPage={route.page === 'explore' ? (route.aiSlop ? '/ai-slop' : '/') : route.page === 'events' ? '/events' : ''}
         user={user}
         searchQuery={searchQuery}
         onSearchChange={(q) => {
           setSearchQuery(q);
           if (route.page !== 'explore') navigate('/');
         }}
-        onNavigate={navigate}
+        onNavigate={(path) => {
+          if (path === '/' || path === '/ai-slop') setSearchQuery('');
+          navigate(path);
+        }}
         onOpenAuth={(m) => setAuthMode(m)}
         onOpenUpload={openUpload}
         onLogout={handleLogout}
@@ -209,6 +222,9 @@ export function App() {
 
       {route.page === 'explore' && (
         <ExplorePage
+          key={`${route.aiSlop}:${refreshKey}:${user?.id}`}
+          onSearchChange={setSearchQuery}
+          aiSlop={route.aiSlop}
           user={user}
           searchQuery={searchQuery}
           refreshKey={refreshKey}
@@ -217,6 +233,21 @@ export function App() {
           onOpenUpload={openUpload}
           onOpenAuth={(m) => setAuthMode(m)}
         />
+      )}
+
+      {route.page === 'events' && (
+        <EventsPage key={route.eventId ?? 'list'} eventId={route.eventId} user={user} onNavigate={navigate} onOpenAuth={setAuthMode} />
+      )}
+
+      {route.page === 'adminEvents' && user && (
+        user.is_admin ? (
+          <AdminEventsPage key={route.eventId ?? 'list'} eventId={route.eventId} onNavigate={navigate} />
+        ) : (
+          <main className="mx-auto max-w-3xl px-4 py-16 text-center">
+            <h1 className="hub-title">仅管理员可管理活动</h1>
+            <button type="button" className="hub-btn mt-5" onClick={() => navigate('/events')}>浏览活动</button>
+          </main>
+        )
       )}
 
       {player}
@@ -241,7 +272,7 @@ export function App() {
           ) : (
             <>
               <h1 className="font-heading text-xl font-bold text-white">登录后继续</h1>
-              <button type="button" className="mt-4 min-h-11 cursor-pointer rounded-xl bg-violet-600 px-4 font-semibold text-white" onClick={() => setAuthMode('login')}>
+              <button type="button" className="hub-btn hub-primary mt-4" onClick={() => setAuthMode('login')}>
                 登录
               </button>
             </>
@@ -268,13 +299,17 @@ export function App() {
         <GameManagementPage
           key={`${user?.id ?? 'guest'}:${route.gameKey}`}
           gameKey={route.gameKey}
+          submissionEvent={submissionEvent}
           user={user}
           authReady={!authLoading}
           onNavigate={navigate}
           onOpenAuth={() => setAuthMode('login')}
           onSaved={(game) => {
             setRefreshKey((k) => k + 1);
-            if (route.gameKey === 'new') navigate(`/manage/games/${game.id}`, true);
+            if (route.gameKey === 'new') {
+              const query = submissionEvent ? `?event=${submissionEvent}` : '';
+              navigate(`/manage/games/${game.id}${query}`, true);
+            }
             setBanner({ kind: 'ok', text: game.status === 'draft' ? '草稿已保存' : '已保存并发布' });
           }}
           onDeleted={() => {
@@ -294,8 +329,8 @@ export function App() {
         />
       )}
 
-      <footer className="border-t border-violet-300/10 py-6 text-center text-xs text-slate-500">
-        <span>BUPT GAMES HUB · 网页游戏共建与试玩社区 · Rust · Poem · PostgreSQL · React · Vite</span>
+      <footer className="border-t border-white/10 px-4 py-6 text-center text-xs text-slate-400">
+        <span>BUPT GAMES HUB · 游戏创作社区</span>
         <span className="mx-2 text-slate-600" aria-hidden="true">·</span>
         <a
           href="/docs/"

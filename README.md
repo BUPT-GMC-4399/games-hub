@@ -13,6 +13,8 @@
 
 - **上传与发布**。网页端接受单文件 `.html` / `.htm`（最大 40 MiB）、静态 `.zip` 工程包或独立 Windows `.exe`（后两种最大 80 MiB）。同一作品页可提供网页试玩、Windows EXE 和 Android APK 下载。创作者可添加预告片、截图、版本说明和运行要求。登录玩家也可从桌面游戏库下载 Windows 版。[上传与打包规范](docs/guide/uploading-games.md) · [引擎导出指南](docs/guide/engines-and-export.md)
 - **GitHub Release 导入**。绑定 GitHub 账号和自己名下的公开仓库后，可在「我的看板」导入最大 60 MiB 的 Release ZIP 附件。更新沿用原试玩链接和互动数据，七天内可回滚包体。[导入步骤](docs/guide/uploading-games.md#从-github-release-导入) · [发布 Skill](.agents/README.md#发布-skill)
+- **AI-Slop 专区**。上传或编辑时，创作者可以将主要由 AI 生成、迭代较少的原型放入 `/ai-slop`。专区独立于游戏广场，允许提交建议，关闭 Bug 报告。
+- **活动与 Game Jam**。在 `/events` 浏览活动和报名，Game Jam 进行期间可提交、替换和撤回本人的公开作品。管理员可在 `/admin/events` 编辑活动、管理发布状态、查看报名名单和移除投稿。[活动组织指南](docs/guide/events.md)
 - **玩家数据**。登录后在「我的看板 → 游玩历史」继续游玩、导入导出个人存档和自定义内容。游戏可使用同一套[玩家数据接口](docs/guide/player-data.md)保存本机草稿，并让玩家主动公开题库与对局回放。个人存档的用法见[单文件示例](examples/player-data.html)。
 - **沙盒试玩与联机**。按 F11 切换全屏，按 <kbd>Shift</kbd> + <kbd>&#96;</kbd> 打开控制台，向作者提交建议或附截图的 Bug 报告。作者在「我的看板 → 玩家反馈」查看。平台的 2–8 人 WebSocket 房间支持语音，玩家可选择仅收听或开麦。[联机接入指南](docs/multiplayer/index.md)
 - **创作者社区**。玩家可点赞、评论和关注创作者。作者可以管理作品评论，在「我的看板」查看作品统计，在「个人配置」编辑资料。站点启用 GitHub OAuth 后也可使用 GitHub 登录。[使用指南](docs/guide/getting-started.md)
@@ -104,6 +106,10 @@ npm run dev
 
 在 `docs/` 运行 `npm run build` 后，前端开发服务也可在 `http://127.0.0.1:5173/docs/` 提供静态文档。热更新代理与独立后端托管的配置见 [本地开发与部署](docs/reference/deployment.md)。
 
+### 验证 AI-Slop 和 Game Jam
+
+在独立测试库启动本地服务。将 `GAMES_HUB_TEST_URL` 指向本机服务地址，设置合成管理员账号的 `GAMES_HUB_TEST_ADMIN` 与 `GAMES_HUB_TEST_PASSWORD`，在 `frontend/` 运行 `npm run test:community`。无头浏览器会创建一个测试用户，检查草稿、发布、报名、上传、投稿、更换与撤回，最后清理本次活动和作品。测试用户会留在测试库中。
+
 ### 验证多平台作品页
 
 启动使用独立测试数据库和数据目录的本地服务，在 `frontend/` 下将 `GAMES_HUB_TEST_URL` 指向 `http://127.0.0.1:端口`，运行 `npm run test:showcase`。需要 Chromium 浏览器和支持 libx264 的 FFmpeg，可用 `PLAYWRIGHT_CHANNEL` 和 `FFMPEG_BIN` 指定。测试会创建临时账号和作品，用合成数据验证下载、播放、撤回和替换，不会安装程序。
@@ -115,6 +121,7 @@ npm run dev
 | 变量 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `DATABASE_URL` | *必填* | PostgreSQL 数据库连接字符串 |
+| `HOST` | `0.0.0.0` | HTTP 监听地址，本机预览建议设为 `127.0.0.1` |
 | `PORT` | `8080` | HTTP 服务监听端口 |
 | `DATA_DIR` | `./data` | 游戏包（`games/`）、封面（`covers/`）、APK 和宣传素材（`showcase/`）存储目录，备份时应与数据库一起保存 |
 | `FRONTEND_DIR` | `../frontend/dist` | 前端构建产物目录 |

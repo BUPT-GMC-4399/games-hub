@@ -3,6 +3,7 @@ mod auth;
 mod avatar;
 mod desktop_auth;
 mod error;
+mod events;
 mod feedback;
 mod games;
 mod github_games;
@@ -359,7 +360,7 @@ async fn main() -> Result<()> {
     seed::seed_if_empty(&state).await?;
     tokio::spawn(github_games::maintain(state.clone()));
 
-    let app = Route::new()
+    let app = events::add_routes(Route::new())
         .at(
             "/mcp",
             mcp::endpoint(state.clone(), env::var("MCP_ALLOWED_HOST").ok().as_deref()),
@@ -474,7 +475,8 @@ async fn main() -> Result<()> {
         .data(Arc::new(runtime::Tickets::default()))
         .data(Arc::new(multiplayer::Multiplayer::new()));
 
-    let addr = format!("0.0.0.0:{port}");
+    let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
+    let addr = format!("{host}:{port}");
     tracing::info!("games-hub listening on http://{addr}");
     Server::new(TcpListener::bind(&addr))
         .run_with_graceful_shutdown(

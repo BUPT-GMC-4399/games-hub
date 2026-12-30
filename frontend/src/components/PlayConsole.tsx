@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Bug, Camera, CheckCircle2, Lightbulb, Send, Terminal, X } from 'lucide-react';
-import { api, type FeedbackKind, type GameCardItem } from '../api';
+import { AI_SLOP_CATEGORY, api, type FeedbackKind, type GameCardItem } from '../api';
 
 interface PlayConsoleProps {
   game: GameCardItem;
@@ -12,17 +12,18 @@ interface PlayConsoleProps {
 
 export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayConsoleProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const supportsBugs = game.category !== AI_SLOP_CATEGORY;
   const [kind, setKind] = useState<FeedbackKind>('suggestion');
   const [text, setText] = useState('');
   const [image, setImage] = useState<Blob>();
   const [preview, setPreview] = useState('');
-  const [capturing, setCapturing] = useState(true);
+  const [capturing, setCapturing] = useState(supportsBugs);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [retry, setRetry] = useState(0);
   const ready = !capturing || retry > 0;
-  const bug = kind === 'bug';
+  const bug = supportsBugs && kind === 'bug';
 
   useEffect(() => {
     const modal = dialog.current!;
@@ -32,6 +33,7 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
   }, [ready]);
 
   useEffect(() => {
+    if (!supportsBugs) return;
     let active = true;
     const { port1, port2 } = new MessageChannel();
     const timeout = window.setTimeout(() => {
@@ -55,7 +57,7 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
       port1.close();
       active = false;
     };
-  }, [frame, retry]);
+  }, [frame, retry, supportsBugs]);
 
   useEffect(() => {
     if (!image) return;
@@ -72,7 +74,7 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
     setSending(true);
     setError('');
     try {
-      await api.submitFeedback(game.id, kind, text.trim(), bug ? image : undefined);
+      await api.submitFeedback(game.id, bug ? 'bug' : 'suggestion', text.trim(), bug ? image : undefined);
       setSent(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : '提交失败，请稍后重试。');
@@ -85,7 +87,7 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
     <dialog
       ref={dialog}
       aria-labelledby="console-title"
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-violet-300/25 bg-[#151428] text-slate-100 shadow-2xl shadow-black/60 backdrop:bg-[#060612]/75 backdrop:backdrop-blur-sm"
+      className="hub-panel m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto text-slate-100 shadow-2xl shadow-black/60 backdrop:bg-black/75"
       onCancel={(e) => { e.preventDefault(); onClose(); }}
     >
       <header className="flex items-center gap-3 border-b border-violet-300/15 px-5 py-4">
@@ -95,7 +97,7 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
           <p className="truncate text-xs text-slate-400">{game.title}</p>
         </div>
         <button type="button" aria-label="关闭控制台" onClick={onClose}
-          className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-slate-300 hover:bg-white/10">
+          className="inline-flex size-11 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10">
           <X className="size-5" aria-hidden />
         </button>
       </header>
@@ -103,24 +105,30 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
         <div className="flex flex-col items-center gap-4 px-5 py-8">
           <CheckCircle2 className="size-10 text-emerald-400" aria-hidden />
           <p role="status">{bug ? 'Bug 报告' : '建议'}已发送给开发者</p>
-          <button type="button" className="cursor-pointer rounded-xl bg-violet-600 px-6 py-2.5 text-sm font-semibold hover:bg-violet-500" onClick={onClose}>
+          <button type="button" className="hub-btn hub-primary" onClick={onClose}>
             继续游戏
           </button>
         </div>
       ) : (
         <form className="space-y-4 p-5" onSubmit={submit}>
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#0b0b19] p-1">
-            {(['suggestion', 'bug'] as const).map((type) => (
-              <button
-                key={type} type="button" disabled={sending} aria-pressed={type === kind}
-                onClick={() => { setKind(type); setError(''); }}
-                className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium ${type === kind ? 'bg-violet-500/25 text-violet-100 ring-1 ring-violet-400/40' : 'text-slate-400 hover:text-white'}`}
-              >
-                {type === 'bug' ? <Bug className="size-4" aria-hidden /> : <Lightbulb className="size-4" aria-hidden />}
-                {type === 'bug' ? '报告 Bug' : '反馈建议'}
-              </button>
-            ))}
-          </div>
+          {supportsBugs ? (
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-(--color-background) p-1">
+              {(['suggestion', 'bug'] as const).map((type) => (
+                <button
+                  key={type} type="button" disabled={sending} aria-pressed={type === kind}
+                  onClick={() => { setKind(type); setError(''); }}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg text-sm font-medium text-slate-300 hover:text-white aria-pressed:bg-violet-500/25 aria-pressed:text-violet-100 aria-pressed:ring-1 aria-pressed:ring-violet-400/40"
+                >
+                  {type === 'bug' ? <Bug className="size-4" aria-hidden /> : <Lightbulb className="size-4" aria-hidden />}
+                  {type === 'bug' ? '报告 Bug' : '反馈建议'}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="flex items-center gap-2 rounded-xl bg-violet-400/10 px-3 py-3 text-sm text-violet-100">
+              <Lightbulb className="size-4 shrink-0" aria-hidden />此作品仅接收建议，不截取画面。
+            </p>
+          )}
           <div>
             <div className="mb-2 flex items-center justify-between text-sm">
               <label htmlFor="console-description">{bug ? '问题描述' : '你的建议'}</label>
@@ -129,7 +137,7 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
             <textarea id="console-description" required disabled={sending} maxLength={2000}
               value={text} onChange={(e) => setText(e.target.value)}
               placeholder={bug ? '当时做了什么？出现了什么问题？' : '你希望游戏有哪些改进？'}
-              className="block min-h-28 w-full resize-y rounded-xl border border-violet-300/20 bg-[#0b0b19] px-3 py-2.5 text-sm leading-relaxed placeholder:text-slate-500"
+              className="hub-input block min-h-28 resize-y leading-relaxed"
             />
           </div>
           {bug && (
@@ -137,7 +145,7 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
               <div className="mb-2 flex items-center justify-between gap-2 text-sm">
                 <span className="inline-flex items-center gap-2"><Camera className="size-4" aria-hidden />游戏截图</span>
                 {!capturing && !image && (
-                  <button type="button" className="cursor-pointer text-xs text-violet-300 hover:text-white"
+                  <button type="button" className="min-h-11 text-sm text-violet-300 hover:text-white"
                     onClick={() => { setCapturing(true); setRetry(n => n + 1); }}>
                     重新截取当前画面
                   </button>
@@ -157,12 +165,12 @@ export function PlayConsole({ game, frame, signedIn, onLogin, onClose }: PlayCon
             {bug && '请确认截图中没有隐私信息。'}反馈仅作品作者可见。
           </p>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <button type="button" className="cursor-pointer rounded-lg py-2 text-sm text-slate-300 hover:text-white" onClick={onClose}>
+            <button type="button" className="min-h-11 rounded-lg py-2 text-sm text-slate-300 hover:text-white" onClick={onClose}>
               返回游戏 <kbd className="ml-1 rounded border border-white/15 px-1.5 text-xs">Esc</kbd>
             </button>
             <button type="submit" disabled={sending || (signedIn && (!text.trim() || (bug && (!image || capturing))))}
               formNoValidate={!signedIn}
-              className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl bg-violet-600 px-5 text-sm font-semibold text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
+              className="hub-btn hub-primary"
             >
               <Send className="size-4" aria-hidden />
               {!signedIn ? '登录后提交' : sending ? '发送中…' : bug ? '提交 Bug 报告' : '提交建议'}

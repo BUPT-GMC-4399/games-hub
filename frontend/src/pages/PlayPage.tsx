@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bot,
   Download,
   Check,
   FileCode2,
@@ -19,6 +20,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import {
+  AI_SLOP_CATEGORY,
   api,
   avatarUrl,
   formatBytes,
@@ -98,6 +100,9 @@ export function PlayPage({
   const playRequest = useRef<ReturnType<typeof api.recordPlay> | null>(null);
   const detailRequest = useRef<Promise<GameDetail> | null>(null);
   const stageGame = game ?? card;
+  const aiSlop = stageGame?.category === AI_SLOP_CATEGORY;
+  const cataloguePath = aiSlop ? '/ai-slop' : '/';
+  const catalogueLabel = aiSlop ? '返回 AI-Slop' : '返回广场';
   const playUrl = stageGame?.play_url;
 
   useLayoutEffect(() => {
@@ -270,7 +275,7 @@ export function PlayPage({
     setActionError('');
     try {
       await api.deleteGame(game.slug);
-      onNavigate('/');
+      onNavigate(cataloguePath);
     } catch {
       setActionError('删除作品失败，请重试');
     } finally {
@@ -463,15 +468,15 @@ export function PlayPage({
   }
 
   if (desktop && (error || !stageGame || !playUrl)) {
-    return <main role="status" className="grid h-dvh place-items-center bg-[#101117] text-sm text-slate-300">
+    return <main role="status" className="grid h-dvh place-items-center bg-(--color-background) text-sm text-slate-300">
       {error || (stageGame ? '此作品没有网页版本，请从游戏库下载 Windows 版。' : '正在加载游戏…')}
     </main>;
   }
 
   if (!stageGame && !error) {
     return (
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        <div role="status" className="aspect-video w-full animate-pulse rounded-2xl bg-[#151428]">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+        <div role="status" className="hub-panel aspect-video w-full animate-pulse">
           <span className="sr-only">正在加载游戏…</span>
         </div>
       </main>
@@ -484,11 +489,11 @@ export function PlayPage({
         <p role="alert" className="text-rose-300">{error || '未找到该游戏作品'}</p>
         <button
           type="button"
-          onClick={() => onNavigate('/')}
-          className="mt-4 inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white"
+          onClick={() => onNavigate(cataloguePath)}
+          className="hub-btn hub-primary mt-4"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          返回游戏广场
+          {catalogueLabel}
         </button>
       </main>
     );
@@ -498,7 +503,7 @@ export function PlayPage({
     <div
       ref={stageRef}
       data-expanded={desktop || expanded}
-      className="game-stage relative flex flex-col overflow-hidden rounded-2xl border border-violet-400/25 bg-black shadow-2xl shadow-violet-950/50"
+      className="game-stage relative flex flex-col overflow-hidden rounded-2xl border border-(--color-border) bg-black shadow-xl shadow-black/25"
     >
       <iframe
         ref={iframeRef}
@@ -511,12 +516,12 @@ export function PlayPage({
         className="block aspect-video max-h-[74dvh] min-h-[min(15rem,55dvh)] w-full border-0 bg-black sm:min-h-[min(23.75rem,65dvh)]"
       />
       {!desktop && expanded && (
-        <div className="absolute right-3 top-3 flex gap-1 rounded-xl border border-white/15 bg-black/70 p-1 text-white opacity-50 transition-opacity hover:opacity-100 focus-within:opacity-100">
+        <div className="absolute right-3 top-3 flex gap-2 rounded-xl border border-white/15 bg-black/70 p-1 text-white opacity-80 transition-opacity hover:opacity-100 focus-within:opacity-100">
           <button type="button" aria-label="运行时控制台" title="运行时控制台 (Shift + `)"
             onMouseDown={(event) => event.preventDefault()} onClick={() => setConsoleOpen(true)}
-            className="cursor-pointer rounded-lg p-2 hover:bg-white/15"><Terminal className="size-4" aria-hidden /></button>
+            className="grid size-11 place-items-center rounded-lg hover:bg-white/15"><Terminal className="size-4" aria-hidden /></button>
           <button type="button" aria-label="退出全屏游玩" title="退出全屏游玩 (F11)" onClick={toggleFullscreen}
-            className="cursor-pointer rounded-lg p-2 hover:bg-white/15"><Minimize2 className="size-4" aria-hidden /></button>
+            className="grid size-11 place-items-center rounded-lg hover:bg-white/15"><Minimize2 className="size-4" aria-hidden /></button>
         </div>
       )}
       {!!recordingSession && game && game.play_url === playUrl && (
@@ -528,7 +533,7 @@ export function PlayPage({
       {sharePrompt && <ShareDialog prompt={sharePrompt} />}
       {consoleOpen && (
         <PlayConsole
-          key={stageGame.play_url}
+          key={`${stageGame.play_url}:${stageGame.category}`}
           game={stageGame}
           frame={iframeRef}
           signedIn={!!user}
@@ -553,19 +558,19 @@ export function PlayPage({
   const isSingle = stageGame.kind === 'single_html';
 
   return (
-    <main className="mx-auto max-w-6xl px-4 pb-16 pt-5 sm:px-6">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <main className="mx-auto max-w-7xl px-4 pb-16 pt-5 sm:px-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
-          onClick={() => onNavigate('/')}
-          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-300/15 bg-[#141326] px-3 text-xs font-medium text-slate-300 transition hover:border-violet-400/40 hover:text-white"
+          onClick={() => onNavigate(cataloguePath)}
+          className="inline-flex min-h-11 items-center gap-2 pr-2 text-sm font-medium text-slate-300 hover:text-violet-200"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          返回广场
+          {catalogueLabel}
         </button>
         {(info?.trailer || !!info?.screenshots.length) && (
           <button type="button" aria-controls="game-gallery"
-            className="mr-auto inline-flex h-9 items-center gap-1.5 rounded-xl border border-violet-300/20 px-3 text-xs font-medium text-violet-200 hover:bg-violet-400/10"
+            className="hub-btn mr-auto px-3"
             onClick={() => {
               const gallery = document.getElementById('game-gallery');
               gallery?.focus({ preventScroll: true });
@@ -582,7 +587,7 @@ export function PlayPage({
           <button
             type="button"
             onClick={() => setIframeKey((k) => k + 1)}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-300/15 bg-[#141326] px-3 text-xs font-medium text-slate-200 transition hover:border-violet-400/45"
+            className="hub-btn px-3"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             重开
@@ -593,7 +598,7 @@ export function PlayPage({
             onClick={() => setConsoleOpen(true)}
             aria-haspopup="dialog"
             title="运行时控制台 (Shift + `)"
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-300/15 bg-[#141326] px-3 text-xs font-medium text-slate-200 transition hover:border-violet-400/45"
+            className="hub-btn px-3"
           >
             <Terminal className="size-4" aria-hidden />
             控制台 <kbd className="hidden text-violet-300 sm:inline">Shift + `</kbd>
@@ -603,7 +608,7 @@ export function PlayPage({
             onClick={toggleFullscreen}
             aria-keyshortcuts="F11"
             title="全屏游玩并在支持 Keyboard Lock 的浏览器中锁定 Ctrl+W 等快捷键"
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 text-xs font-semibold text-white transition hover:bg-violet-500"
+            className="hub-btn hub-primary px-3"
           >
             <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
             全屏游玩 <kbd className="hidden text-violet-100 sm:inline">F11</kbd>
@@ -612,17 +617,17 @@ export function PlayPage({
       </div>
 
       {native ? (
-        <section className="flex flex-wrap items-center gap-7 rounded-2xl border border-violet-300/20 bg-[#151428] p-6 sm:p-9">
+        <section className="hub-panel flex flex-col gap-6 p-5 sm:flex-row sm:items-center sm:p-8">
           {stageGame.cover_url && <img className="aspect-video w-full rounded-xl object-cover sm:w-64" src={stageGame.cover_url} alt="" />}
           <div className="min-w-0 flex-1 space-y-3">
-            <p className="text-xs font-semibold tracking-widest text-violet-300">WINDOWS · EXE · {formatBytes(stageGame.file_size_bytes)}</p>
-            <h1 className="break-words text-2xl font-bold text-white">{stageGame.title}</h1>
+            <p className="hub-eyebrow">WINDOWS · EXE · {formatBytes(stageGame.file_size_bytes)}</p>
+            <h1 className="hub-title wrap-anywhere">{stageGame.title}</h1>
             <p className="text-sm leading-6 text-slate-300">可在桌面端游戏库中下载并加入频道语音。EXE 会在本机运行，请核实作者和文件来源。</p>
             <div className="break-all font-mono text-xs text-slate-400">SHA-256 · {stageGame.entry_file.slice(0, 64)}</div>
             <div className="flex flex-wrap items-center gap-3">
-              {user && download ? <a href={download} download className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 font-semibold text-white hover:bg-violet-500">
+              {user && download ? <a href={download} download className="hub-btn hub-primary">
                 <Download size={18} />下载 Windows 版</a> :
-                <button disabled={!!user} onClick={() => onOpenAuth('login')} className="rounded-xl bg-violet-600 px-5 py-3 text-white">{user ? '下载暂不可用' : '登录后下载'}</button>}
+                <button disabled={!!user} onClick={() => onOpenAuth('login')} className="hub-btn hub-primary">{user ? '下载暂不可用' : '登录后下载'}</button>}
               {androidDownload}
             </div>
           </div>
@@ -632,13 +637,17 @@ export function PlayPage({
       {actionError && <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{actionError}</p>}
       {game && <div className="mt-6 grid gap-6 lg:grid-cols-12">
         <div className="min-w-0 space-y-6 lg:col-span-8">
-          <GameGallery key={game.id} game={game} />
-          <div className="rounded-2xl border border-violet-300/14 bg-[#151428] p-4 sm:p-5">
+          <div className="hub-panel p-4 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
+                  {aiSlop && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
+                      <Bot size={14} aria-hidden />AI-Slop
+                    </span>
+                  )}
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                       isSingle
                         ? 'border border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
                         : 'border border-amber-400/35 bg-amber-500/15 text-amber-200'
@@ -656,8 +665,8 @@ export function PlayPage({
                   </span>
                   {info?.release_version && <span className="wrap-anywhere text-xs text-violet-200">版本 {info.release_version}</span>}
                 </div>
-                <h1 className="mt-2.5 font-heading text-2xl font-bold text-white">{game.title}</h1>
-                {game.summary && <p className="mt-1.5 text-sm text-slate-300">{game.summary}</p>}
+                {!native && <h1 className="hub-title mt-3 wrap-anywhere">{game.title}</h1>}
+                {game.summary && <p className="mt-2 leading-7 text-slate-300">{game.summary}</p>}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -667,11 +676,7 @@ export function PlayPage({
                   aria-label={`点赞 (${game.like_count})`}
                   aria-pressed={game.liked_by_me}
                   disabled={pendingAction}
-                  className={`inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 text-sm font-semibold transition font-mono-num ${
-                    game.liked_by_me
-                      ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
-                      : 'border-violet-300/18 bg-[#1D1B36] text-slate-200 hover:border-rose-400/45'
-                  }`}
+                  className="hub-btn font-mono-num hover:border-rose-400/45 aria-pressed:border-rose-400/50 aria-pressed:bg-rose-500/20 aria-pressed:text-rose-200"
                 >
                   <Heart
                     className={`h-4 w-4 ${game.liked_by_me ? 'fill-current text-rose-400' : 'text-rose-400'}`}
@@ -680,15 +685,16 @@ export function PlayPage({
                   {game.like_count}
                 </button>
 
-                {!native && <span className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-violet-300/14 bg-[#101022] px-3.5 text-sm text-slate-300 font-mono-num">
+                {!native && <span className="font-mono-num inline-flex min-h-11 items-center gap-1.5 px-2 text-sm text-slate-300">
                   <Play className="h-4 w-4 text-violet-300" aria-hidden="true" />
+                  <span className="sr-only">游玩次数</span>
                   {game.play_count}
                 </span>}
 
                 <button
                   type="button"
                   onClick={handleShare}
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-300/18 bg-[#1D1B36] px-3.5 text-xs font-medium text-slate-200 transition hover:border-violet-400/50"
+                  className="hub-btn"
                 >
                   {copied ? (
                     <>
@@ -708,7 +714,7 @@ export function PlayPage({
                     <button
                       type="button"
                       onClick={() => onEditGame(game)}
-                      className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-violet-400/35 bg-violet-500/15 px-3 text-xs font-medium text-violet-100 hover:bg-violet-500/25"
+                      className="hub-btn"
                     >
                       <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                       管理作品
@@ -716,9 +722,9 @@ export function PlayPage({
                     <button
                       type="button"
                       onClick={handleDeleteGame}
-                    disabled={pendingAction}
+                      disabled={pendingAction}
                       aria-label="删除作品"
-                      className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                      className="hub-btn hub-danger size-11 p-0"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -744,7 +750,7 @@ export function PlayPage({
             {game.tags.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
                 {game.tags.map((tag) => (
-                  <span key={tag} className="max-w-full wrap-anywhere rounded-full border border-violet-300/16 bg-[#0F0F22] px-3 py-1 text-xs text-violet-200">
+                  <span key={tag} className="max-w-full wrap-anywhere rounded-full bg-violet-400/10 px-3 py-1 text-xs text-violet-200">
                     #{tag}
                   </span>
                 ))}
@@ -752,6 +758,7 @@ export function PlayPage({
             )}
           </div>
 
+          <GameGallery key={`gallery-${game.id}`} game={game} />
           <GameComments
             key={game.id}
             slug={game.slug}
@@ -764,12 +771,13 @@ export function PlayPage({
 
         {/* Creator Sidebar */}
         <aside className="space-y-4 lg:col-span-4">
-          <div className="rounded-2xl border border-violet-300/14 bg-[#151428] p-5">
+          <div className="hub-panel p-5">
             <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => onNavigate(`/u/${game.author_username}`)}
-                className="cursor-pointer"
+                className="grid min-h-11 min-w-11 place-items-center rounded-full"
+                aria-label={`查看 ${game.author_display_name} 的主页`}
               >
                 <Avatar name={game.author_display_name} hue={game.author_avatar_hue} src={avatarUrl(game.author_id, game.author_avatar_version)} size="md" />
               </button>
@@ -777,7 +785,7 @@ export function PlayPage({
                 <button
                   type="button"
                   onClick={() => onNavigate(`/u/${game.author_username}`)}
-                  className="block truncate cursor-pointer font-heading text-base font-semibold text-slate-100 hover:text-violet-300"
+                  className="block max-w-full truncate font-heading text-base font-semibold text-slate-100 hover:text-violet-300"
                 >
                   {game.author_display_name}
                 </button>
@@ -789,7 +797,7 @@ export function PlayPage({
             </div>
 
             {game.author_bio && (
-              <p className="mt-3 text-xs leading-5 text-slate-300">{game.author_bio}</p>
+              <p className="mt-3 text-sm leading-6 text-slate-300">{game.author_bio}</p>
             )}
 
             <div className="mt-4 flex gap-2">
@@ -799,11 +807,7 @@ export function PlayPage({
                   onClick={handleFollow}
                   aria-pressed={game.author_followed_by_me}
                   disabled={pendingAction}
-                  className={`inline-flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition ${
-                    game.author_followed_by_me
-                      ? 'border border-violet-300/25 bg-[#1D1B36] text-slate-200 hover:border-rose-400/50'
-                      : 'bg-gradient-to-r from-violet-600 to-rose-500 text-white hover:brightness-110'
-                  }`}
+                  className={`hub-btn flex-1 ${game.author_followed_by_me ? '' : 'hub-primary'}`}
                 >
                   {game.author_followed_by_me ? (
                     <>
@@ -821,23 +825,24 @@ export function PlayPage({
               <button
                 type="button"
                 onClick={() => onNavigate(`/u/${game.author_username}`)}
-                className="inline-flex h-10 flex-1 cursor-pointer items-center justify-center rounded-xl border border-violet-300/18 bg-[#101022] text-xs font-medium text-slate-200 transition hover:border-violet-400/50"
+                className="hub-btn flex-1"
               >
                 查看主页
               </button>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-violet-300/12 bg-[#121124] p-4 text-xs leading-5 text-slate-400">
+          <div className="hub-panel p-5 text-sm leading-6 text-slate-400">
             {native ? <>
               <div className="font-semibold text-slate-200">运行前检查</div>
               <p className="mt-1">Windows 程序可以访问本机文件。请只运行可信作者的作品。文件指纹用于核对下载内容，不能保证程序安全。</p>
             </> : <>
-            <div className="font-semibold text-slate-200">试玩快捷键</div>
-            <p className="mt-1">
-              点击游戏画面后按 <kbd>F11</kbd> 切换全屏，按 <kbd>Shift + `</kbd> 提交建议或报告 Bug。
-              网页版在隔离沙盒中运行，无法读取你的登录态。
-            </p>
+              <h2 className="font-semibold text-slate-200">试玩快捷键</h2>
+              <dl className="my-3 grid grid-cols-[1fr_auto] gap-2 text-slate-300">
+                <dt>切换全屏</dt><dd><kbd>F11</kbd></dd>
+                <dt>{aiSlop ? '提交建议' : '提交建议或报告 Bug'}</dt><dd><kbd>Shift + `</kbd></dd>
+              </dl>
+              <p>网页版在隔离沙盒中运行，无法读取你的登录态。</p>
             </>}
           </div>
         </aside>

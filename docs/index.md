@@ -14,6 +14,9 @@ hero:
       text: 快速上手
       link: /guide/getting-started
     - theme: alt
+      text: 活动与 Game Jam
+      link: /guide/events
+    - theme: alt
       text: 游戏联机协议
       link: /multiplayer/
     - theme: alt

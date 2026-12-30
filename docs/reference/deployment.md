@@ -69,6 +69,7 @@ npm run build
 | 变量 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `DATABASE_URL` | *必填* | PostgreSQL 连接字符串 |
+| `HOST` | `0.0.0.0` | HTTP 监听地址。仅供本机预览时可设为 `127.0.0.1` |
 | `PORT` | `8080` | HTTP 监听端口 |
 | `DATA_DIR` | `./data` | 作品解压产物（`games/`）与封面（`covers/`）存储目录 |
 | `FRONTEND_DIR` | `../frontend/dist` | 前端构建产物目录 |

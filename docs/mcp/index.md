@@ -40,14 +40,14 @@ Games Hub 使用 **Streamable HTTP** 提供 MCP 服务。匿名客户端可以�
 
 ### `search_games`
 
-按关键词或分类搜索已发布的公开作品。
+按关键词或分类搜索已发布的表空间作品。省略分类或传 `all` 时，结果及总数排除 AI-Slop。查询 AI 生成的游戏原型时，传入 `{"category":"AI-Slop"}`。
 
 **输入参数：**
 
 | 参数 | 类型 | 必填 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `q` | `string` | 否 | 搜索作品标题、简介与作者名 |
-| `category` | `string` | 否 | 按分类筛选（如 `arcade`、`puzzle`、`action`、`3d`、`rhythm` 等） |
+| `category` | `string` | 否 | 按[作品分类](/reference/api#作品分类与可见性)筛选，如 `arcade`、`puzzle` 或 `AI-Slop` |
 | `limit` | `integer` | 否 | 单页返回数量，范围 `1`–`60`，默认 `24` |
 | `offset` | `integer` | 否 | 分页偏移量，默认 `0` |
 
@@ -105,7 +105,7 @@ Games Hub 使用 **Streamable HTTP** 提供 MCP 服务。匿名客户端可以�
 
 | 工具 | 参数 | 用途 |
 | :--- | :--- | :--- |
-| `list_my_games` | 无 | 列出自己的草稿和已发布作品，返回作品 UUID |
+| `list_my_games` | 无 | 列出自己的草稿和已发布作品，返回作品 UUID、分类和空间标签 |
 | `get_my_game` | `game_id` | 查询自己作品的标题、介绍、包体类型和当前发布状态 |
 | `upload_game` | `title` 及下表中的可选字段 | 新建作品。默认保存为草稿 |
 | `update_my_game` | `game_id`、`changes` | 修改传入的字段，可以替换包体、更新封面和变更发布状态 |
@@ -114,7 +114,8 @@ Games Hub 使用 **Streamable HTTP** 提供 MCP 服务。匿名客户端可以�
 
 | 字段 | 用途 |
 | :--- | :--- |
-| `title`、`slug`、`summary`、`description`、`category`、`tags` | 设置作品信息，`tags` 为逗号分隔的字符串，最多填写 3 个标签 |
+| `title`、`slug`、`summary`、`description`、`tags` | 设置作品信息，`tags` 为逗号分隔的字符串，最多填写 3 个标签 |
+| `category` | 默认 `arcade`。设为 `AI-Slop` 时，作品在[独立页面](/guide/uploading-games#作品分类)展示，仅接收文字建议 |
 | `html` 或 `zip_base64` | 上传单 HTML 源码或标准 Base64 编码的 ZIP，二选一，原文件最大 16 MiB |
 | `cover` 或 `remove_cover` | `cover` 传入 `filename` 和标准 Base64 编码的 `content_base64`，最大 5 MiB。用 `remove_cover: true` 移除封面 |
 | `status` | `draft` 或 `published`。发布时作品必须有可运行的包体 |
