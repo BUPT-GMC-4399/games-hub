@@ -112,7 +112,7 @@
    - 若为纯静态 HTML 或引擎预导出项目，请按实际目录调整模板中的 `env.BUILD_DIR`（默认 `dist`）。
    - 校验入口 HTML 存在、无符号链接（symlink）、文件数不超过 `1000`。
 4. **打包与签名输出**：
-   - 在 `BUILD_DIR` 内打包生成 `dist.zip`，确保 `index.html` 位于 ZIP 顶层。该子仓库模板的上限为 `60 MiB`，站内上传 ZIP 的上限为 `80 MiB`。
+   - 在 `BUILD_DIR` 内打包生成 `dist.zip`，确保 `index.html` 位于 ZIP 顶层。子仓库模板默认限制为 `60 MiB`，与[站内上传规则](/guide/uploading-games#体积与数量上限)相互独立。
    - 计算 `sha256sum` 生成 `dist.zip.sha256`，同时自动生成包含 `artifact_url`、`sha256`、`artifact_size_bytes`、`download_url`、`git_ref` 的完整 `games-hub.json` 资产。
 5. **发布 GitHub Release**：上传 `dist.zip`、`dist.zip.sha256` 与 `games-hub.json` 至对应 Tag 的 Release。
 

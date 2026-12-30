@@ -286,8 +286,10 @@ export function nativeUrl(game: GameCardItem) {
 
 export const showcaseUrl = (id: string, asset: ShowcaseFile) =>
   `/api/showcase/${id}/${encodeURIComponent(asset.file)}`;
-export const GAME_UPLOAD_LIMITS_MIB = { html: 40, zip: 80, exe: 80, cover: 5, apk: 80, trailer: 80, screenshot: 5 } as const;
+export const GAME_UPLOAD_LIMITS_MIB = { apk: 80, trailer: 80, screenshot: 5 } as const;
 export const MAX_SCREENSHOTS = 8;
+// The server bounds decompression, so send larger HTML files uncompressed.
+const MAX_GZIP_HTML_BYTES = 120 * 1024 ** 2;
 
 export interface McpToken {
   id: string;
@@ -307,34 +309,28 @@ async function sendGameForm(
   onProgress: (progress: GameSaveProgress) => void,
 ): Promise<ManagedGame> {
   const game = form.get('game_file');
-  const windows = form.get('windows_file');
-  const additional = [
+  const files = [
+    ['game_file', /\.(html?|zip|exe)$/i, 'HTML、ZIP 或 EXE 游戏文件'],
+    ['windows_file', /\.exe$/i, 'Windows EXE 文件'],
+    ['cover_file', /\.(png|jpe?g|webp|gif)$/i, 'PNG、JPG、WebP 或 GIF 封面图片'],
     ['android_file', /\.apk$/i, 'Android APK', GAME_UPLOAD_LIMITS_MIB.apk],
     ['trailer_file', /\.mp4$/i, 'MP4 预告片', GAME_UPLOAD_LIMITS_MIB.trailer],
     ['screenshot_file', /\.(png|jpe?g|webp)$/i, 'PNG、JPG 或 WebP 宣传图', GAME_UPLOAD_LIMITS_MIB.screenshot],
   ] as const;
-  for (const [key, pattern, label, max] of additional) {
+  for (const [key, pattern, label, max] of files) {
     for (const asset of form.getAll(key)) {
-      if (!(asset instanceof File) || !pattern.test(asset.name) || !asset.size || asset.size > max * 1024 ** 2) {
+      if (!(asset instanceof File) || !pattern.test(asset.name)) {
+        throw new Error(`请选择${label}。`);
+      }
+      if (!asset.size) throw new Error(`文件“${asset.name}”不能为空。`);
+      if (max !== undefined && asset.size > max * 1024 ** 2) {
         throw new Error(`请选择不超过 ${max} MiB 的${label}。`);
       }
     }
   }
-  if (windows instanceof File && (!/\.exe$/i.test(windows.name) || windows.size > GAME_UPLOAD_LIMITS_MIB.exe * 1024 ** 2)) {
-    throw new Error(`请选择不超过 ${GAME_UPLOAD_LIMITS_MIB.exe} MiB 的 Windows EXE 文件。`);
-  }
-  const cover = form.get('cover_file');
+  const hasFiles = files.some(([key]) => form.has(key));
   const html = game instanceof File && /\.html?$/i.test(game.name);
-  const limit = html ? GAME_UPLOAD_LIMITS_MIB.html
-    : game instanceof File && /\.exe$/i.test(game.name) ? GAME_UPLOAD_LIMITS_MIB.exe : GAME_UPLOAD_LIMITS_MIB.zip;
-  if (game instanceof File && game.size > limit * 1024 ** 2) {
-    throw new Error(`游戏文件不能超过 ${limit} MiB。`);
-  }
-  if (cover instanceof File && cover.size > GAME_UPLOAD_LIMITS_MIB.cover * 1024 ** 2) {
-    throw new Error(`封面图片不能超过 ${GAME_UPLOAD_LIMITS_MIB.cover} MiB。`);
-  }
-
-  if (html && game.size >= 256 * 1024 && typeof CompressionStream === 'function') {
+  if (html && game.size >= 256 * 1024 && game.size <= MAX_GZIP_HTML_BYTES && typeof CompressionStream === 'function') {
     onProgress({ stage: 'preparing' });
     let compressed: Blob | undefined;
     try {
@@ -348,7 +344,6 @@ async function sendGameForm(
     }
   }
 
-  const hasFiles = game instanceof File || windows instanceof File || cover instanceof File || additional.some(([key]) => form.has(key));
   onProgress(hasFiles ? { stage: 'uploading' } : { stage: 'saving' });
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();

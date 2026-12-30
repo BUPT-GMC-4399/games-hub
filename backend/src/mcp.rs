@@ -1,6 +1,6 @@
 //! MCP tools for the public catalogue and authenticated creators.
 
-use std::{io::Write, sync::Arc, time::Instant};
+use std::{sync::Arc, time::Instant};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use poem::{
@@ -26,7 +26,7 @@ use crate::{
     error::{AppError, AppResult},
     games::{
         self, GameDetail, GameItem, GameKey, GameStatus, GameUpload, ListGamesQuery, MyGameCard,
-        ParsedGameForm,
+        ParsedGameForm, UploadFile,
     },
     mcp_tokens::bearer_owner,
     state::AppState,
@@ -147,7 +147,7 @@ struct GameChanges {
 struct CoverUpload {
     /// Image filename ending in PNG, JPG, JPEG, WebP or GIF.
     filename: String,
-    /// Standard Base64-encoded image, at most 5 MiB decoded.
+    /// Standard Base64-encoded image. The entire MCP request must fit in 32 MiB.
     content_base64: String,
 }
 
@@ -243,23 +243,25 @@ impl GameChanges {
                 if html.len() > MAX_GAME_BYTES {
                     return Err(AppError::bad_request("html exceeds 16 MiB"));
                 }
-                Some(GameUpload::Html(html.into_bytes()))
+                Some(GameUpload::Html(UploadFile::from_bytes(
+                    &state.games_dir(),
+                    html.as_bytes(),
+                )?))
             }
             (None, Some(encoded)) => {
                 let data = decode_file(&encoded, "zip_base64", MAX_GAME_BYTES)?;
-                let mut file = tempfile::tempfile_in(state.games_dir())?;
-                file.write_all(&data)?;
-                Some(GameUpload::Zip {
-                    file,
-                    bytes: data.len() as u64,
-                })
+                Some(GameUpload::Zip(UploadFile::from_bytes(
+                    &state.games_dir(),
+                    &data,
+                )?))
             }
             (None, None) => None,
         };
         let cover_file = if let Some(cover) = self.cover {
+            let data = decode_file(&cover.content_base64, "cover", MAX_CREATOR_REQUEST_BYTES)?;
             Some((
                 cover.filename,
-                decode_file(&cover.content_base64, "cover", games::MAX_COVER_BYTES)?,
+                UploadFile::from_bytes(&state.covers_dir(), &data)?,
             ))
         } else {
             None
@@ -507,6 +509,7 @@ mod tests {
     use poem::{Route, delete, get, http::Method, middleware::CookieJarManager, patch, post};
     use serde_json::{Value, json};
     use sqlx::{PgPool, postgres::PgPoolOptions};
+    use std::io::Write;
 
     use super::*;
     use crate::{auth, github_games::GithubGames, mcp_tokens, state::AppConfig};
@@ -616,6 +619,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(db.clone(), dir.path());
         std::fs::create_dir_all(state.games_dir()).unwrap();
+        std::fs::create_dir_all(state.covers_dir()).unwrap();
         let mut cookies = Vec::new();
         for name in ["first_creator", "second_creator"] {
             let id = Uuid::new_v4();
@@ -705,13 +709,17 @@ mod tests {
         let draft = call(
             Some(token),
             "upload_game",
-            json!({"title":"Fixture","slug":"fixture","html":"<!doctype html><p>fixture</p>"}),
+            json!({
+                "title":"Fixture","slug":"fixture","html":"<!doctype html><p>fixture</p>",
+                "cover":{"filename":"cover.png","content_base64":STANDARD.encode(vec![1; 5 * 1024 * 1024 + 1])}
+            }),
         )
         .await;
         let draft = &draft["result"]["structuredContent"];
         let id = draft["id"].as_str().unwrap();
         assert_eq!(draft["status"], "draft");
         assert_eq!(draft["kind"], "single_html");
+        assert!(draft["cover_url"].as_str().unwrap().ends_with(".png"));
         let listed = call(Some(token), "list_my_games", json!({})).await;
         assert_eq!(listed["result"]["structuredContent"]["items"][0]["id"], id);
         let hidden = call(None, "get_game", json!({"slug":"fixture"})).await;

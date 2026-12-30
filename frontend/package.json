@@ -10,6 +10,7 @@
     "test:library": "node tests/game-library.mjs",
     "test:assets": "node tests/play-assets.mjs",
     "test:windows": "node tests/windows-download.mjs",
+    "test:uploads": "node --experimental-strip-types tests/upload-files.mjs",
     "test:community": "node tests/community.mjs",
     "test:repository": "node tests/creator-repository.mjs",
     "test:showcase": "node tests/windows-download.mjs --showcase",

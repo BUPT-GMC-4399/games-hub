@@ -253,6 +253,11 @@ pub(crate) async fn maintain(state: AppState) {
             if let Err(err) = clean_retired_bundles(&state).await {
                 tracing::warn!(event = "game_bundle_cleanup_scan_failed", %err);
             }
+            for dir in [state.games_dir(), state.covers_dir()] {
+                if let Err(err) = crate::games::clean_partial_uploads(&dir, CACHE_GRACE).await {
+                    tracing::warn!(event = "partial_upload_scan_failed", %err);
+                }
+            }
         }
         .instrument(tracing::info_span!("github_game_maintenance", %run_id))
         .await;

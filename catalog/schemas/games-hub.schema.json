@@ -98,7 +98,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 512,
-      "description": "封面图相对路径或 HTTPS URL（主站上传上限 5 MiB）。"
+      "description": "封面图相对路径或 HTTPS URL。"
     },
     "source_type": {
       "type": "string",
@@ -137,7 +137,7 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 83886080,
-      "description": "dist.zip 字节数（主站 ZIP 上传上限 80 MiB；GitHub Release 导入当前上限 60 MiB）。"
+      "description": "dist.zip 字节数。目录清单允许最大 80 MiB，子仓库发布模板默认限制为 60 MiB。"
     },
     "download_url": {
       "type": "string",

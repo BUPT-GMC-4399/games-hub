@@ -561,7 +561,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
               <input ref={gameInput} type="file" name="game_file" accept=".html,.htm,.zip,.exe" aria-describedby="game-file-hint" className={fileClass}
                 onChange={e => { setSelectedMain(e.target.files?.[0]); suggestTitle(e.target.files?.[0]); }} />
               <span id="game-file-hint" className={hintClass}>
-                选择或拖入 HTML（最大 {GAME_UPLOAD_LIMITS_MIB.html} MiB）、ZIP 或独立 EXE（最大 {GAME_UPLOAD_LIMITS_MIB.zip} MiB）。EXE 需包含运行资源。
+                选择或拖入 HTML、ZIP 或独立 EXE。EXE 需包含运行资源。
               </span>
             </label>
             {!nativeOnly && <label className={labelClass}>
@@ -570,7 +570,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
               {game?.windows_size_bytes && <span className={hintClass}>当前 EXE · {formatBytes(game.windows_size_bytes)} · 选择新文件可替换</span>}
               <input ref={windowsInput} name="windows_file" type="file" accept=".exe" className={fileClass}
                 disabled={removeWindows} onChange={e => suggestTitle(e.target.files?.[0])} />
-              <span className={hintClass}>同一作品页可同时试玩网页版和下载 EXE。最大 {GAME_UPLOAD_LIMITS_MIB.exe} MiB，仅提供 EXE 时发布为独立 Windows 游戏。</span>
+              <span className={hintClass}>同一作品页可同时试玩网页版和下载 EXE。仅提供 EXE 时发布为独立 Windows 游戏。</span>
             </label>}
             {game?.windows_entry_file && <label className="flex items-center gap-2 text-sm text-slate-300">
               <input type="checkbox" checked={removeWindows} onChange={e => {
@@ -605,7 +605,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                   setRemoveCover(false);
                 }}
               />
-              <span id="game-cover-hint" className={hintClass}>PNG、JPG、WebP 或 GIF，最大 {GAME_UPLOAD_LIMITS_MIB.cover} MiB。</span>
+              <span id="game-cover-hint" className={hintClass}>支持 PNG、JPG、WebP 或 GIF。</span>
             </label>
             {(preview || removeCover) && (
               <button type="button" className={secondaryClass} onClick={() => {
