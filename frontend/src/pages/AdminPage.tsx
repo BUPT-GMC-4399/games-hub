@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import { api, avatarUrl, type AdminSettings, type OrgRepository, type UserPublic } from '../api';
+import { api, avatarUrl, type AdminSettings, type UserPublic } from '../api';
 import { Avatar } from '../components/Navbar';
 import { OrgVerifiedBadge } from '../components/OrgVerifiedBadge';
 
@@ -473,7 +473,6 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
                       </div>
                       <p className="mt-1 text-xs text-slate-400">@{u.username} · 注册于 {new Date(u.created_at).toLocaleDateString('zh-CN')}</p>
                       <p className="mt-1 break-words text-xs text-slate-300">{u.github_login ? `GitHub · @${u.github_login}` : 'GitHub 未绑定'}</p>
-                      {u.github_login && <OrgAssignment account={u} />}
                       {u.bio && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-slate-400">{u.bio}</p>}
                     </div>
                   </div>
@@ -498,49 +497,5 @@ export function AdminPage({ user, onNavigate, onSettingsSaved, onUserUpdated }: 
         </div>
       )}
     </main>
-  );
-}
-
-function OrgAssignment({ account }: { account: UserPublic }) {
-  const [repo, setRepo] = useState<OrgRepository | null>();
-  const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function run(action: () => Promise<OrgRepository | null>) {
-    setBusy(true);
-    setError('');
-    try { setRepo(await action()); } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败');
-    } finally { setBusy(false); }
-  }
-  return (
-    <details className="mt-2 text-xs" onToggle={event => {
-      if (event.currentTarget.open) void run(() => api.adminOrgRepo(account.id));
-    }}>
-      <summary className="cursor-pointer py-1 text-violet-200">管理组织仓库</summary>
-      {repo ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="break-all">{repo.full_name}</span>
-          <button type="button" className="hub-btn" disabled={busy} onClick={() => {
-            if (window.confirm('解除与 ' + repo.full_name + ' 的关联并将相关作品转为草稿？')) {
-              void run(async () => { await api.removeOrgRepo(account.id); return null; });
-            }
-          }}>解除关联</button>
-        </div>
-      ) : repo === null && (
-        <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
-          event.preventDefault();
-          if (window.confirm('允许 @' + account.username + ' 从 ' + name + ' 发布作品？请先确认 GitHub 写入权限已分配。')) {
-            void run(() => api.assignOrgRepo(account.id, name.trim()));
-          }
-        }}>
-          <input className="hub-input" required value={name} placeholder="组织名/公开仓库名" aria-label="组织仓库名"
-            onChange={event => setName(event.target.value)} />
-          <button type="submit" className="hub-btn" disabled={busy}>关联已有仓库</button>
-        </form>
-      )}
-      {busy && <p role="status">处理中…</p>}
-      {error && <p role="alert" className="text-rose-200">{error}</p>}
-    </details>
   );
 }

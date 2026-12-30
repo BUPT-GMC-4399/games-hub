@@ -346,7 +346,7 @@ fn parse_tags(raw: &str, previous: &[String]) -> Result<Vec<String>, AppError> {
     Ok(tags)
 }
 
-pub(crate) fn sanitize_rel_path(raw: &str) -> Option<PathBuf> {
+fn sanitize_rel_path(raw: &str) -> Option<PathBuf> {
     let normalized = raw.replace('\\', "/");
     if normalized.contains('\0') {
         return None;
@@ -1541,12 +1541,6 @@ pub(crate) async fn save_game(
 
     let id = previous.map_or_else(Uuid::new_v4, |game| game.id);
     let next_bundle = form.game_file.as_ref().map(|_| Uuid::new_v4());
-    if let Some(current) = previous_bundle
-        && next_bundle.is_none()
-        && status == GameStatus::Published
-    {
-        crate::github_games::ensure_publishable(&mut tx, current, author_id).await?;
-    }
     let mut kept_previous = false;
     if previous_bundle.is_some()
         && let Some(next) = next_bundle

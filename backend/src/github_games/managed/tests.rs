@@ -517,6 +517,16 @@ async fn backfills_drafts_retries_only_the_grant_and_revokes_before_relink(db: P
     .execute(&db)
     .await
     .unwrap();
+    // Neither the archived personal binding nor an old public import grants
+    // permission to publish a private Release to that repository.
+    sqlx::query(
+        "INSERT INTO github_org_repositories (user_id,github_id,repo_id,full_name,default_branch)
+         VALUES ($1,21,888,'studio/games-21','main')",
+    )
+    .bind(id)
+    .execute(&db)
+    .await
+    .unwrap();
     assert!(lookup(&db, id).await.unwrap().is_none());
     enqueue(&db, org).await.unwrap();
     enqueue(&db, org).await.unwrap();

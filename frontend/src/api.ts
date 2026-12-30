@@ -106,24 +106,6 @@ export interface FeedbackPage {
 export const feedbackScreenshotUrl = (id: string) =>
   `/api/dashboard/feedback/${encodeURIComponent(id)}/screenshot`;
 
-export interface OrgRepository {
-  full_name: string;
-  default_branch: string;
-}
-
-export interface OrgStatus {
-  organization: string;
-  can_create: boolean;
-  repository: OrgRepository | null;
-  source: {
-    org_path: string;
-    org_commit: string;
-    auto_sync: boolean;
-    checked_at: string | null;
-    sync_error: string | null;
-  } | null;
-}
-
 export interface GithubGameRepository {
   status: 'unlinked' | 'disabled' | 'ineligible' | 'pending' | 'invited' | 'expired' | 'ready' | 'restricted' | 'conflict' | 'failed';
   full_name: string | null;
@@ -554,27 +536,6 @@ export const api = {
   listMyGames: () => request<ManagedGameCard[]>('/api/my-games'),
   getMyGame: (id: string) => request<ManagedGame>(`/api/my-games/${encodeURIComponent(id)}`),
   uploadLimits: () => request<UploadLimits>('/api/upload-limits', { cache: 'no-store' }),
-  orgStatus: (id: string) => request<OrgStatus>('/api/my-games/' + encodeURIComponent(id) + '/org-source'),
-  orgEntries: () => request<string[]>('/api/github/org-repository/entries'),
-  createOrgRepo: () => request<OrgRepository>('/api/github/org-repository', {
-    method: 'POST', headers: { 'X-Games-Hub-Repository': '1' },
-  }),
-  detachOrgRepo: () => request<void>('/api/github/org-repository', { method: 'DELETE' }),
-  adminOrgRepo: (id: string) => request<OrgRepository | null>('/api/admin/users/' + encodeURIComponent(id) + '/org-repository'),
-  assignOrgRepo: (id: string, repository: string) =>
-    request<OrgRepository>('/api/admin/users/' + encodeURIComponent(id) + '/org-repository', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repository }),
-    }),
-  removeOrgRepo: (id: string) =>
-    request<void>('/api/admin/users/' + encodeURIComponent(id) + '/org-repository', { method: 'DELETE' }),
-  syncOrgGame: (id: string, path: string, auto_sync: boolean) =>
-    request<void>('/api/my-games/' + encodeURIComponent(id) + '/org-source', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, auto_sync }),
-    }),
-  toggleOrgSync: (id: string, auto_sync: boolean) =>
-    request<void>('/api/my-games/' + encodeURIComponent(id) + '/org-source', {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ auto_sync }),
-    }),
   githubGameRepository: () => request<GithubGameRepository>('/api/github/game-repository'),
   githubGameRelease: (id: string) =>
     request<GithubGameRelease>(`/api/my-games/${encodeURIComponent(id)}/github-release`),

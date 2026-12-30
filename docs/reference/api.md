@@ -202,19 +202,9 @@ AI-Slop 仅接受 `kind=suggestion`。提交 `kind=bug` 返回 403。作品转�
 | `GET` | `/api/admin/users` | 管理员 | 查看站点用户列表 |
 | `PATCH` | `/api/admin/users/:id/role` | 管理员 | 调整用户管理员角色 |
 
-## 上传配置与组织仓库
+## 上传配置
 
-| 方法 | 路径 | 权限 | 用途 |
-| --- | --- | --- | --- |
-| GET | `/api/upload-limits` | 公开 | 获取[当前容量设置](/reference/deployment#上传容量)，体积单位为 MiB |
-| POST / DELETE | `/api/github/org-repository` | 已绑定 GitHub 的用户 | 创建并关联作者的公开仓库（POST 需传 `X-Games-Hub-Repository: 1` 请求头），或解除关联 |
-| GET / PUT / DELETE | `/api/admin/users/:id/org-repository` | 管理员 | 查询关联、传 `{"repository":"组织/仓库"}` 关联已有公开仓库或解除关联 |
-| GET | `/api/github/org-repository/entries` | 已关联的作者 | 枚举默认分支可选 HTML 路径 |
-| GET | `/api/my-games/:id/org-source` | 作者 | 查询组织、仓库、当前路径、提交、同步开关和最近检查结果 |
-| POST | `/api/my-games/:id/org-source` | 作者 | 传 `{"path":"demo/index.html","auto_sync":true}` 拉取并发布 |
-| PATCH | `/api/my-games/:id/org-source` | 作者 | 传 `{"auto_sync":false}` 暂停或改用 `true` 启用当前版本的同步 |
-| POST | `/api/github/org-webhook` | GitHub App 签名 | 将默认分支推送加入复查队列，返回 202 |
-| POST | `/api/my-games/:id/rollback` | 作者 | 重新发布七天内的上一个版本，自动同步保持关闭 |
+通过公开接口 GET `/api/upload-limits` 读取[当前上传容量](/reference/deployment#上传容量)，体积以 MiB 为单位，`null` 表示该类文件不限制原始大小。
 
 ## 静态资源与文档分发
 

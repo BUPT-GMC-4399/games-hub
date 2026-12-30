@@ -31,8 +31,7 @@
 - **[发布游戏](docs/guide/uploading-games.md)**　网页游戏在沙盒中运行，登录玩家还可以下载 Windows EXE 和 Android APK。
 - **[AI-Slop 专区](https://games.luty.tech/ai-slop)**　用 AI 游戏原型快速验证创意。专区只收集建议，不接收 Bug 报告。
 - **[Game Jam](docs/guide/events.md)**　在活动广场报名，创作期内可提交、更换或撤回参赛作品。
-- **[从公开仓库拉取游戏](docs/guide/uploading-games.md#从组织公开仓库同步-html)**　选择单个 HTML 或静态游戏子目录，支持手动拉取、推送通知、定时复查和七天回滚。
-- **[GitHub 同步](docs/guide/uploading-games.md#自动发布-github-release)**　站点先保存作品。绑定 GitHub 后，公开发布的游戏包可自动同步到组织私有仓库。
+- **[GitHub 同步](docs/guide/uploading-games.md#自动发布-github-release)**　作者在站内上传或更新，已发布的表空间游戏包可自动同步到组织私有仓库。[服务端令牌配置](docs/reference/deployment.md#自动创建作品仓库)
 
 ## 本地运行
 
@@ -71,5 +70,4 @@ npm run dev
 - **游戏开发**　[双人井字棋示例](examples/multiplayer-tic-tac-toe.html) · [联机与语音](docs/multiplayer/index.md) · [玩家存档](docs/guide/player-data.md) · [MCP](docs/mcp/index.md) · [HTTP API](docs/reference/api.md)
 - **参与共建**　[贡献指南](CONTRIBUTING.md) · [路线图](docs/roadmap/index.md) · [沙盒与安全](docs/guide/sandbox-and-security.md)
 - **[上传容量](docs/reference/deployment.md#上传容量)**　将 [upload-limits.json](backend/upload-limits.json) 复制到 `DATA_DIR` 后调整，重启生效。HTML、ZIP 原文件、EXE 和封面默认不限大小。
-- **[GitHub App 服务端配置](docs/reference/github-app.md)**　核对实际数据卷、安装密钥、验证 Webhook 和轮换凭据。
 - **站点运维**　[环境变量与部署](docs/reference/deployment.md) · [版本规范](.agents/rules/release-versioning.md) · [推送 `vX.Y.Z` 标签触发发布](.github/workflows/release-deploy.yml)
