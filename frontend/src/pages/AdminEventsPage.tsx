@@ -1,3 +1,4 @@
+import { AssetUpload, ContentEditor, assetUrl } from './EventContent';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, CalendarDays, Gamepad2, Plus, Save, Trash2, Users } from 'lucide-react';
 import { api, type AdminEventDetail, type EventInput, type EventSubmission } from '../api';
@@ -88,7 +89,7 @@ function ManageEvent({ eventId, onNavigate }: Required<AdminEventsProps>) {
       {!data.participants.length && <p className="pb-4 text-sm text-slate-300">还没有人报名。</p>}
     </details>}
     {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
-    {!status && data.kind === 'game_jam' && <EventEntries submissions={data.submissions} onNavigate={onNavigate} onRemove={remove} busy={busy} />}
+    {!status && <EventEntries submissions={data.submissions} onNavigate={onNavigate} onRemove={remove} busy={busy} />}
   </>;
 }
 
@@ -110,7 +111,11 @@ function initialFields(event?: AdminEventDetail): EventInput {
   return {
     title: event?.title ?? '',
     kind: event?.kind ?? 'game_jam',
-    theme: event?.theme ?? '',
+    registration_starts_at: localDate(event?.registration_starts_at ?? new Date().toISOString()),
+    registration_ends_at: localDate(event?.registration_ends_at ?? start.toISOString()),
+    registration_override: event?.registration_override ?? null,
+    activity_override: event?.activity_override ?? null,
+    banner_id: event?.banner_id ?? null,
     description: event?.description ?? '',
     rules: event?.rules ?? '',
     starts_at: localDate(event?.starts_at ?? start.toISOString()),
@@ -132,15 +137,22 @@ function EventEditor({ event, onNavigate, onRefresh, hasEntries, refreshing }: E
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const jam = hasEntries || form.kind === 'game_jam';
+  const [uploading, setUploading] = useState(false);
+  const jam = form.kind === 'game_jam';
   const start = toInstant(form.starts_at, event?.starts_at);
   const end = toInstant(form.ends_at, event?.ends_at);
-  const badDate = !!(form.starts_at && form.ends_at && !(end > start));
-  const futureStart = !!hasEntries && start.getTime() > Date.now();
-  const disableSubmit = badDate || futureStart || refreshing;
+  const from = toInstant(form.registration_starts_at, event?.registration_starts_at);
+  const until = toInstant(form.registration_ends_at, event?.registration_ends_at);
+  const badDate = !(from < until && until <= start && start < end);
+  const futureStart = !!hasEntries && form.starts_at !== localDate(event!.starts_at) && start.getTime() > Date.now();
+  const disableSubmit = badDate || futureStart || refreshing || uploading;
+  const windows = [
+    ['报名', 'registration_starts_at', 'registration_ends_at', 'registration_override'],
+    ['活动', 'starts_at', 'ends_at', 'activity_override'],
+  ] as const;
 
   function change(fields: Partial<EventInput>) {
-    setForm({ ...form, ...fields });
+    setForm(previous => ({ ...previous, ...fields }));
     setError('');
     setNotice('');
   }
@@ -156,6 +168,8 @@ function EventEditor({ event, onNavigate, onRefresh, hasEntries, refreshing }: E
     try {
       const { id } = await api.saveAdminEvent(event?.id, {
         ...form, published, kind: jam ? 'game_jam' : 'event',
+        registration_starts_at: from.toISOString(),
+        registration_ends_at: until.toISOString(),
         starts_at: start.toISOString(),
         ends_at: end.toISOString(),
       });
@@ -195,68 +209,75 @@ function EventEditor({ event, onNavigate, onRefresh, hasEntries, refreshing }: E
       </a>}
     </header>
     <form onSubmit={save}>
-      <fieldset disabled={busy} className="grid min-w-0 items-start gap-5 text-sm lg:grid-cols-[minmax(0,1fr)_23rem]">
-        <section className="hub-panel min-w-0 space-y-5 p-5 sm:p-6" aria-labelledby="event-basics">
+      <fieldset disabled={busy || uploading} className="grid min-w-0 grid-cols-1 gap-5 text-sm">
+        <section className="hub-panel min-w-0 space-y-5 p-4 sm:p-6" aria-labelledby="event-basics">
           <h2 className="text-lg font-semibold" id="event-basics">基本信息</h2>
-          <fieldset className="flex flex-wrap gap-2">
-            <legend className="mb-2">活动类型</legend>
-            {([['game_jam', 'Game Jam', Gamepad2], ['event', '社区活动', Users]] as const).map(([kind, label, Icon]) => (
-              <button type="button" className="hub-btn" key={kind} aria-pressed={kind === (jam ? 'game_jam' : 'event')}
-                disabled={kind === 'event' && hasEntries} onClick={() => change({ kind })}>
-                <Icon size={17} aria-hidden />{label}
-              </button>
-            ))}
-            <p className="w-full text-sm leading-6 text-slate-400">
-              {jam ? '支持报名和限时投稿，每人一件作品。' : '仅开放报名，适合分享会、试玩会等活动。'}
-              {hasEntries && '需先移除所有投稿（含报名名单中的隐藏投稿），才能改为社区活动。'}
-            </p>
-          </fieldset>
-          <label className="block">活动名称
-            <input className="hub-input mt-2" required maxLength={80} pattern=".*\S.*" value={form.title}
-              onChange={e => change({ title: e.target.value })} placeholder="例如，周末 48 小时 Game Jam" />
-          </label>
-          <label className="block">活动主题（选填）
-            <input className="hub-input mt-2" maxLength={120} value={form.theme}
-              onChange={e => change({ theme: e.target.value })} placeholder="发布后立即公开，也可在开赛时填写" />
-          </label>
-          <label className="block">活动介绍（选填）
-            <textarea className="hub-input mt-2" maxLength={5000} rows={5} value={form.description}
-              onChange={e => change({ description: e.target.value })} placeholder="介绍活动内容、地点和参与方式" />
-          </label>
-          <label className="block">参与规则（选填）
-            <textarea className="hub-input mt-2" maxLength={5000} rows={5} value={form.rules}
-              onChange={e => change({ rules: e.target.value })} placeholder={jam ? '说明组队要求、素材使用范围和评选方式' : '说明报名须知和注意事项'} />
-          </label>
+          <div className="grid items-end gap-4 md:grid-cols-[1fr_auto]">
+            <label className="min-w-0">活动名称
+              <input className="hub-input mt-2" required maxLength={80} pattern=".*\S.*" value={form.title}
+                onChange={e => change({ title: e.target.value })} placeholder="例如，周末 48 小时 Game Jam" />
+            </label>
+            <fieldset className="flex min-w-0 flex-wrap gap-2">
+              <legend className="mb-2">活动类型</legend>
+              {([['game_jam', 'Game Jam', Gamepad2], ['event', '社区活动', Users]] as const).map(([kind, label, Icon]) => (
+                <button type="button" className="hub-btn" key={kind} aria-pressed={kind === form.kind}
+                  disabled={hasEntries && kind !== event?.kind} onClick={() => change({ kind })}>
+                  <Icon size={17} aria-hidden />{label}
+                </button>
+              ))}
+            </fieldset>
+          </div>
+          <p className="leading-6 text-slate-300">
+            {jam ? '作品同步发布到表空间，并保留活动标签。' : '作品仅在本场活动展示，不进入表空间和 GitHub 同步。'}
+            {hasEntries && '已有投稿，不能更改类型。'}
+          </p>
+          <div className="flex flex-wrap items-center gap-3 border-t border-white/10 pt-4">
+            <div className="min-w-0 grow space-y-1">
+              <h3 className="font-semibold">公开页头图</h3>
+              <p className="leading-6 text-slate-300">PNG、JPEG 或 WebP，最多 5 MiB。居中裁切为 1600 × 600，主体居中，左侧渐隐。</p>
+            </div>
+            <AssetUpload kind="banner" onBusy={setUploading} onUpload={id => change({ banner_id: id })} />
+            {form.banner_id && <button type="button" className="hub-btn" onClick={() => change({banner_id: null})}>恢复默认</button>}
+          </div>
+          {form.banner_id && <img className="mx-auto aspect-[8/3] w-full max-w-2xl rounded-xl object-cover"
+            alt="活动头图裁剪预览" src={assetUrl(form.banner_id)} />}
         </section>
-        <div className="min-w-0 space-y-5">
-          <section className="hub-panel min-w-0 space-y-4 p-5 sm:p-6" aria-labelledby="event-window">
-            <h2 id="event-window" className="flex items-center gap-2 text-lg font-semibold"><CalendarDays size={19} aria-hidden />活动时间</h2>
-            <p className="text-slate-400">本地时区 · {timeZone}</p>
-            <label className="block">开始时间
-              <input className="hub-input mt-2" type="datetime-local" required aria-invalid={futureStart} value={form.starts_at}
-                onChange={e => change({ starts_at: e.target.value })} />
-            </label>
-            {hasEntries && <p role={futureStart ? 'alert' : undefined} className={futureStart ? 'text-rose-300' : 'text-slate-300'}>
-              已有投稿，开始时间不能改到未来。
-            </p>}
-            <label className="block">{jam ? '投稿截止时间' : '结束时间'}
-              <input className="hub-input mt-2" type="datetime-local" required aria-invalid={badDate} value={form.ends_at}
-                onChange={e => change({ ends_at: e.target.value })} />
-            </label>
-            {badDate && <p role="alert" className="text-rose-300">结束时间必须晚于开始时间。</p>}
-            <p className="leading-6 text-slate-300">活动发布后即可报名，结束时停止报名。{jam && '开始至截止期间可提交、更换和撤回作品。'}</p>
-          </section>
-          <section className="hub-panel space-y-3 p-5 sm:p-6" aria-label="发布设置">
-            {error && <p role="alert" className="text-rose-300">{error}</p>}
-            {(busy || notice) && <p role="status" className="text-teal-200">{busy ? '正在处理…' : notice}</p>}
-            <button className="hub-btn hub-primary w-full" type="submit" value={form.published ? 'publish' : 'draft'} disabled={disableSubmit}>
-              <Save size={17} aria-hidden />{form.published ? '保存修改' : '保存草稿'}
-            </button>
-            <button className="hub-btn w-full" type="submit" value={form.published ? 'draft' : 'publish'} disabled={disableSubmit}>
-              {form.published ? '撤回发布' : '发布活动'}
-            </button>
-            {event && <button type="button" className="hub-btn hub-danger w-full" onClick={remove}><Trash2 size={16} aria-hidden />删除活动</button>}
-          </section>
+        <section className="hub-panel min-w-0 space-y-4 p-4 sm:p-6">
+          <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold">
+            <CalendarDays size={19} aria-hidden />活动日程 <span className="text-sm font-normal text-slate-400">{timeZone}</span>
+          </h2>
+          <p className="leading-6 text-slate-300">活动期间可投递。两个开关独立，保存后生效。临时补报或补交结束后，选择「按时间」恢复原计划。</p>
+          {windows.map(([name, begin, finish, key]) => <div key={key}
+            className="grid min-w-0 gap-4 border-t border-white/10 pt-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
+            {([begin, finish] as const).map(field => <label key={field} className="grid min-w-0 gap-2">
+              {name + (field === begin ? '开始时间' : '截止时间')}
+              <input className="hub-input min-w-0" required type="datetime-local" value={form[field]}
+                onChange={e => change({ [field]: e.target.value })} />
+            </label>)}
+            <fieldset aria-label={name + '开关'} className="flex min-w-0 flex-wrap gap-2 sm:col-span-2 lg:col-span-1">
+              <legend className="mb-2">{name}开关</legend>
+              {([['按时间', null], ['手动开启', true], ['手动结束', false]] as const).map(([label, value]) =>
+                <button key={label} type="button" className="hub-btn px-3" aria-pressed={form[key] === value}
+                  aria-label={name + label} onClick={() => change({ [key]: value })}>{label}</button>)}
+            </fieldset>
+          </div>)}
+          {badDate && <p role="alert" className="text-rose-200">请按报名开始、报名截止、活动开始、活动截止依次设置。报名截止可与活动开始相同。</p>}
+          {futureStart && <p role="alert" className="text-rose-200">已有投稿，不能将活动开始时间推迟到未来。</p>}
+          {(form.registration_override != null || form.activity_override != null) &&
+            <p className="text-amber-200">手动设置会持续生效，不随计划时间自动切换。</p>}
+        </section>
+        <ContentEditor label="活动介绍" value={form.description} onBusy={setUploading} onChange={description => change({description})} />
+        <ContentEditor label="活动规则" value={form.rules} onBusy={setUploading} onChange={rules => change({rules})} />
+        <div className="hub-panel z-10 flex flex-wrap items-center justify-end gap-3 p-3 shadow-lg sm:sticky sm:bottom-2">
+          {event && <button type="button" className="hub-btn hub-danger mr-auto" onClick={remove}><Trash2 size={16} aria-hidden />删除活动</button>}
+          {error && <p role="alert" className="text-rose-200">{error}</p>}
+          {(busy || notice) && <p role="status" className="text-teal-200">{busy ? '正在处理…' : notice}</p>}
+          <button className="hub-btn" type="submit" value={form.published ? 'draft' : 'publish'} disabled={disableSubmit}>
+            {form.published ? '撤回发布' : '发布活动'}
+          </button>
+          <button className="hub-btn hub-primary" type="submit" value={form.published ? 'publish' : 'draft'} disabled={disableSubmit}>
+            <Save size={17} aria-hidden />{form.published ? '保存修改' : '保存草稿'}
+          </button>
         </div>
       </fieldset>
     </form>

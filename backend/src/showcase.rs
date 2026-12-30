@@ -342,7 +342,7 @@ pub async fn serve(
     }
     let sqlx::types::Json(info): sqlx::types::Json<Showcase> = sqlx::query_scalar(
         "SELECT showcase FROM games WHERE id=$1 AND
-        ((status='published' AND ($2 OR 'normal'=ANY(space_tags))) OR (NOT $3 AND author_id=$4))",
+        ((status='published' AND (NOT event_only OR EXISTS (SELECT 1 FROM game_event_tags WHERE game_id=$1)) AND ($2 OR 'normal'=ANY(space_tags))) OR (NOT $3 AND author_id=$4))",
     )
     .bind(id)
     .bind(user.as_ref().is_some_and(|u| u.can_access_private_space))

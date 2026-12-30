@@ -98,6 +98,8 @@ export function GameCard({ game, onOpenGame, onOpenAuthor }: GameCardProps) {
         </span>
       </button>
       <div className="mx-4 mt-3 flex min-w-0 items-center gap-2 overflow-hidden text-xs text-violet-200">
+        {game.event_tags?.map(event => <a key={event.id} href={`/events/${event.id}`} title={event.title}
+          className="inline-flex min-h-11 min-w-0 items-center text-teal-200 hover:underline"><span className="truncate">#{event.title}</span></a>)}
         {game.tags.map(tag => <span key={tag} className="truncate" title={tag}>#{tag}</span>)}
       </div>
       <div className="mx-4 mt-3 flex items-center justify-between gap-2 border-t border-white/10 py-1">

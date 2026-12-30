@@ -121,6 +121,7 @@ export function DashboardPage({ user, onNavigate, onOpenUpload }: DashboardPageP
                     </span>
                   </span>
                   <GameStatusLabel status={game.status} />
+                  {game.event_only && <span className="text-sm text-teal-200">仅活动展示</span>}
                   <span className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-violet-200">
                     <Pencil className="h-4 w-4" aria-hidden="true" /> 编辑
                   </span>

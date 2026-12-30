@@ -105,13 +105,19 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 | `DELETE` | `/api/admin/events/:id/submissions/:game_id` | 管理员 | 按作品 UUID 移除公开投稿，保留报名和原游戏 |
 | `DELETE` | `/api/admin/events/:id/participants/:user_id/submission` | 管理员 | 按报名者 UUID 移除隐藏投稿。投稿已公开或不存在时返回 404 |
 
-创建和更新活动使用相同的 JSON 请求体，成功返回 `{"id":"活动 UUID"}`。其余写操作成功返回 204。
+管理员通过 `POST /api/admin/event-assets/:kind` 上传一个 multipart 文件，`kind` 为 `banner`、`image` 或 `attachment`。成功返回 `{"id":"文件 UUID"}`。将头图 ID 填入 `banner_id`，正文使用 Markdown 链接或图片指向 `/api/event-assets/:id`。该 GET 接口对已发布活动公开。上传规格见[活动指南](/guide/events)。
+
+创建和更新活动使用相同的 JSON 请求体，成功返回 `{"id":"活动 UUID"}`。报名、投递和移除操作成功返回 204。
 
 ```json
 {
   "kind": "game_jam",
   "title": "周末 48 小时 Game Jam",
-  "theme": "只用一个按键",
+  "registration_starts_at": "2027-01-01T10:00:00Z",
+  "registration_ends_at": "2027-01-08T10:00:00Z",
+  "registration_override": null,
+  "activity_override": null,
+  "banner_id": null,
   "description": "在两天内完成一款游戏。",
   "rules": "请在作品介绍中列出团队成员。",
   "starts_at": "2027-01-08T10:00:00Z",
@@ -120,11 +126,11 @@ Games Hub 后端基于 Rust + Poem 3 提供 REST JSON 接口，登录态使用 `
 }
 ```
 
-`kind` 为 `game_jam` 或 `event`（社区活动）。名称为 1 至 80 字，主题最多 120 字，介绍和规则各最多 5000 字。没有主题、介绍或规则时传空字符串。时间需带时区，结束时间必须晚于开始时间。`published=false` 表示草稿，撤回发布会保留报名和投稿。
+`kind` 为 `game_jam` 或 `event`（社区活动）。名称为 1 至 80 字，介绍和规则各最多 20000 字。时间带时区，要求报名开始 < 报名截止 ≤ 活动开始 < 活动截止。两个时段都包含起点、不包含终点。报名和投递的覆盖值独立，`null` 按计划，`true` 强制开放，`false` 强制关闭。活动未公开时不能参与。
 
-列表和详情还包含 `id`、`phase`（`upcoming`、`active`、`ended`）、`participant_count`、`submission_count` 和 `joined`。投稿列表和数量只计入当前已发布的表空间作品。仅管理员详情返回 `participants`，每项含 `user_id`、`username`、`display_name`、`joined_at` 和 `hidden_submission`。
+列表和详情包含 `id`、`registration_open`、`phase`（`upcoming`、`active`、`ended`）、`participant_count`、`submission_count` 和 `joined`。仅管理员详情返回 `participants`，包含报名者和隐藏投稿标记。
 
-Game Jam 投稿要求 `starts_at ≤ 当前时间 < ends_at`，每人限一件本人已发布的表空间作品。社区活动只接受报名。活动已有投稿时，不能改为社区活动或把开始时间推迟到未来。未登录返回 401，缺少管理员权限返回 403，访问未公开活动的公开接口返回 404。投稿作品不符合要求返回 400，未报名或超出时间窗口返回 409。
+上传表单可传 `event_id` 和 `event_kind`。发布和投递在同一事务内完成，保存草稿不投递。活动期间每人限一件。Game Jam 使用公开表空间作品，社区作品只在活动内展示。作品列表和详情的 `event_tags` 提供活动 ID 和标题，不占用用户标签名额。`event_only` 表示仅活动展示。作者可通过 `submission_event_id` 找回上传时关联的活动。未登录返回 401，权限不足返回 403，未公开活动返回 404。作品不合要求返回 400，未报名、类型变化或超出时间窗口返回 409。
 
 ## 玩家数据
 

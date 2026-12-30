@@ -76,7 +76,7 @@ pub async fn submit(
     let mut tx = state.db.begin().await?;
     // Keep visibility and category stable until the feedback is saved.
     let category = sqlx::query_scalar::<_, String>(
-        "SELECT category FROM games WHERE id = $1 AND status = 'published'
+        "SELECT category FROM available_games WHERE id = $1 AND status = 'published'
          AND ($2 OR 'normal' = ANY(space_tags)) FOR SHARE",
     )
     .bind(game_id)

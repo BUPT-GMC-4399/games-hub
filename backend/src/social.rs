@@ -68,7 +68,7 @@ pub async fn toggle_like(
     let mut tx = state.db.begin().await?;
     // Keep the toggle and its count ordered with other changes to this game.
     let game_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM games WHERE slug = $1 AND status = 'published' AND ($2 OR 'normal' = ANY(space_tags)) FOR NO KEY UPDATE",
+        "SELECT id FROM available_games WHERE slug = $1 AND status = 'published' AND ($2 OR 'normal' = ANY(space_tags)) FOR NO KEY UPDATE",
     )
     .bind(&slug)
     .bind(user.can_access_private_space)
@@ -113,7 +113,7 @@ pub async fn list_comments(
         .await?
         .is_some_and(|u| u.can_access_private_space);
     let game_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM games WHERE slug = $1 AND status = 'published' AND ($2 OR 'normal' = ANY(space_tags))",
+        "SELECT id FROM available_games WHERE slug = $1 AND status = 'published' AND ($2 OR 'normal' = ANY(space_tags))",
     )
     .bind(&slug)
     .bind(can_access_private_space)
@@ -151,7 +151,7 @@ pub async fn create_comment(
     }
 
     let game_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM games WHERE slug = $1 AND status = 'published' AND ($2 OR 'normal' = ANY(space_tags))",
+        "SELECT id FROM available_games WHERE slug = $1 AND status = 'published' AND ($2 OR 'normal' = ANY(space_tags))",
     )
     .bind(&slug)
     .bind(user.can_access_private_space)
@@ -200,7 +200,7 @@ pub async fn delete_comment(
     let check = sqlx::query_as::<_, OwnerCheck>(
         "SELECT c.user_id AS comment_author, g.author_id AS game_author
          FROM comments c
-         JOIN games g ON g.id = c.game_id
+         JOIN available_games g ON g.id = c.game_id
          WHERE c.id = $1 AND g.status = 'published'",
     )
     .bind(comment_id)
@@ -305,10 +305,10 @@ pub async fn get_profile(
         "SELECT
             (SELECT COUNT(*) FROM follows WHERE followee_id = $1) AS follower_count,
             (SELECT COUNT(*) FROM follows WHERE follower_id = $1) AS following_count,
-            (SELECT COUNT(*) FROM games WHERE author_id = $1 AND status = 'published' AND ($3 OR 'normal' = ANY(space_tags))) AS game_count,
-            COALESCE((SELECT SUM(play_count)::bigint FROM games WHERE author_id = $1 AND status = 'published' AND ($3 OR 'normal' = ANY(space_tags))), 0) AS total_plays,
+            (SELECT COUNT(*) FROM games WHERE author_id = $1 AND NOT event_only AND status = 'published' AND ($3 OR 'normal' = ANY(space_tags))) AS game_count,
+            COALESCE((SELECT SUM(play_count)::bigint FROM games WHERE author_id = $1 AND NOT event_only AND status = 'published' AND ($3 OR 'normal' = ANY(space_tags))), 0) AS total_plays,
             (SELECT COUNT(*) FROM game_likes gl JOIN games g ON g.id = gl.game_id
-             WHERE g.author_id = $1 AND g.status = 'published' AND ($3 OR 'normal' = ANY(g.space_tags))) AS total_likes,
+             WHERE g.author_id = $1 AND NOT g.event_only AND g.status = 'published' AND ($3 OR 'normal' = ANY(g.space_tags))) AS total_likes,
             CASE WHEN $2::uuid IS NULL THEN FALSE ELSE EXISTS (
                 SELECT 1 FROM follows WHERE follower_id = $2 AND followee_id = $1
             ) END AS is_following",
@@ -325,7 +325,8 @@ pub async fn get_profile(
         "SELECT
             g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
             (g.showcase->'android'->>'file') IS NOT NULL AS has_android,
-            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags,
+            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags, g.event_only, NULL::uuid AS submission_event_id,
+            COALESCE((SELECT tags FROM game_event_tags WHERE game_id=g.id),'[]'::jsonb) AS event_tags,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
@@ -338,7 +339,7 @@ pub async fn get_profile(
          FROM game_likes myl
          JOIN games g ON g.id = myl.game_id
          JOIN users u ON u.id = g.author_id
-         WHERE myl.user_id = $1 AND g.status = 'published'
+         WHERE myl.user_id = $1 AND NOT g.event_only AND g.status = 'published'
            AND ($3 OR 'normal' = ANY(g.space_tags))
          ORDER BY myl.created_at DESC
          LIMIT 24",
@@ -372,7 +373,8 @@ async fn published_games_by(
         "SELECT
             g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
             (g.showcase->'android'->>'file') IS NOT NULL AS has_android,
-            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags,
+            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags, g.event_only, NULL::uuid AS submission_event_id,
+            COALESCE((SELECT tags FROM game_event_tags WHERE game_id=g.id),'[]'::jsonb) AS event_tags,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
             (SELECT COUNT(*) FROM game_likes gl WHERE gl.game_id = g.id) AS like_count,
             (SELECT COUNT(*) FROM comments c WHERE c.game_id = g.id) AS comment_count,
@@ -384,7 +386,7 @@ async fn published_games_by(
             u.display_name AS author_display_name, u.avatar_hue AS author_avatar_hue, u.avatar_version AS author_avatar_version
          FROM games g
          JOIN users u ON u.id = g.author_id
-         WHERE g.author_id = $1 AND g.status = 'published'
+         WHERE g.author_id = $1 AND NOT g.event_only AND g.status = 'published'
            AND ($3 OR 'normal' = ANY(g.space_tags))
          ORDER BY g.created_at DESC",
     )

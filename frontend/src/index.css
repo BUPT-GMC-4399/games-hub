@@ -261,3 +261,33 @@ h1, h2, h3, .font-heading {
     .hub-input { font-size: .9rem; }
   }
 }
+
+.file-drop {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  border: 1px dashed #8171b0;
+  border-radius: .875rem;
+  background: linear-gradient(110deg,#231e3d70,#1d193040);
+  transition: border-color .16s, background-color .16s;
+}
+.file-drop:hover, .file-drop[data-dragging="true"] { border-color: #c4b5fd; background-color: #493b743d; }
+.file-drop:focus-within { outline: 2px solid #c4b5fd; outline-offset: 3px; }
+.file-drop[data-disabled="true"] { opacity: .5; pointer-events: none; }
+.file-target {
+  display: flex;
+  min-width: 0;
+  min-height: 6rem;
+  align-self: stretch;
+  flex: 1;
+  align-items: center;
+  gap: .75rem;
+  padding: .875rem;
+  cursor: pointer;
+}
+.file-target > :not(input) { pointer-events: none; }
+.file-target > .grid { flex: 1; }
+.file-symbol, .file-clear { display: grid; flex-shrink: 0; place-items: center; }
+.file-symbol { width: 2.5rem; height: 2.5rem; color: #c4b5fd; background: #a78bfa1a; border-radius: .75rem; }
+.file-symbol svg { width: 1.25rem; }
+.file-clear { width: 2.75rem; height: 2.75rem; margin-right: .375rem; color: #fda4af; }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { api, type GameCardItem, type PublicAuthConfig, type UserPublic } from './api';
 import { AuthModal } from './components/AuthModal';
@@ -6,12 +6,13 @@ import { Navbar } from './components/Navbar';
 import { AdminPage } from './pages/AdminPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { EventsPage } from './pages/EventsPage';
-import { AdminEventsPage } from './pages/AdminEventsPage';
 import { ExplorePage } from './pages/ExplorePage';
 import { GameManagementPage } from './pages/GameManagementPage';
 import { PlayPage } from './pages/PlayPage';
 import { ProfilePage } from './pages/ProfilePage';
+
+const EventsPage = lazy(() => import('./pages/EventsPage').then(m => ({default: m.EventsPage})));
+const AdminEventsPage = lazy(() => import('./pages/AdminEventsPage').then(m => ({default: m.AdminEventsPage})));
 
 type Route =
   | { page: 'explore'; aiSlop: boolean }
@@ -235,21 +236,22 @@ export function App() {
         />
       )}
 
-      {route.page === 'events' && (
-        <EventsPage key={route.eventId ?? 'list'} eventId={route.eventId} user={user} onNavigate={navigate} onOpenAuth={setAuthMode} />
-      )}
+      <Suspense fallback={<p className="p-6 text-center" role="status">加载活动…</p>}>
+        {route.page === 'events' && (
+          <EventsPage key={route.eventId ?? 'list'} eventId={route.eventId} user={user} onNavigate={navigate} onOpenAuth={setAuthMode} />
+        )}
 
-      {route.page === 'adminEvents' && user && (
-        user.is_admin ? (
-          <AdminEventsPage key={route.eventId ?? 'list'} eventId={route.eventId} onNavigate={navigate} />
-        ) : (
-          <main className="mx-auto max-w-3xl px-4 py-16 text-center">
-            <h1 className="hub-title">仅管理员可管理活动</h1>
-            <button type="button" className="hub-btn mt-5" onClick={() => navigate('/events')}>浏览活动</button>
-          </main>
-        )
-      )}
-
+        {route.page === 'adminEvents' && user && (
+          user.is_admin ? (
+            <AdminEventsPage key={route.eventId ?? 'list'} eventId={route.eventId} onNavigate={navigate} />
+          ) : (
+            <main className="mx-auto max-w-3xl px-4 py-16 text-center">
+              <h1 className="hub-title">仅管理员可管理活动</h1>
+              <button type="button" className="hub-btn mt-5" onClick={() => navigate('/events')}>浏览活动</button>
+            </main>
+          )
+        )}
+      </Suspense>
       {player}
 
       {route.page === 'profile' && (
