@@ -1,3 +1,4 @@
+mod assets;
 use chrono::{DateTime, Utc};
 use poem::{
     EndpointExt, IntoResponse, Response, Route, delete, get, handler,
@@ -16,10 +17,15 @@ use crate::{
     state::AppState,
 };
 
-const MAX_BYTES: usize = 128 * 1024;
+const MAX_BYTES: usize = 256 * 1024;
 
 pub fn add_routes(app: Route) -> Route {
     app.at(
+        "/api/admin/event-assets/:kind",
+        poem::post(assets::upload.with(SizeLimit::new(11 * 1024 * 1024))),
+    )
+    .at("/api/event-assets/:id", get(assets::serve))
+    .at(
         "/api/admin/events",
         get(admin_list).post(create.with(SizeLimit::new(MAX_BYTES))),
     )
@@ -50,7 +56,11 @@ pub fn add_routes(app: Route) -> Route {
 struct EventInput {
     kind: String,
     title: String,
-    theme: String,
+    registration_starts_at: DateTime<Utc>,
+    registration_ends_at: DateTime<Utc>,
+    registration_override: Option<bool>,
+    activity_override: Option<bool>,
+    banner_id: Option<Uuid>,
     description: String,
     rules: String,
     starts_at: DateTime<Utc>,
@@ -73,9 +83,8 @@ impl EventInput {
         }
         for (value, max, label) in [
             (&mut self.title, 80, "活动名称"),
-            (&mut self.theme, 120, "活动主题"),
-            (&mut self.description, 5000, "活动介绍"),
-            (&mut self.rules, 5000, "活动规则"),
+            (&mut self.description, 20000, "活动介绍"),
+            (&mut self.rules, 20000, "活动规则"),
         ] {
             *value = value.trim().to_owned();
             if value.contains('\0') || value.chars().count() > max {
@@ -88,33 +97,45 @@ impl EventInput {
             return Err(AppError::bad_request("请填写活动名称"));
         }
         // PostgreSQL stores timestamps at microsecond resolution.
+        if self.registration_starts_at.timestamp_micros()
+            >= self.registration_ends_at.timestamp_micros()
+            || self.registration_ends_at.timestamp_micros() > self.starts_at.timestamp_micros()
+        {
+            return Err(AppError::bad_request(
+                "请按报名开始、报名截止、活动开始的顺序设置时间",
+            ));
+        }
         if self.ends_at.timestamp_micros() <= self.starts_at.timestamp_micros() {
             return Err(AppError::bad_request("结束时间必须晚于开始时间"));
         }
         Ok(())
     }
 
+    fn registration_open(&self, now: DateTime<Utc>) -> bool {
+        self.registration_override
+            .unwrap_or(now >= self.registration_starts_at && now < self.registration_ends_at)
+    }
+
     fn phase(&self, now: DateTime<Utc>) -> Phase {
-        if now < self.starts_at {
-            Phase::Upcoming
-        } else if now < self.ends_at {
-            Phase::Active
-        } else {
-            Phase::Ended
+        match self.activity_override {
+            Some(true) => Phase::Active,
+            Some(false) => Phase::Ended,
+            None if now < self.starts_at => Phase::Upcoming,
+            None if now < self.ends_at => Phase::Active,
+            None => Phase::Ended,
         }
     }
 
     fn check_action(&self, action: &Action, now: DateTime<Utc>) -> AppResult<()> {
-        let phase = self.phase(now);
-        if phase == Phase::Ended {
-            return Err(AppError::conflict("活动已结束"));
+        match action {
+            Action::Join | Action::Leave if !self.registration_open(now) => {
+                Err(AppError::conflict("当前未开放报名"))
+            }
+            Action::Submit(_) | Action::Withdraw if self.phase(now) != Phase::Active => {
+                Err(AppError::conflict("当前未开放作品投递"))
+            }
+            _ => Ok(()),
         }
-        if matches!(action, Action::Submit(_) | Action::Withdraw)
-            && (self.kind != "game_jam" || phase != Phase::Active)
-        {
-            return Err(AppError::conflict("仅进行中的 Game Jam 可以提交或撤回作品"));
-        }
-        Ok(())
     }
 }
 
@@ -140,6 +161,7 @@ struct Summary {
     #[serde(flatten)]
     event: Event,
     phase: Phase,
+    registration_open: bool,
 }
 
 #[derive(Serialize, FromRow)]
@@ -231,7 +253,10 @@ async fn read_events(
          FROM events e
          LEFT JOIN event_participants mine ON mine.event_id = e.id AND mine.user_id = $1
          WHERE ($2 OR e.published) AND ($3::uuid IS NULL OR e.id = $3)
-         ORDER BY CASE WHEN e.ends_at <= NOW() THEN 2 WHEN e.starts_at > NOW() THEN 1 ELSE 0 END,
+         ORDER BY CASE
+            WHEN COALESCE(e.activity_override, NOW() >= e.starts_at AND NOW() < e.ends_at) THEN 0
+            WHEN COALESCE(e.registration_override, NOW() >= e.registration_starts_at AND NOW() < e.registration_ends_at) THEN 1
+            WHEN e.activity_override IS NULL AND e.starts_at > NOW() THEN 2 ELSE 3 END,
                   CASE WHEN e.ends_at > NOW() THEN e.starts_at END, e.ends_at DESC, e.id",
     )
     .bind(viewer)
@@ -241,6 +266,7 @@ async fn read_events(
     .await?;
     let now = Utc::now();
     let mut summaries = rows.into_iter().map(|event| Summary {
+        registration_open: event.fields.registration_open(now),
         phase: event.fields.phase(now),
         event,
     });
@@ -297,8 +323,8 @@ pub async fn create(
     jar: &CookieJar,
     Json(input): Json<EventInput>,
 ) -> AppResult<Json<Saved>> {
-    require_admin(state, jar).await?;
-    save(&state.db, None, input).await
+    let owner = require_admin(state, jar).await?.id;
+    save(&state.db, owner, None, input).await
 }
 
 #[handler]
@@ -308,19 +334,25 @@ pub async fn edit(
     Path(id): Path<Uuid>,
     Json(input): Json<EventInput>,
 ) -> AppResult<Json<Saved>> {
-    require_admin(state, jar).await?;
-    save(&state.db, Some(id), input).await
+    let owner = require_admin(state, jar).await?.id;
+    save(&state.db, owner, Some(id), input).await
 }
 
-async fn save(db: &PgPool, target: Option<Uuid>, mut input: EventInput) -> AppResult<Json<Saved>> {
+async fn save(
+    db: &PgPool,
+    owner: Uuid,
+    target: Option<Uuid>,
+    mut input: EventInput,
+) -> AppResult<Json<Saved>> {
     input.validate()?;
     let mut tx = db.begin().await?;
     let statement = if let Some(id) = target {
-        sqlx::query("SELECT id FROM events WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(not_found)?;
+        let previous =
+            sqlx::query_as::<_, EventInput>("SELECT * FROM events WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(not_found)?;
         // Hidden games are still linked and their owners must be able to withdraw them.
         let has_entries = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM event_participants WHERE event_id = $1 AND game_id IS NOT NULL)",
@@ -328,32 +360,38 @@ async fn save(db: &PgPool, target: Option<Uuid>, mut input: EventInput) -> AppRe
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-        if has_entries && input.kind == "event" {
-            return Err(AppError::conflict("活动已有投稿，无法改为普通活动"));
+        if has_entries && input.kind != previous.kind {
+            return Err(AppError::conflict("活动已有投稿，无法更改活动类型"));
         }
-        if has_entries && input.starts_at > Utc::now() {
+        if has_entries && input.starts_at != previous.starts_at && input.starts_at > Utc::now() {
             return Err(AppError::conflict("活动已有投稿，无法将开始时间推迟到未来"));
         }
-        "UPDATE events SET kind = $2, title = $3, theme = $4, description = $5,
-                rules = $6, starts_at = $7, ends_at = $8, published = $9
-         WHERE id = $1"
+        "UPDATE events SET kind=$2, title=$3, banner_id=$4, description=$5,
+                rules=$6, starts_at=$7, ends_at=$8, published=$9, registration_starts_at=$10,
+                registration_ends_at=$11, registration_override=$12, activity_override=$13 WHERE id=$1"
     } else {
-        "INSERT INTO events (id, kind, title, theme, description, rules, starts_at, ends_at, published)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)"
+        "INSERT INTO events (id, kind, title, banner_id, description, rules, starts_at, ends_at, published,
+          registration_starts_at, registration_ends_at, registration_override, activity_override)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)"
     };
     let id = target.unwrap_or_else(Uuid::new_v4);
     sqlx::query(statement)
         .bind(id)
-        .bind(input.kind)
-        .bind(input.title)
-        .bind(input.theme)
-        .bind(input.description)
-        .bind(input.rules)
+        .bind(&input.kind)
+        .bind(&input.title)
+        .bind(input.banner_id)
+        .bind(&input.description)
+        .bind(&input.rules)
         .bind(input.starts_at)
         .bind(input.ends_at)
         .bind(input.published)
+        .bind(input.registration_starts_at)
+        .bind(input.registration_ends_at)
+        .bind(input.registration_override)
+        .bind(input.activity_override)
         .execute(&mut *tx)
         .await?;
+    assets::bind(&mut tx, owner, id, &input).await?;
     tx.commit().await?;
     Ok(Json(Saved { id }))
 }
@@ -417,6 +455,70 @@ async fn remove_entry(
         return Err(AppError::not_found("投稿不存在"));
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Check enrollment and the event on the same connection as the game upsert.
+/// An activity-only game cannot be moved into the public feed by an ordinary edit.
+pub(crate) struct Upload {
+    pub event_id: Uuid,
+    pub event_only: bool,
+    schedule: EventInput,
+}
+
+impl Upload {
+    pub async fn prepare(
+        db: &mut sqlx::PgConnection,
+        event_id: Uuid,
+        author: Uuid,
+        existing: Option<&crate::games::GameItem>,
+    ) -> AppResult<Self> {
+        let schedule = sqlx::query_as::<_, EventInput>(
+            "SELECT * FROM events WHERE id=$1 AND published FOR SHARE",
+        )
+        .bind(event_id)
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or_else(not_found)?;
+        let event_only = schedule.kind == "event";
+        if existing.is_some_and(|game| {
+            game.event_only != event_only
+                || (event_only && game.submission_event_id != Some(event_id))
+        }) {
+            return Err(AppError::conflict(
+                "社区活动请单独上传作品，不能更改已有作品的发布范围",
+            ));
+        }
+        if schedule.phase(Utc::now()) != Phase::Active {
+            return Err(AppError::conflict("当前未开放作品投递"));
+        }
+        sqlx::query("SELECT 1 FROM event_participants WHERE event_id=$1 AND user_id=$2 FOR UPDATE")
+            .bind(event_id)
+            .bind(author)
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(|| AppError::conflict("请先报名参加活动"))?;
+        Ok(Self {
+            event_id,
+            event_only,
+            schedule,
+        })
+    }
+
+    pub async fn submit(
+        &self,
+        db: &mut sqlx::PgConnection,
+        author: Uuid,
+        game: Uuid,
+    ) -> AppResult<()> {
+        sqlx::query("UPDATE event_participants SET game_id=$3 WHERE event_id=$1 AND user_id=$2")
+            .bind(self.event_id)
+            .bind(author)
+            .bind(game)
+            .execute(db)
+            .await?;
+        self.schedule
+            .check_action(&Action::Submit(game), Utc::now())
+    }
 }
 
 enum Action {
@@ -512,13 +614,16 @@ async fn participate(
             let game_id = if let Action::Submit(game_id) = action {
                 sqlx::query(
                     "SELECT id FROM games WHERE id = $1 AND author_id = $2
-                     AND status = 'published' AND 'normal' = ANY(space_tags) FOR SHARE",
+                     AND status = 'published' AND 'normal' = ANY(space_tags)
+                     AND CASE WHEN $3 THEN event_only AND submission_event_id=$4 ELSE NOT event_only END FOR SHARE",
                 )
                 .bind(game_id)
                 .bind(user.id)
+                .bind(event.kind == "event")
+                .bind(id)
                 .fetch_optional(&mut *tx)
                 .await?
-                .ok_or_else(|| AppError::bad_request("请选择自己已发布的表空间游戏"))?;
+                .ok_or_else(|| AppError::bad_request("请选择本人已发布且符合本次活动范围的作品"))?;
                 Some(game_id)
             } else {
                 None
@@ -552,7 +657,11 @@ mod tests {
         EventInput {
             kind: "game_jam".into(),
             title: "  一键开局  ".into(),
-            theme: String::new(),
+            registration_starts_at: starts_at - Duration::hours(48),
+            registration_ends_at: starts_at,
+            registration_override: None,
+            activity_override: None,
+            banner_id: None,
             description: String::new(),
             rules: String::new(),
             starts_at,
@@ -595,7 +704,7 @@ mod tests {
         let before = event.starts_at - Duration::seconds(1);
         for action in [Action::Join, Action::Leave] {
             event.check_action(&action, before).unwrap();
-            event.check_action(&action, event.starts_at).unwrap();
+            assert!(event.check_action(&action, event.starts_at).is_err());
             assert!(event.check_action(&action, event.ends_at).is_err());
         }
         for action in [Action::Submit(Uuid::new_v4()), Action::Withdraw] {
@@ -609,21 +718,29 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_events_allow_registration_only() {
-        let mut event = jam();
-        event.kind = "event".into();
-        event.validate().unwrap();
-        event.check_action(&Action::Join, event.starts_at).unwrap();
-        assert!(
+    fn independent_manual_windows_work_for_both_kinds() {
+        for kind in ["event", "game_jam"] {
+            let mut event = jam();
+            event.kind = kind.into();
+            let after = event.ends_at + Duration::days(1);
+            event.registration_override = Some(true);
+            event.check_action(&Action::Join, after).unwrap();
+            assert!(event.check_action(&Action::Withdraw, after).is_err());
+            event.activity_override = Some(true);
+            event.registration_override = Some(false);
             event
-                .check_action(&Action::Submit(Uuid::new_v4()), event.starts_at)
-                .is_err()
-        );
-        assert!(
-            event
-                .check_action(&Action::Withdraw, event.starts_at)
-                .is_err()
-        );
+                .check_action(&Action::Submit(Uuid::new_v4()), after)
+                .unwrap();
+            assert!(event.check_action(&Action::Join, after).is_err());
+            event.activity_override = Some(false);
+            assert!(
+                event
+                    .check_action(&Action::Withdraw, event.starts_at)
+                    .is_err()
+            );
+            event.registration_ends_at = event.starts_at + Duration::hours(1);
+            assert!(event.validate().is_err());
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -704,6 +821,8 @@ mod tests {
         let mut data = json!(jam());
         let now = Utc::now();
         data["published"] = json!(false);
+        data["registration_starts_at"] = json!(now - Duration::hours(4));
+        data["registration_ends_at"] = json!(now + Duration::hours(1));
         data["starts_at"] = json!(now + Duration::hours(1));
         data["ends_at"] = json!(now + Duration::hours(2));
         call(Method::POST, events, &player, &data, 403).await;
@@ -730,6 +849,8 @@ mod tests {
         call(Method::PUT, &registration, &player, empty, 204).await;
         call(Method::PUT, &submission, &player, entry, 409).await;
 
+        data["registration_ends_at"] = json!(now - Duration::hours(2));
+        data["registration_override"] = json!(true);
         data["starts_at"] = json!(now - Duration::hours(2));
         call(Method::PUT, &admin, &host, &data, 200).await;
         let other = &json!({"game_id": other_game});
@@ -795,6 +916,7 @@ mod tests {
             .unwrap();
         call(Method::PUT, &registration, &player, empty, 204).await;
         call(Method::PUT, &submission, &player, entry, 204).await;
+        data["registration_override"] = Value::Null;
         data["ends_at"] = json!(now - Duration::hours(1));
         call(Method::PUT, &admin, &host, &data, 200).await;
         call(Method::PUT, &registration, &host, empty, 409).await;

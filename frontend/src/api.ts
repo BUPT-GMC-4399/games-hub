@@ -136,6 +136,9 @@ export interface GameCardItem {
   has_android?: boolean;
   category: string;
   tags: string[];
+  event_tags?: { id: string; title: string }[];
+  event_only?: boolean;
+  submission_event_id?: string | null;
   space_tags: SpaceTag[];
   cover_file: string | null;
   entry_file: string;
@@ -179,13 +182,17 @@ export interface ManagedGame extends Omit<GameDetail, 'kind' | 'entry_file' | 'p
 
 export type ManagedGameCard = Pick<
   ManagedGame,
-  'id' | 'title' | 'slug' | 'status' | 'kind' | 'category' | 'space_tags' | 'cover_url' | 'updated_at'
+  'id' | 'title' | 'slug' | 'status' | 'kind' | 'category' | 'space_tags' | 'event_only' | 'submission_event_id' | 'cover_url' | 'updated_at'
 >;
 
 export interface EventInput {
   title: string;
   kind: 'game_jam' | 'event';
-  theme: string;
+  registration_starts_at: string;
+  registration_ends_at: string;
+  registration_override: boolean | null;
+  activity_override: boolean | null;
+  banner_id: string | null;
   description: string;
   rules: string;
   starts_at: string;
@@ -195,6 +202,7 @@ export interface EventInput {
 
 export interface HubEvent extends EventInput {
   id: string;
+  registration_open: boolean;
   phase: 'upcoming' | 'active' | 'ended';
   participant_count: number;
   submission_count: number;
@@ -398,6 +406,11 @@ export const api = {
     }),
   withdrawEventGame: (id: string) =>
     request<void>(`/api/events/${encodeURIComponent(id)}/submission`, { method: 'DELETE' }),
+  uploadEventAsset: async (kind: 'banner' | 'image' | 'attachment', file: File) => {
+    const body = new FormData();
+    body.append('file', file);
+    return request<{id: string}>(`/api/admin/event-assets/${kind}`, { method: 'POST', body });
+  },
   listAdminEvents: () => request<HubEvent[]>('/api/admin/events'),
   getAdminEvent: (id: string) => request<AdminEventDetail>(`/api/admin/events/${encodeURIComponent(id)}`),
   saveAdminEvent: (id: string | undefined, payload: EventInput) =>

@@ -635,8 +635,8 @@ export function PlayPage({
       ) : stage}
       {/* Title, Actions, Creator & Comments */}
       {actionError && <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{actionError}</p>}
-      {game && <div className="mt-6 grid gap-6 lg:grid-cols-12">
-        <div className="min-w-0 space-y-6 lg:col-span-8">
+      {game && <div className="mt-6 grid min-w-0 grid-cols-1 gap-5">
+        <div className="min-w-0 space-y-5">
           <div className="hub-panel p-4 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0">
@@ -747,6 +747,10 @@ export function PlayPage({
               <h2 className="text-sm font-semibold text-white">运行要求</h2>
               <p className="mt-2 wrap-anywhere whitespace-pre-wrap text-sm leading-6 text-slate-300">{info.requirements}</p>
             </section>}
+            {game.event_tags?.map(event => <a key={event.id} href={`/events/${event.id}`}
+              className="mt-2 inline-flex min-h-11 max-w-full items-center wrap-anywhere rounded-lg bg-teal-400/10 px-3 text-sm text-teal-200 hover:underline">
+              #{event.title}
+            </a>)}
             {game.tags.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
                 {game.tags.map((tag) => (
@@ -758,19 +762,11 @@ export function PlayPage({
             )}
           </div>
 
-          <GameGallery key={`gallery-${game.id}`} game={game} />
-          <GameComments
-            key={game.id}
-            slug={game.slug}
-            authorId={game.author_id}
-            userId={user?.id}
-            onOpenLogin={() => onOpenAuth('login')}
-            onNavigate={onNavigate}
-          />
+
         </div>
 
-        {/* Creator Sidebar */}
-        <aside className="space-y-4 lg:col-span-4">
+        {/* Creator and playback guidance */}
+        <aside className="grid min-w-0 gap-4 lg:grid-cols-2">
           <div className="hub-panel p-5">
             <div className="flex items-center gap-3">
               <button
@@ -846,6 +842,17 @@ export function PlayPage({
             </>}
           </div>
         </aside>
+        <div className="min-w-0 space-y-5">
+          <GameGallery key={`gallery-${game.id}`} game={game} />
+          <GameComments
+            key={game.id}
+            slug={game.slug}
+            authorId={game.author_id}
+            userId={user?.id}
+            onOpenLogin={() => onOpenAuth('login')}
+            onNavigate={onNavigate}
+          />
+        </div>
       </div>}
     </main>
   );

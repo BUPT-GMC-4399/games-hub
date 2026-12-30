@@ -49,14 +49,15 @@ export function EventTime({ iso }: { iso: string }) {
   return <time dateTime={iso} className="whitespace-nowrap tabular-nums">{formatDateTime.format(new Date(iso))}</time>;
 }
 
-const phases = { active: '进行中', upcoming: '即将开始', ended: '已结束' };
+const phases = { registration: '报名中', active: '投递中', upcoming: '即将开始', ended: '已结束' };
 
 export function EventStatus({ event }: { event: HubEvent }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-      <span className="event-phase" data-phase={event.published ? event.phase : 'draft'}>
-        {event.published ? phases[event.phase] : '草稿'}
+      <span className="event-phase" data-phase={event.published ? event.registration_open ? 'active' : event.phase : 'draft'}>
+        {event.published ? event.registration_open && event.phase !== 'active' ? phases.registration : phases[event.phase] : '草稿'}
       </span>
+      {event.registration_open && event.phase === 'active' && <span className="text-teal-200">报名中</span>}
       <span className="text-violet-200">{event.kind === 'game_jam' ? 'Game Jam' : '社区活动'}</span>
       {event.joined && <span className="inline-flex items-center gap-1 text-teal-200"><Check size={15} aria-hidden />已报名</span>}
     </div>
@@ -67,9 +68,9 @@ export function EventStats({ event }: { event: HubEvent }) {
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-slate-300">
       <span className="inline-flex items-center gap-1.5"><Users size={16} aria-hidden />{event.participant_count} 人报名</span>
-      {event.kind === 'game_jam' && <span className="inline-flex items-center gap-1.5">
+      <span className="inline-flex items-center gap-1.5">
         <Gamepad2 size={17} aria-hidden />{event.submission_count} 件作品
-      </span>}
+      </span>
     </div>
   );
 }
@@ -85,12 +86,14 @@ export function usePhaseTimer(events: HubEvent | HubEvent[] | undefined, reload:
   useEffect(() => {
     if (!events) return;
     const items = Array.isArray(events) ? events : [events];
-    const boundaries = items.filter(event => event.published && event.phase !== 'ended')
-      .map(event => Date.parse(event.phase === 'upcoming' ? event.starts_at : event.ends_at));
-    if (!boundaries.length) return;
-    const delay = Math.min(...boundaries) - Date.now() + 500;
-    const timer = window.setTimeout(reload, delay > 0 ? Math.min(delay, 2_147_483_647) : 60_000);
-    return () => clearTimeout(timer);
+    const now = Date.now();
+    const boundaries = items.flatMap(e => [e.registration_starts_at, e.registration_ends_at, e.starts_at, e.ends_at])
+      .map(Date.parse).filter(t => t > now);
+    // Pick up manual openings without requiring a participant to refresh.
+    const timer = window.setTimeout(reload, Math.min(60_000, Math.min(...boundaries) - now + 250));
+    const focus = () => { if (!document.hidden) reload(); };
+    document.addEventListener('visibilitychange', focus);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', focus); };
   }, [events, reload]);
 }
 
@@ -101,8 +104,14 @@ export function EventList({ admin, signedIn, onNavigate }: ListProps) {
   if (!data || status) return status;
 
   const options = { all: '全部', ...phases, ...(admin ? { draft: '草稿' } : signedIn ? { joined: '已报名' } : {}) };
-  const items = data.filter(event => filter === 'all'
-    || (filter === 'joined' ? event.joined : filter === (event.published ? event.phase : 'draft')));
+  const items = data.filter(event => {
+    if (filter === 'all') return true;
+    if (filter === 'draft') return !event.published;
+    if (filter === 'joined') return event.joined;
+    if (!event.published) return false;
+    if (filter === 'registration') return event.registration_open;
+    return event.phase === filter && (!event.registration_open || filter === 'active');
+  });
 
   return (
     <>
@@ -140,12 +149,14 @@ export function EventList({ admin, signedIn, onNavigate }: ListProps) {
                 <div className="min-w-0 space-y-2">
                   <EventStatus event={event} />
                   <h2 className="line-clamp-2 text-lg font-bold text-white sm:text-xl">{event.title}</h2>
-                  {(event.theme || event.description) &&
-                    <p className="line-clamp-1 text-sm text-slate-300">{event.theme || event.description}</p>}
+                  <p className="text-sm text-slate-300">
+                    {event.registration_open ? event.registration_override ? '主办方已手动开放报名' : <>报名截止 <EventTime iso={event.registration_ends_at} /></>
+                      : event.phase === 'upcoming' && !event.joined ? <>报名 <EventTime iso={event.registration_starts_at} /> 至 <EventTime iso={event.registration_ends_at} /></> : null}
+                  </p>
                 </div>
                 <div className="event-schedule space-y-2">
                   <div className="flex flex-wrap items-center gap-x-1 text-sm text-slate-300">
-                    <EventTime iso={event.starts_at} /> 至 <EventTime iso={event.ends_at} />
+                    投递 <EventTime iso={event.starts_at} /> 至 <EventTime iso={event.ends_at} />
                   </div>
                   <EventStats event={event} />
                 </div>
@@ -171,20 +182,21 @@ interface EntryProps {
 export function EventEntries({ submissions, onNavigate, onRemove, busy }: EntryProps) {
   return (
     <section className="mt-8" aria-labelledby="jam-entries">
-      <h2 id="jam-entries" className="mb-4 text-xl font-bold">参赛作品 <span className="text-base text-slate-400">{submissions.length}</span></h2>
-      {!submissions.length && <p className="hub-panel px-4 py-8 text-center text-sm text-slate-300">暂无公开的参赛作品。</p>}
-      <ul className={`grid gap-4 sm:grid-cols-2 ${onRemove ? 'lg:grid-cols-3 xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
+      <h2 id="jam-entries" className="mb-4 text-xl font-bold">活动作品 <span className="text-base text-slate-400">{submissions.length}</span></h2>
+      {!submissions.length && <p className="hub-panel px-4 py-5 text-center text-sm text-slate-300">还没有公开作品。</p>}
+      <ul className={submissions.length === 1 ? 'event-single' : 'grid gap-4 sm:grid-cols-2 ' +
+        (submissions.length < 3 ? '' : onRemove && submissions.length > 3 ? 'lg:grid-cols-3 xl:grid-cols-4' : 'lg:grid-cols-3')}>
         {submissions.map(entry => (
           <li key={entry.game_id} className="hub-panel overflow-hidden">
-            <button className="group block w-full text-left hover:text-violet-200" onClick={() => onNavigate(`/play/${entry.slug}`)}>
-              <span className="relative grid aspect-[16/9] place-items-center overflow-hidden bg-violet-400/10">
+            <button className="group block min-w-0 w-full text-left hover:text-violet-200" onClick={() => onNavigate(`/play/${entry.slug}`)}>
+              <span className="event-thumbnail relative grid aspect-[16/9] place-items-center overflow-hidden bg-violet-400/10">
                 {entry.cover_url ? <img alt="" src={entry.cover_url} loading="lazy" className="size-full object-cover" />
                   : <GeneratedCover slug={entry.slug} />}
                 {entry.category === AI_SLOP_CATEGORY && <span className="absolute left-3 top-3 rounded-md bg-black/80 px-2 py-1 text-xs text-white">AI-Slop</span>}
               </span>
-              <span className="block truncate px-4 pt-3 font-semibold">{entry.title}</span>
+              <span className="event-entry-title block truncate px-4 pt-3 font-semibold">{entry.title}</span>
             </button>
-            <div className="flex items-center justify-between gap-2 px-4 pb-2">
+            <div className="event-entry-author flex min-w-0 items-center justify-between gap-2 px-4 pb-2">
               <button className="min-h-11 truncate text-sm text-slate-300 hover:text-violet-200"
                 onClick={() => onNavigate(`/u/${entry.author_username}`)}>@{entry.author_username}</button>
               {onRemove && <button disabled={busy} onClick={() => onRemove(entry)} className="hub-btn hub-danger shrink-0"

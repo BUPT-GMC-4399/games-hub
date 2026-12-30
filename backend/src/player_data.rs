@@ -133,7 +133,7 @@ pub async fn data(
         return Err(AppError::forbidden("请刷新试玩页并确认公开或下架"));
     }
     let mut tx = state.db.begin().await?;
-    sqlx::query("SELECT id FROM games WHERE id = $1 AND status = 'published' FOR SHARE")
+    sqlx::query("SELECT id FROM available_games WHERE id = $1 AND status = 'published' FOR SHARE")
         .bind(game)
         .fetch_optional(&mut *tx)
         .await?
@@ -283,7 +283,7 @@ pub async fn history(
     let mut items = sqlx::query_as::<_, HistoryItem>(
         "SELECT h.game_id, g.slug, g.title, h.plays, h.last_played_at
          FROM play_history h JOIN games g ON g.id=h.game_id
-         WHERE h.user_id=$1 AND g.status='published'
+         WHERE h.user_id=$1 AND NOT g.event_only AND g.status='published'
          ORDER BY h.last_played_at DESC, h.game_id LIMIT $2 OFFSET $3",
     )
     .bind(user.id)

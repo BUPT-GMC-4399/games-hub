@@ -1,7 +1,8 @@
+import { FileDrop } from '../components/FileDrop';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft, Bot, CloudUpload, ExternalLink, Gamepad2, ImagePlus, Images,
-  NotebookPen, Save, Trash2,
+  NotebookPen, Save, Trash2, Monitor, Smartphone, Film,
 } from 'lucide-react';
 import {
   AI_SLOP_CATEGORY,
@@ -14,6 +15,7 @@ import {
   type GameStatus,
   type GithubGameRelease,
   type GithubGameRepository,
+  type HubEvent,
   type ManagedGame,
   type UserPublic,
 } from '../api';
@@ -26,8 +28,6 @@ const secondaryClass = 'hub-btn';
 const inputClass = 'hub-input';
 const labelClass = 'grid min-w-0 gap-1.5 text-sm font-medium text-slate-200';
 const hintClass = 'text-sm font-normal leading-relaxed text-slate-400';
-const fileClass = `${inputClass} cursor-pointer file:mr-3 file:rounded-md file:border-0 file:bg-violet-400/15 file:px-2.5 file:py-1 file:font-medium file:text-violet-200`;
-
 interface GameManagementPageProps {
   gameKey: string;
   submissionEvent?: string;
@@ -43,7 +43,7 @@ export function GameManagementPage({
   gameKey, submissionEvent, user, authReady, onNavigate, onOpenAuth, onSaved, onDeleted,
 }: GameManagementPageProps) {
   return (
-    <main className="mx-auto max-w-7xl px-4 pt-5 pb-16 sm:px-6">
+    <main className="mx-auto max-w-5xl px-4 pt-5 pb-16 sm:px-6">
       {!authReady ? (
         <p role="status" className={hintClass}>正在加载…</p>
       ) : !user ? (
@@ -97,15 +97,7 @@ function GameEditor({
           </button>
         )}
       </header>
-      {submissionEvent && (
-        <div className="hub-panel mb-5 flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
-          <p>{game?.status === 'published' && game.space_tags.includes('normal')
-            ? '作品已公开，可返回 Game Jam 选择这件作品投稿。'
-            : '先将作品发布到表空间，再返回 Game Jam 投稿。'}</p>
-          <button type="button" className="hub-btn" onClick={() => onNavigate(`/events/${submissionEvent}`)}>返回活动</button>
-        </div>
-      )}
-      {game && (
+      {game && !game.event_only && (
         <GithubReleasePanel
           game={game}
           onChanged={saved => { setGame(saved); onSaved(saved); }}
@@ -115,7 +107,15 @@ function GameEditor({
         <GameForm
           key={game?.updated_at ?? 'new'}
           game={game}
-          onSaved={(saved) => { setGame(saved); onSaved(saved); }}
+          submissionEvent={submissionEvent}
+          onSaved={(saved, eventId) => {
+            if (eventId && saved.status === 'published') {
+              onNavigate('/events/' + eventId);
+              return;
+            }
+            setGame(saved);
+            onSaved(saved);
+          }}
           onDeleted={onDeleted}
         />
       ) : (
@@ -246,22 +246,16 @@ function Attachment({ game, kind }: { game: ManagedGame | null; kind: 'android' 
   const current = game?.showcase?.[kind];
   const video = kind === 'trailer';
   const label = video ? '预告片' : 'Android 版下载';
-  const input = useRef<HTMLInputElement>(null);
   return (
     <div className="min-w-0 space-y-2">
-      <label className={labelClass}>
-        {label}（可选）
-        <input ref={input} type="file" name={kind + '_file'} accept={video ? '.mp4' : '.apk'}
-          className={fileClass} disabled={remove} onChange={e => setFile(e.target.files?.[0])} />
-        <span className={hintClass}>{video
-          ? `MP4，最大 ${GAME_UPLOAD_LIMITS_MIB.trailer} MiB。建议使用 H.264 视频和 AAC 音频。`
-          : `APK，最大 ${GAME_UPLOAD_LIMITS_MIB.apk} MiB。作为网页或 Windows 作品的附件，登录后可下载。`}</span>
-      </label>
+      <FileDrop key={String(remove)} title={label + '（可选）'} icon={video ? Film : Smartphone}
+        name={kind + '_file'} accept={video ? '.mp4' : '.apk'} disabled={remove}
+        hint={video ? 'MP4 · 最多 ' + GAME_UPLOAD_LIMITS_MIB.trailer + ' MiB' : 'APK · 最多 ' + GAME_UPLOAD_LIMITS_MIB.apk + ' MiB，登录后下载'}
+        onSelect={files => setFile(files[0])} />
       {current && <label className="flex items-center gap-2 text-sm text-slate-300">
         <input type="checkbox" name={'remove_' + kind} value="true" checked={remove} onChange={e => {
           setRemove(e.target.checked);
           setFile(undefined);
-          if (input.current) input.current.value = '';
         }} />
         保存时移除原{label}（{formatBytes(current.size)}）
       </label>}
@@ -271,13 +265,13 @@ function Attachment({ game, kind }: { game: ManagedGame | null; kind: 'android' 
   );
 }
 
-function GameCategory({ game }: { game: ManagedGame | null }) {
+function GameCategory({ game, community }: { game: ManagedGame | null; community: boolean }) {
   const selected = game?.category ?? new URLSearchParams(window.location.search).get('category');
   const slop = selected?.toLowerCase() === AI_SLOP_CATEGORY.toLowerCase();
   // Keep the genre of an existing game when switching the selection back to the main catalogue.
   const standard = game?.category && game.category !== AI_SLOP_CATEGORY ? game.category : 'arcade';
   const choices = [
-    { value: standard, icon: Gamepad2, label: '游戏广场', hint: '常规作品，可接收玩家建议和 Bug 报告。', checked: !slop },
+    { value: standard, icon: Gamepad2, label: community ? '常规作品' : '游戏广场', hint: '常规作品，可接收玩家建议和 Bug 报告。', checked: !slop },
     { value: AI_SLOP_CATEGORY, icon: Bot, label: AI_SLOP_CATEGORY, hint: 'AI 生成的游戏初稿，单独展示，仅收建议。', checked: slop },
   ];
 
@@ -300,10 +294,28 @@ function GameCategory({ game }: { game: ManagedGame | null }) {
   );
 }
 
-function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'onSaved' | 'onDeleted'> & {
+function GameForm({ game, onSaved, onDeleted, submissionEvent }: Pick<GameManagementPageProps, 'onDeleted' | 'submissionEvent'> & {
   game: ManagedGame | null;
+  onSaved: (game: ManagedGame, eventId?: string) => void;
 }) {
-  const [status, setStatus] = useState<GameStatus>(game?.status ?? 'draft');
+  const [status, setStatus] = useState<GameStatus>(submissionEvent ? 'published' : game?.status ?? 'draft');
+  const [events, setEvents] = useState<HubEvent[]>();
+  const [eventError, setEventError] = useState(false);
+  const [eventId, setEventId] = useState(submissionEvent ??
+    (game?.event_only || game?.status === 'draft' ? game?.submission_event_id ?? '' : ''));
+  useEffect(() => {
+    let active = true;
+    const load = () => api.listEvents().then(items => {
+      if (active) { setEvents(items); setEventError(false); }
+    }).catch(() => { if (active) setEventError(true); });
+    void load();
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 60_000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
+  const choices = events?.filter(e => e.joined && e.phase === 'active'
+    && (!game || (game.event_only ? game.submission_event_id === e.id : e.kind === 'game_jam' && game.space_tags.includes('normal'))));
+  const target = choices?.find(e => e.id === eventId);
+  const community = game?.event_only || target?.kind === 'event';
   const [spaceTags, setSpaceTags] = useState<string[]>(
     game?.space_tags?.length ? game.space_tags : ['normal'],
   );
@@ -316,15 +328,11 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
   const savedShots = game?.showcase?.screenshots ?? [];
   const shotCount = savedShots.length - removed.length + shots.length;
   const [selectedMain, setSelectedMain] = useState<File>();
-  const windowsInput = useRef<HTMLInputElement>(null);
   const nativeOnly = selectedMain ? /\.exe$/i.test(selectedMain.name) : game?.kind === 'windows_exe';
-  const [dragActive, setDragActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<GameSaveProgress | null>(null);
   const [error, setError] = useState('');
   const titleInput = useRef<HTMLInputElement>(null);
-  const gameInput = useRef<HTMLInputElement>(null);
-  const coverInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!coverFile) {
@@ -359,7 +367,15 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
     for (const file of shots) data.append('screenshot_file', file);
     if (removeCover) data.set('remove_cover', 'true');
     if (removeWindows) data.set('remove_windows', 'true');
-    data.set('space_tags', spaceTags.join(','));
+    if (eventId && !target && (status === 'published' || !game)) {
+      setError('请选择已报名且开放投递的活动。');
+      return;
+    }
+    if (target) {
+      data.set('event_id', target.id);
+      data.set('event_kind', target.kind);
+    }
+    data.set('space_tags', target || community ? 'normal' : spaceTags.join(','));
     if (game && data.get('category') === game.category) data.delete('category');
     if (status === 'published' && !game?.kind && !data.has('game_file') && !data.has('windows_file')) {
       setError('发布前请上传网页游戏或独立 Windows EXE。');
@@ -372,7 +388,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
       const saved = game
         ? await api.updateMyGame(game.id, data, setProgress)
         : await api.uploadGame(data, setProgress);
-      onSaved(saved);
+      onSaved(saved, target?.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败');
     } finally {
@@ -398,40 +414,62 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
   const preview = coverPreview ?? (removeCover ? null : game?.cover_url);
   const submitLabel = status === 'draft'
     ? game?.status === 'published' ? '转为草稿' : '保存草稿'
-    : game?.status === 'published' ? '保存更新' : '发布作品';
+    : eventId ? community ? '投递至活动' : '发布并投递' : game?.status === 'published' ? '保存更新' : '发布作品';
   const progressLabel = progress?.stage === 'preparing' ? '正在压缩 HTML'
     : progress?.stage === 'uploading' ? '正在上传文件' : '正在保存作品';
   const uploadPercent = progress?.stage === 'uploading' ? progress.percent : undefined;
 
   return (
     <form onSubmit={save}>
-      <fieldset disabled={busy} className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,3fr)]">
+      <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 gap-5">
+        {eventError && <p role="alert" className="text-sm text-amber-200">无法更新活动列表，请检查网络。系统会自动重试。</p>}
+        {(!!choices?.length || eventId || community) && <section className="hub-panel flex min-w-0 flex-wrap items-center gap-4 p-4 sm:p-6">
+          <label className="grid w-full min-w-0 gap-2 text-sm font-semibold md:max-w-sm">投递活动
+            <select className="hub-input min-w-0" value={eventId} disabled={!!game?.event_only || !events}
+              onChange={e => { setEventId(e.target.value); if (e.target.value) setStatus('published'); }}>
+              {!game?.event_only && <option value="">不参加活动</option>}
+              {eventId && !target && <option value={eventId}>{events ? '当前无法投递' : '正在读取活动…'}</option>}
+              {choices?.map(e => <option key={e.id} value={e.id}>{e.title}</option>)}
+            </select>
+          </label>
+          <div className="min-w-0 flex-1 basis-60 space-y-1 text-sm leading-6">
+            {target ? <>
+              <p className="wrap-anywhere font-semibold text-teal-200">#{target.title}</p>
+              <p>{community ? '只在本场活动展示，不进入表空间或 GitHub 同步。' : '发布到表空间并自动投递，活动结束后仍显示活动标签。'}</p>
+              <p className={hintClass}>每人一件，重新投递会替换原作。草稿不计入投递。</p>
+            </> : eventId || community ? <p className="text-amber-200">{events ? '尚未报名或投递已关闭。' : '正在核对投递资格…'}</p>
+              : <p className={hintClass}>选择一场已报名且正在投递的活动，发布时自动提交。</p>}
+          </div>
+          {eventId && <a href={'/events/' + eventId} className="hub-btn">返回活动</a>}
+        </section>}
         <section aria-labelledby="game-metadata" className={`${panelClass} space-y-5 p-4 sm:p-6`}>
           <h2 id="game-metadata" className={sectionHeading}><NotebookPen aria-hidden />作品资料</h2>
-          <GameCategory game={game} />
-          <label className={labelClass}>
-            标题
-            <input ref={titleInput} name="title" required maxLength={80} defaultValue={game?.title} className={inputClass} />
-          </label>
-          <label className={labelClass}>
-            作品 URL
-            <span className="flex items-center gap-2">
-              <span aria-hidden="true" className="shrink-0 font-mono text-sm text-violet-200">/play/</span>
-              <input
-                name="slug"
-                required={game !== null}
-                maxLength={60}
-                pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-                placeholder="my-game"
-                defaultValue={game?.slug}
-                aria-describedby="game-url-hint"
-                className={`${inputClass} font-mono`}
-              />
-            </span>
-            <span id="game-url-hint" className={hintClass}>
-              使用小写字母、数字及分隔用的短横线。{game ? '修改后旧链接会失效。' : '留空时自动生成。'}
-            </span>
-          </label>
+          <GameCategory game={game} community={!!community} />
+          <div className="grid min-w-0 items-start gap-4 md:grid-cols-2">
+            <label className={labelClass}>
+              标题
+              <input ref={titleInput} name="title" required maxLength={80} defaultValue={game?.title} className={inputClass} />
+            </label>
+            <label className={labelClass}>
+              作品 URL
+              <span className="flex items-center gap-2">
+                <span aria-hidden="true" className="shrink-0 font-mono text-sm text-violet-200">/play/</span>
+                <input
+                  name="slug"
+                  required={game !== null}
+                  maxLength={60}
+                  pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+                  placeholder="my-game"
+                  defaultValue={game?.slug}
+                  aria-describedby="game-url-hint"
+                  className={`${inputClass} font-mono`}
+                />
+              </span>
+              <span id="game-url-hint" className={hintClass}>
+                使用小写字母、数字及分隔用的短横线。{game ? '修改后旧链接会失效。' : '留空时自动生成。'}
+              </span>
+            </label>
+          </div>
           <label className={labelClass}>
             一句话简介
             <input name="summary" maxLength={200} defaultValue={game?.summary} className={inputClass} />
@@ -460,7 +498,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
             <input name="tags" defaultValue={game?.tags.join(', ')} aria-describedby="game-tags-hint" className={inputClass} />
             <span id="game-tags-hint" className={hintClass}>选填，用逗号分隔，最多 3 个，每个最多 20 字。</span>
           </label>
-          <fieldset className="min-w-0 space-y-2.5">
+          {!eventId && !community && <fieldset className="min-w-0 space-y-2.5">
             <legend className="mb-2 text-sm font-medium text-slate-200">可见范围</legend>
             <div className="flex flex-wrap gap-2">
               <button
@@ -510,136 +548,78 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                 ? '发布后所有访客可见。选择里空间标签可限制访问。'
                 : '发布后仅已认证的组织成员可见。两个里空间标签可以同时选择。'}
             </p>
-          </fieldset>
+          </fieldset>}
         </section>
 
-        <div className="min-w-0 space-y-5">
-          <section aria-labelledby="game-publish" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
-            <h2 id="game-publish" className={sectionHeading}><CloudUpload aria-hidden />发布设置</h2>
-            <label className={labelClass}>
-              发布状态
-              <select name="status" value={status} onChange={(e) => setStatus(e.target.value as GameStatus)} aria-describedby="game-status-hint" className={inputClass}>
-                <option value="draft">草稿</option>
-                <option value="published">已发布</option>
-              </select>
-              <span id="game-status-hint" className={hintClass}>
-                {status === 'draft' ? '草稿仅作者可见。' : '保存后，玩家可以在线试玩或登录下载游戏。'}
-                {status === 'published' && spaceTags.includes('normal') ? (
-                  <span className="mt-1 block text-amber-200">
-                    站点启用同步且账号已绑定 GitHub 时，网页包、EXE 和 APK 会自动同步至组织私有仓库，仅组织成员可查看。解绑或下架不会删除已同步的版本。
-                  </span>
-                ) : game?.status === 'published' && game.space_tags.includes('normal') &&
-                  '转为草稿或移入里空间不会删除私有仓库中已同步的版本。'}
-              </span>
-            </label>
-            <label
-              data-dragging={dragActive}
-              className={`${labelClass} rounded-xl border border-dashed border-violet-300/35 bg-violet-400/5 p-3.5 transition-colors hover:border-violet-300/70 data-[dragging=true]:bg-violet-500/20 data-[dragging=true]:ring-2 data-[dragging=true]:ring-violet-400`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                if (!busy) setDragActive(true);
-              }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragActive(false);
-                const file = e.dataTransfer.files[0];
-                if (busy || !file || !gameInput.current) return;
-                const selection = new DataTransfer();
-                selection.items.add(file);
-                gameInput.current.files = selection.files;
-                setSelectedMain(file);
-                suggestTitle(file);
-              }}
-            >
-              游戏文件
-              {game?.kind && (
-                <span className={hintClass}>
-                  当前为 {game.kind === 'windows_exe' ? 'Windows EXE' : game.kind === 'zip_bundle' ? 'ZIP 工程包' : 'HTML 文件'} · {formatBytes(game.file_size_bytes)}
+        <section aria-labelledby="game-publish" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
+          <h2 id="game-publish" className={sectionHeading}><CloudUpload aria-hidden />发布设置</h2>
+          <label className={labelClass}>
+            发布状态
+            <select name="status" value={status} onChange={(e) => setStatus(e.target.value as GameStatus)} aria-describedby="game-status-hint" className={inputClass}>
+              <option value="draft">草稿</option>
+              <option value="published">已发布</option>
+            </select>
+            <span id="game-status-hint" className={hintClass}>
+              {status === 'draft' ? '草稿仅作者可见。' : '保存后，玩家可以在线试玩或登录下载游戏。'}
+              {community ? null : status === 'published' && (eventId || spaceTags.includes('normal')) ? (
+                <span className="mt-1 block text-amber-200">
+                  站点启用同步且账号已绑定 GitHub 时，网页包、EXE 和 APK 会自动同步至组织私有仓库，仅组织成员可查看。解绑或下架不会删除已同步的版本。
                 </span>
-              )}
-              <input ref={gameInput} type="file" name="game_file" accept=".html,.htm,.zip,.exe" aria-describedby="game-file-hint" className={fileClass}
-                onChange={e => { setSelectedMain(e.target.files?.[0]); suggestTitle(e.target.files?.[0]); }} />
-              <span id="game-file-hint" className={hintClass}>
-                选择或拖入 HTML、ZIP 或独立 EXE。EXE 需包含运行资源。
-              </span>
-            </label>
-            {!nativeOnly && <label className={labelClass}>
-              Windows 版下载（可选）
-              {game?.kind === 'windows_exe' && <span className="text-sm text-amber-200">网页将替换原有 EXE。若要保留 Windows 下载，请在此重新选择 EXE。</span>}
-              {game?.windows_size_bytes && <span className={hintClass}>当前 EXE · {formatBytes(game.windows_size_bytes)} · 选择新文件可替换</span>}
-              <input ref={windowsInput} name="windows_file" type="file" accept=".exe" className={fileClass}
-                disabled={removeWindows} onChange={e => suggestTitle(e.target.files?.[0])} />
-              <span className={hintClass}>同一作品页可同时试玩网页版和下载 EXE。仅提供 EXE 时发布为独立 Windows 游戏。</span>
-            </label>}
-            {game?.windows_entry_file && <label className="flex items-center gap-2 text-sm text-slate-300">
-              <input type="checkbox" checked={removeWindows} onChange={e => {
-                setRemoveWindows(e.target.checked);
-                if (windowsInput.current) windowsInput.current.value = '';
-              }} />
-              保存时移除 Windows 附件
-            </label>}
+              ) : game?.status === 'published' && game.space_tags.includes('normal') &&
+                '转为草稿或移入里空间不会删除私有仓库中已同步的版本。'}
+            </span>
+          </label>
+          <FileDrop name="game_file" title={game?.kind ? '更换游戏文件' : '上传游戏文件'} icon={CloudUpload}
+            accept=".html,.htm,.zip,.exe" hint="点击或拖入 HTML、ZIP 或独立 EXE · EXE 需包含运行资源"
+            onSelect={([file]) => { setSelectedMain(file); suggestTitle(file); }} />
+          {game?.kind && <p className={hintClass}>当前文件 · {game.kind === 'windows_exe' ? 'Windows EXE' : game.kind === 'zip_bundle' ? 'ZIP 工程包' : 'HTML 文件'} · {formatBytes(game.file_size_bytes)}</p>}
+          <div className={nativeOnly ? '' : 'grid min-w-0 gap-4 md:grid-cols-2'}>
+            {!nativeOnly && <div className="min-w-0 space-y-2">
+              <FileDrop key={String(removeWindows)} name="windows_file" title="Windows 版下载（可选）"
+                accept=".exe" icon={Monitor} hint="EXE · 与网页版一起发布" disabled={removeWindows}
+                onSelect={([file]) => suggestTitle(file)} />
+              {game?.kind === 'windows_exe' && <p className="text-sm text-amber-200">网页将替换原有 EXE。若要保留 Windows 下载，请在此重新选择 EXE。</p>}
+              {game?.windows_entry_file && <label className="flex items-center gap-2 text-sm text-slate-300">
+                <input type="checkbox" checked={removeWindows} onChange={e => setRemoveWindows(e.target.checked)} />
+                保存时移除 Windows 附件 {game.windows_size_bytes && formatBytes(game.windows_size_bytes)}
+              </label>}
+            </div>}
             <Attachment game={game} kind="android" />
-          </section>
+          </div>
+        </section>
 
-          <section aria-labelledby="game-cover" className={`${panelClass} space-y-4 p-4 sm:p-6`}>
-            <h2 id="game-cover" className={sectionHeading}><ImagePlus aria-hidden />封面</h2>
-            <div className="flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-(--color-background)">
-              {preview ? (
-                <img src={preview} alt="游戏封面预览" className="h-full w-full object-cover" />
-              ) : (
-                <span className="text-sm text-slate-400">建议使用 16:9 横图</span>
-              )}
-            </div>
-            <label className={labelClass}>
-              上传封面
-              <input
-                ref={coverInput}
-                type="file"
-                name="cover_file"
-                accept=".png,.jpg,.jpeg,.webp,.gif"
-                aria-describedby="game-cover-hint"
-                className={fileClass}
-                onChange={(e) => {
-                  setCoverFile(e.target.files?.[0] ?? null);
-                  setRemoveCover(false);
-                }}
-              />
-              <span id="game-cover-hint" className={hintClass}>支持 PNG、JPG、WebP 或 GIF。</span>
-            </label>
-            {(preview || removeCover) && (
-              <button type="button" className={secondaryClass} onClick={() => {
-                if (coverInput.current) coverInput.current.value = '';
-                setCoverFile(null);
-                setRemoveCover(!removeCover && Boolean(game?.cover_url));
-              }}>
-                {removeCover ? '恢复封面' : '移除封面'}
-              </button>
-            )}
-          </section>
-        </div>
-
-        <section className={`${panelClass} min-w-0 space-y-4 p-4 sm:p-6 lg:col-span-2`} aria-labelledby="media-title">
+        <section className={panelClass + ' space-y-4 p-4 sm:p-6'} aria-labelledby="media-title">
           <h2 id="media-title" className={sectionHeading}><Images aria-hidden />作品展示</h2>
-          <div className="grid min-w-0 gap-6 md:grid-cols-[2fr_3fr]">
+          <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-3">
+            <div className="min-w-0 space-y-2">
+              <FileDrop name="cover_file" title={preview ? "更换封面" : "上传封面"} icon={ImagePlus}
+                accept=".png,.jpg,.jpeg,.webp,.gif" hint="建议使用 16:9 横图"
+                onSelect={([file]) => { setCoverFile(file ?? null); setRemoveCover(false); }}
+                preview={preview && <>
+                  <img src={preview} alt="游戏封面预览" className="aspect-video w-24 shrink-0 rounded-md object-cover" />
+                  <span className="grid min-w-0 gap-1 text-sm">
+                    <span className="font-semibold">更换封面</span>
+                    <span className="truncate text-xs text-slate-300">{coverFile?.name || '当前封面'}</span>
+                  </span>
+                </>}
+                onRemove={preview ? () => { setCoverFile(null); setRemoveCover(!!game?.cover_url); } : undefined} />
+              {removeCover && <button type="button" className="hub-btn w-full" onClick={() => setRemoveCover(false)}>恢复封面</button>}
+            </div>
             <Attachment game={game} kind="trailer" />
-            <div className="min-w-0 space-y-3">
-              <label className={labelClass}>宣传图与实机截图（{shotCount} / {MAX_SCREENSHOTS}）
-                <input type="file" multiple accept=".png,.jpg,.jpeg,.webp" className={fileClass}
-                  disabled={shotCount >= MAX_SCREENSHOTS}
-                  onChange={e => {
-                    const files = Array.from(e.target.files ?? []);
-                    e.target.value = '';
-                    if (files.length + shotCount > MAX_SCREENSHOTS) {
-                      setError(`还可添加 ${MAX_SCREENSHOTS - shotCount} 张宣传图，请重新选择。`);
-                      return;
-                    }
-                    setError('');
-                    setShots([...shots, ...files]);
-                  }} />
-                <span className={hintClass}>PNG、JPG 或 WebP，每张最大 {GAME_UPLOAD_LIMITS_MIB.screenshot} MiB。新图按选择顺序排在已有图片后。</span>
-              </label>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <FileDrop multiple title={'宣传图与截图（' + shotCount + ' / ' + MAX_SCREENSHOTS + '）'} icon={Images}
+              accept=".png,.jpg,.jpeg,.webp" disabled={shotCount >= MAX_SCREENSHOTS}
+              hint={'横图或竖图 · 每张 ≤ ' + GAME_UPLOAD_LIMITS_MIB.screenshot + ' MiB'}
+              onSelect={files => {
+                if (files.length + shotCount > MAX_SCREENSHOTS) {
+                  setError('还可添加 ' + (MAX_SCREENSHOTS - shotCount) + ' 张宣传图，请重新选择。');
+                  return;
+                }
+                setShots([...shots, ...files]);
+              }} />
+          </div>
+          <p className={hintClass}>支持 PNG、JPG 和 WebP，封面也支持 GIF。点击或拖放文件即可添加。</p>
+          {(savedShots.length > 0 || shots.length > 0) &&
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {game && savedShots.map((shot, index) => {
                   const gone = removed.includes(shot.file);
                   return <button key={shot.file} type="button" className="space-y-1 text-sm text-violet-200" onClick={() => {
@@ -654,12 +634,10 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                   onClick={() => setShots(shots.filter((_, i) => i !== index))}>
                   <LocalPreview file={file} />取消添加
                 </button>)}
-              </div>
-            </div>
-          </div>
+            </div>}
         </section>
 
-        <div className="space-y-3 lg:col-span-2">
+        <div className="space-y-3">
           <p role="status" className="sr-only">{progress ? progressLabel : ''}</p>
           {progress && (
             <div className="space-y-2 rounded-xl border border-violet-300/20 bg-violet-400/10 px-4 py-3">
@@ -678,7 +656,7 @@ function GameForm({ game, onSaved, onDeleted }: Pick<GameManagementPageProps, 'o
                 删除作品
               </button>
             )}
-            <button type="submit" className={primaryClass}>
+            <button type="submit" className={primaryClass} disabled={!!(eventId || community) && !target && (status === 'published' || !game || !events)}>
               <Save className="size-4" aria-hidden />{busy ? '处理中…' : submitLabel}
             </button>
           </div>

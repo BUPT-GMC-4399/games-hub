@@ -304,13 +304,13 @@ export function SettingsPage({ user, authConfig, onNavigate, onUserUpdated, onPa
   }
 
   return (
-    <main className="mx-auto grid max-w-5xl items-start gap-6 px-4 pt-6 pb-16 sm:px-6 lg:grid-cols-[13rem_1fr]">
-      <aside className="lg:sticky lg:top-24">
+    <main className="mx-auto grid max-w-5xl items-start gap-6 px-4 pt-6 pb-16 sm:px-6 grid-cols-1">
+      <aside className="min-w-0">
         <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm text-slate-300 hover:text-violet-200" onClick={() => onNavigate('/dashboard')}>
           <ArrowLeft className="h-4 w-4" aria-hidden="true" /> 我的看板
         </button>
         <h1 className="hub-title mt-2">个人配置</h1>
-        <nav aria-label="配置分区" className="mt-4 grid grid-cols-2 gap-1 text-sm text-slate-300 sm:grid-cols-4 lg:grid-cols-1">
+        <nav aria-label="配置分区" className="mt-4 grid grid-cols-2 gap-1 text-sm text-slate-300 sm:grid-cols-4">
           {[['profile-settings', '个人资料'], ['github-settings', 'GitHub 绑定'], ['password', '账号密码'], ['mcp-token-settings', 'MCP 令牌']].map(([id, label]) => (
             <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center rounded-lg px-3 hover:bg-white/5 hover:text-white">{label}</a>
           ))}

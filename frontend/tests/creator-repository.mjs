@@ -37,6 +37,7 @@ try {
     const json = data => route.fulfill({ json: data });
     if (path === '/manage/games/' + game.id || path === '/settings') return route.fulfill({ path: resolve(dist, 'index.html') });
     if (/^\/assets\/[\w.-]+\.(js|css|png|webp)$/.test(path)) return route.fulfill({ path: resolve(dist, path.slice(1)) });
+    if (path === '/api/events') return json([]);
     if (path === '/api/auth/config') return json({ github_enabled: true });
     if (path === '/api/auth/password') return json({ has_password: true });
     if (path === '/api/auth/mcp-tokens') return json([]);

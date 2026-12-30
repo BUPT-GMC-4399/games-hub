@@ -142,6 +142,9 @@ pub struct GameItem {
     pub kind: Option<String>,
     pub category: String,
     pub tags: Vec<String>,
+    pub event_only: bool,
+    pub submission_event_id: Option<Uuid>,
+    pub event_tags: serde_json::Value,
     pub space_tags: Vec<String>,
     pub cover_file: Option<String>,
     pub entry_file: Option<String>,
@@ -245,6 +248,9 @@ struct MyGame {
     kind: Option<String>,
     category: String,
     space_tags: Vec<String>,
+    event_only: bool,
+    #[schemars(with = "Option<String>")]
+    submission_event_id: Option<Uuid>,
     #[schemars(with = "String")]
     updated_at: DateTime<Utc>,
     #[serde(skip)]
@@ -559,11 +565,11 @@ pub async fn download_exe(
     }
     let name = format!("{sha}.exe");
     let (bundle, size): (Uuid, i64) = sqlx::query_as(
-        "SELECT bundle_id, file_size_bytes FROM games
+        "SELECT bundle_id, file_size_bytes FROM available_games
         WHERE id = $1 AND status = 'published' AND kind = 'windows_exe' AND entry_file = $2
           AND ($3 OR 'normal' = ANY(space_tags))
         UNION ALL
-        SELECT windows_bundle_id, windows_size_bytes FROM games
+        SELECT windows_bundle_id, windows_size_bytes FROM available_games
         WHERE id = $1 AND status = 'published' AND windows_entry_file = $2
           AND ($3 OR 'normal' = ANY(space_tags))",
     )
@@ -850,7 +856,7 @@ pub(crate) async fn query_games(
     };
 
     let push_filters = |qb: &mut QueryBuilder<'_, Postgres>| {
-        qb.push(" WHERE g.status = 'published'");
+        qb.push(" WHERE g.status = 'published' AND NOT g.event_only");
         match effective_space {
             "private" => {
                 qb.push(" AND NOT ('normal' = ANY(g.space_tags))");
@@ -908,7 +914,15 @@ pub(crate) async fn query_games(
         if let Some(ref tag) = query.tag {
             let t = tag.trim().to_ascii_lowercase();
             if !t.is_empty() {
-                qb.push(" AND ").push_bind(t).push(" = ANY(g.tags)");
+                qb.push(" AND (")
+                    .push_bind(t.clone())
+                    .push(
+                        " = ANY(g.tags) OR EXISTS (
+                    SELECT 1 FROM event_participants ep JOIN events e ON ep.event_id=e.id
+                    WHERE ep.game_id=g.id AND e.published AND lower(e.title)=",
+                    )
+                    .push_bind(t)
+                    .push("))");
             }
         }
         if let Some(ref author) = query.author {
@@ -934,7 +948,8 @@ pub(crate) async fn query_games(
 
     let mut qb = QueryBuilder::<Postgres>::new(
         "SELECT
-            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags,
+            g.id, g.slug, g.title, g.summary, g.kind, g.category, g.tags, g.space_tags, g.event_only, NULL::uuid AS submission_event_id,
+            COALESCE((SELECT tags FROM game_event_tags WHERE game_id=g.id),'[]'::jsonb) AS event_tags,
             g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes,
             (g.showcase->'android'->>'file') IS NOT NULL AS has_android,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
@@ -1012,6 +1027,11 @@ async fn fetch_game_detail(
         GameKey::Id(id) => (Some(id), None),
         GameKey::Slug(slug) => (None, Some(slug)),
     };
+    let source = if matches!(access, GameAccess::Public { .. }) {
+        "available_games"
+    } else {
+        "games"
+    };
     let visibility = match access {
         GameAccess::Public {
             can_access_private_space: true,
@@ -1024,7 +1044,8 @@ async fn fetch_game_detail(
     };
     let sql = format!(
         "SELECT
-            g.id, g.slug, g.title, g.summary, g.description, g.kind, g.category, g.tags, g.space_tags,
+            g.id, g.slug, g.title, g.summary, g.description, g.kind, g.category, g.tags, g.space_tags, g.event_only, g.submission_event_id,
+            COALESCE((SELECT tags FROM game_event_tags WHERE game_id=g.id),'[]'::jsonb) AS event_tags,
             g.windows_bundle_id, g.windows_entry_file, g.windows_size_bytes, g.showcase,
             (g.showcase->'android'->>'file') IS NOT NULL AS has_android,
             g.cover_file, g.entry_file, g.file_size_bytes, g.play_count, g.status, g.bundle_id,
@@ -1039,11 +1060,11 @@ async fn fetch_game_detail(
             (SELECT COUNT(*) FROM follows f WHERE f.followee_id = u.id) AS author_follower_count,
             EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $3 AND f.followee_id = u.id)
                 AS author_followed_by_me
-         FROM games g
+         FROM {source} g
          JOIN users u ON u.id = g.author_id
          WHERE (g.id = $1 OR g.slug = $2) {visibility}",
     );
-    let row = sqlx::query_as::<_, DetailRow>(&sql)
+    let mut row = sqlx::query_as::<_, DetailRow>(&sql)
         .bind(id)
         .bind(slug)
         .bind(viewer_id)
@@ -1051,6 +1072,9 @@ async fn fetch_game_detail(
         .await?
         .ok_or_else(|| AppError::not_found("game not found"))?;
 
+    if matches!(access, GameAccess::Public { .. }) {
+        row.item.submission_event_id = None;
+    }
     let play_url = row.item.play_url();
     let cover_url = row.item.cover_url();
     Ok(GameDetail {
@@ -1109,7 +1133,7 @@ pub async fn list_my_games(
 
 pub(crate) async fn fetch_my_games(db: &PgPool, owner: Uuid) -> AppResult<Vec<MyGameCard>> {
     let games = sqlx::query_as::<_, MyGame>(
-        "SELECT id, slug, title, status, kind, category, space_tags, updated_at, cover_file
+        "SELECT id, slug, title, status, kind, category, space_tags, event_only, submission_event_id, updated_at, cover_file
          FROM games WHERE author_id = $1 ORDER BY updated_at DESC, id",
     )
     .bind(owner)
@@ -1141,6 +1165,8 @@ pub(crate) async fn fetch_my_game(db: &PgPool, owner: Uuid, id: Uuid) -> AppResu
 
 #[derive(Default)]
 pub(crate) struct ParsedGameForm {
+    pub event_id: Option<Uuid>,
+    pub event_kind: Option<String>,
     pub title: Option<String>,
     pub slug: Option<String>,
     pub status: Option<GameStatus>,
@@ -1228,6 +1254,21 @@ async fn parse_game_multipart(
             | "trailer_file" | "screenshot_file" | "remove_android" | "remove_trailer"
             | "remove_screenshot" => {
                 form.showcase.read(state, &name, field).await?;
+            }
+            "event_kind" => {
+                form.event_kind = Some(
+                    String::from_utf8(read_bounded_field(field, "event_kind", 16).await?)
+                        .map_err(|_| AppError::bad_request("活动类型无效"))?,
+                );
+            }
+            "event_id" => {
+                let bytes = read_bounded_field(field, "event_id", 36).await?;
+                form.event_id = Some(
+                    std::str::from_utf8(&bytes)
+                        .ok()
+                        .and_then(|raw| Uuid::parse_str(raw).ok())
+                        .ok_or_else(|| AppError::bad_request("活动编号无效"))?,
+                );
             }
             "title" => form.title = Some(field.text().await.unwrap_or_default()),
             "slug" => form.slug = Some(field.text().await.unwrap_or_default()),
@@ -1452,6 +1493,41 @@ pub(crate) async fn save_game(
         .status
         .or_else(|| previous.map(|game| game.status))
         .unwrap_or(GameStatus::Published);
+    let mut origin = previous.and_then(|g| g.submission_event_id);
+    let mut event_only = previous.is_some_and(|g| g.event_only);
+    if form.event_kind.is_some() && form.event_id.is_none() {
+        return Err(AppError::bad_request("缺少活动编号"));
+    }
+    let target = form.event_id.or_else(|| {
+        if event_only && status == GameStatus::Published {
+            origin
+        } else {
+            None
+        }
+    });
+    let upload = if let Some(event_id) = target {
+        if space_tags != ["normal"] {
+            return Err(AppError::bad_request("活动作品不能发布到里空间"));
+        }
+        let event = crate::events::Upload::prepare(&mut tx, event_id, author_id, previous).await?;
+        if form.event_kind.as_deref().is_some_and(|kind| {
+            kind != if event.event_only {
+                "event"
+            } else {
+                "game_jam"
+            }
+        }) {
+            return Err(AppError::conflict("活动类型已变更，请刷新核对作品可见范围"));
+        }
+        event_only = event.event_only;
+        origin = Some(event_id);
+        Some(event)
+    } else {
+        if event_only && status == GameStatus::Published {
+            return Err(AppError::conflict("原活动已删除"));
+        }
+        None
+    };
     let previous_bundle = previous.and_then(|game| game.bundle_id);
     let previous_windows = previous.and_then(|game| game.windows_bundle_id);
     if form.remove_windows && form.windows_file.is_some() {
@@ -1575,8 +1651,8 @@ pub(crate) async fn save_game(
     let write = sqlx::query(
         "INSERT INTO games (id, slug, author_id, title, summary, description, kind, category,
                             tags, space_tags, cover_file, entry_file, file_size_bytes, status, bundle_id,
-                            windows_bundle_id, windows_entry_file, windows_size_bytes, showcase, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, clock_timestamp())
+                            windows_bundle_id, windows_entry_file, windows_size_bytes, showcase, updated_at, event_only, submission_event_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, clock_timestamp(), $20, $21)
          ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title,
              summary = EXCLUDED.summary, description = EXCLUDED.description, kind = EXCLUDED.kind,
              category = EXCLUDED.category, tags = EXCLUDED.tags, space_tags = EXCLUDED.space_tags,
@@ -1584,7 +1660,7 @@ pub(crate) async fn save_game(
              entry_file = EXCLUDED.entry_file, file_size_bytes = EXCLUDED.file_size_bytes,
              windows_bundle_id = EXCLUDED.windows_bundle_id, windows_entry_file = EXCLUDED.windows_entry_file,
              windows_size_bytes = EXCLUDED.windows_size_bytes,
-             showcase = EXCLUDED.showcase,
+             showcase = EXCLUDED.showcase, submission_event_id=EXCLUDED.submission_event_id,
              status = EXCLUDED.status, bundle_id = EXCLUDED.bundle_id, updated_at = EXCLUDED.updated_at",
     )
     .bind(id)
@@ -1606,12 +1682,23 @@ pub(crate) async fn save_game(
     .bind(windows_entry)
     .bind(windows_size)
     .bind(sqlx::types::Json(&showcase))
+    .bind(event_only)
+    .bind(origin)
     .execute(&mut *tx)
     .await;
 
     let saved = match write {
         Ok(_) => {
-            fetch_game_detail(&mut tx, GameKey::Id(id), Some(author_id), GameAccess::Owner).await
+            async {
+                if let Some(event) = upload
+                    && status == GameStatus::Published
+                {
+                    event.submit(&mut tx, author_id, id).await?;
+                }
+                fetch_game_detail(&mut tx, GameKey::Id(id), Some(author_id), GameAccess::Owner)
+                    .await
+            }
+            .await
         }
         Err(err) => {
             if err.as_database_error().and_then(|err| err.constraint()) == Some("games_slug_key") {
@@ -1749,7 +1836,7 @@ pub async fn record_play(
     let can_access_private_space = player.as_ref().is_some_and(|u| u.can_access_private_space);
     let mut tx = state.db.begin().await?;
     let (play_count, game_id, bundle): (i64, Uuid, Option<Uuid>) = sqlx::query_as(
-        "UPDATE games SET play_count = play_count + 1
+        "UPDATE available_games SET play_count = play_count + 1
          WHERE slug = $1 AND status = 'published' AND kind <> 'windows_exe'
            AND ($2 OR 'normal' = ANY(space_tags))
          RETURNING play_count, id, bundle_id",
@@ -1820,11 +1907,13 @@ pub async fn serve_play_file(
     }
     let allow_legacy = version.is_none();
     let cache_ref = asset_cache.as_ref().map(|Data(ac)| ac.as_ref());
-    let (game_id, bundle_id) = match cache_ref.and_then(|ac| ac.get_bundle(id, allow_legacy)) {
-        Some(hit) => hit,
+    let (game_id, bundle_id, event_only) = match cache_ref
+        .and_then(|ac| ac.get_bundle(id, allow_legacy))
+    {
+        Some((game, bundle)) => (game, bundle, false),
         None => {
-            let resolved: (Uuid, Uuid) = sqlx::query_as(
-                "SELECT id, bundle_id FROM games
+            let resolved: (Uuid, Uuid, bool) = sqlx::query_as(
+                "SELECT id, bundle_id, event_only FROM available_games
                  WHERE (bundle_id = $1 OR (id = $1 AND $2)) AND status = 'published' AND kind <> 'windows_exe'",
             )
             .bind(id)
@@ -1832,7 +1921,10 @@ pub async fn serve_play_file(
             .fetch_optional(&state.db)
             .await?
             .ok_or_else(|| AppError::not_found("game file not found"))?;
-            if let Some(ac) = cache_ref {
+            // An activity can disappear independently of a game's version.
+            if !resolved.2
+                && let Some(ac) = cache_ref
+            {
                 ac.put_bundle(id, allow_legacy, resolved.0, resolved.1);
             }
             resolved
@@ -1844,7 +1936,7 @@ pub async fn serve_play_file(
         .join(&safe_rel);
 
     // Legacy game IDs can resolve to a different bundle after an update.
-    let cache = if version.is_some() || id != game_id {
+    let cache = if !event_only && (version.is_some() || id != game_id) {
         IMMUTABLE_ASSET
     } else {
         "no-store"
@@ -2011,25 +2103,27 @@ pub async fn serve_cover(
         return Err(AppError::bad_request("invalid cover path"));
     }
     let cache_ref = asset_cache.as_ref().map(|Data(ac)| ac.as_ref());
-    let exists = match cache_ref.and_then(|ac| ac.get_cover(&file)) {
-        Some(hit) => hit,
-        None => {
-            let found: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM games WHERE cover_file = $1 AND status = 'published')",
-            )
-            .bind(&file)
-            .fetch_one(&state.db)
-            .await?;
+    // Only permanent catalogue entries can use the immutable cover cache.
+    let cache = if cache_ref.is_some_and(|ac| ac.get_cover(&file) == Some(true)) {
+        IMMUTABLE_ASSET
+    } else {
+        let event_only: bool = sqlx::query_scalar(
+            "SELECT event_only FROM available_games WHERE cover_file=$1 AND status='published' LIMIT 1",
+        )
+        .bind(&file)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::not_found("cover not found"))?;
+        if event_only {
+            "private, no-store"
+        } else {
             if let Some(ac) = cache_ref {
-                ac.put_cover(file.clone(), found);
+                ac.put_cover(file.clone(), true);
             }
-            found
+            IMMUTABLE_ASSET
         }
     };
-    if !exists {
-        return Err(AppError::not_found("cover not found"));
-    }
-    cover_response(state, &file, IMMUTABLE_ASSET).await
+    cover_response(state, &file, cache).await
 }
 
 #[handler]
